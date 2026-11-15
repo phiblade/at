@@ -15,11 +15,11 @@ Names have fixed declared or inferred types. Holding different types requires a 
 ```text
 value: ~I64 := 5
 value = 6
-value = "hello"  ' Type error.
+value = "hello"  # Type error.
 
 if condition:
 	value := "hello"
-	' This is a separate inner name.
+	# This is a separate inner name.
 ```
 
 The language no longer supports unrestricted rebinding between unrelated types.
@@ -45,18 +45,16 @@ Parentheses do not make newlines expression continuations. Multiline arithmetic 
 
 # Comments and documentation
 
-The current, explicitly provisional comment syntax is a single quote for a line comment and three single quotes for a multiline comment.
+A # starts a comment through the end of the line. Consecutive # comments can span several lines; a separate block-comment delimiter is not yet settled.
 
 ```text
-' A line comment.
-value := 5  ' An inline comment.
+# A line comment.
+value := 5  # An inline comment.
 
-'''
-A multiline comment.
-'''
+# A multiline comment.
 ```
 
-Character and byte literals use c"..." and b"...", freeing single quotes for comments.
+Character and byte literals retain c"..." and b"..." syntax.
 
 Earlier, all comments were proposed as structurally attached doc strings retained as debug metadata. Ordinary comments have since returned. The relationship between ordinary comments, attached documentation, and debug documentation metadata is unresolved; the earlier attachment model must not silently be treated as finalized.
 
@@ -78,9 +76,9 @@ a: ~I64 := 5
 b: ~I64 := 10
 p: ~@~I64 := &a
 
-q := p       ' Copies the pointer.
-p @= 20      ' Writes 20 into a.
-p = &b       ' Changes p itself.
+q := p       # Copies the pointer.
+p @= 20      # Writes 20 into a.
+p = &b       # Changes p itself.
 readback := *p
 ```
 
@@ -112,24 +110,24 @@ Permissions can be dropped implicitly but cannot be gained through assignment or
 A writable struct does not override a read-only field. Both the access to the containing storage and the member's declaration must permit the write.
 
 ```text
-st Point:
+struct Point:
 	x: ~F64,
 	y: F64
 
 point: ~Point := {3.0, 4.0}
-point.x = 5.0  ' Allowed.
-point.y = 6.0  ' Error.
+point.x = 5.0  # Allowed.
+point.y = 6.0  # Error.
 ```
 
 Read-only containing storage does not remove permissions from pointer targets:
 
 ```text
-st Box: item: @~I64
+struct Box: item: @~I64
 
 number: ~I64 := 5
 box: Box := {&number}
 
-box.item @= 20  ' Allowed: changes number.
+box.item @= 20  # Allowed: changes number.
 ```
 
 Replacing box.item itself would be forbidden.
@@ -148,9 +146,9 @@ Reading before initialization is a compile-time error. The intended compiler ana
 A read-only declaration cannot be left without an initializer. It must have an immediate initializer or an explicit deferred expression.
 
 ```text
-answer: I64             ' Error.
-answer: I64 := 42       ' Valid.
-answer: I64 := ?pending ' Valid deferred initializer.
+answer: I64             # Error.
+answer: I64 := 42       # Valid.
+answer: I64 := ?pending # Valid deferred initializer.
 pending = 42
 ```
 
@@ -164,7 +162,7 @@ result: I64 := ?left + ?right + offset
 
 left = 2
 offset = 20
-right = 3  ' result initializes here, to 25.
+right = 3  # result initializes here, to 25.
 ```
 
 Rules:
@@ -236,8 +234,8 @@ String literals contain null-terminated UTF-8 bytes in static, read-only storage
 An expected array type instead creates an inline copy including the null terminator:
 
 ```text
-text := "hello"             ' @U8.
-buffer: ~U8[] := "hello"    ' Writable inline U8[6].
+text := "hello"             # @U8.
+buffer: ~U8[] := "hello"    # Writable inline U8[6].
 ```
 
 Double-quoted strings are single-line. Triple double quotes delimit multiline strings; common indentation and opening and closing blank lines are stripped. Exact edge-case stripping rules remain unspecified.
@@ -248,7 +246,7 @@ String == and != compare pointer addresses. Text comparison is a library operati
 
 # Arithmetic and evaluation
 
-`#` reports the byte size of a type or expression. Its operand is not evaluated; `#Point` and `#point` are the type and expression forms. Fixed-array size is known at compile time.
+`sizeof(...)` reports the byte size of a type or expression. Its operand is not evaluated; `sizeof(Point)` and `sizeof(point)` are the type and expression forms. Fixed-array size is known at compile time.
 
 Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Potentially lossy conversions require explicit function-style casts:
 
@@ -307,7 +305,7 @@ Lambdas are function pointers, not closures. They cannot capture enclosing funct
 Callable types use signatures without a body:
 
 ```text
-ty Operation = fn (I64, I64): I64
+type Operation = fn (I64, I64): I64
 ```
 
 Callable values use ordinary call syntax, including callable fields. No implicit dot-call rewriting of ordinary functions is supported.
@@ -331,8 +329,8 @@ foo(1, 2, 3, 5)
 Skipping a parameter without a default is an error. Defaults never reduce argument-slot count:
 
 ```text
-foo(5)    ' A one-slot call.
-foo(5,,)  ' A three-slot call with two explicit default requests.
+foo(5)    # A one-slot call.
+foo(5,,)  # A three-slot call with two explicit default requests.
 ```
 
 A trailing call comma therefore cannot be treated as optional punctuation. Exact grammar for a single empty default slot and an empty zero-argument call remains to be settled.
@@ -356,10 +354,10 @@ Indirect function calls remain positional. The availability of declaration defau
 
 # Structs and untagged unions
 
-st declares a struct with C-compatible field order, alignment, and padding:
+struct declares a struct with C-compatible field order, alignment, and padding:
 
 ```text
-st Point:
+struct Point:
 	x: ~F64 = 0.0,
 	y: ~F64 = 0.0
 ```
@@ -386,10 +384,10 @@ Whole-struct =, ==, and != are not supported. Content copying and equality are l
 
 Recursion through pointers is allowed; infinitely sized inline recursive layouts are errors. Declarations resolve throughout a module regardless of source-file order, and the C backend generates forward declarations.
 
-un declares a C-layout untagged union:
+union declares a C-layout untagged union:
 
 ```text
-un Number:
+union Number:
 	integer: I64,
 	decimal: F64
 ```
@@ -420,7 +418,7 @@ $ is the symbol type and $Name denotes a symbol. A symbol's identity is unique w
 An enum is a closed, ordered set of symbols, optionally with one associated value type shared by all members:
 
 ```text
-nu HttpStatus: I64:
+enum HttpStatus: I64:
 	Ok = 200,
 	Missing = 404,
 	Failed = 500
@@ -431,12 +429,12 @@ A symbol cannot be redeclared with conflicting associated values in the same nam
 Symbols belong to the surrounding namespace, not an additional enum-member namespace. Using the discussion's namespaced spelling, a symbol declared in foo is foo.$Ok, not foo.HttpStatus.$Ok. Final module/file namespace mapping follows the module rules below and still needs complete name-resolution details.
 
 ```text
-im responses.$Ok
-im process.$Ok as $ExitOk
+import responses.$Ok
+import process.$Ok as $ExitOk
 
-symbol := $Ok            ' Type $.
+symbol := $Ok            # Type $.
 status: HttpStatus := $Ok
-code: I64 := $Ok          ' Associated integer value.
+code: I64 := $Ok          # Associated integer value.
 ```
 
 An enum type accepts only its member symbols. Enum-to-$ conversion is implicit. Converting $ back to an enum requires proven membership; is can establish and narrow that membership.
@@ -511,10 +509,10 @@ Loop names are read-only by default. Array iteration copies elements unless an e
 
 ```text
 for item: ~I64 in values:
-	item *= 2  ' Changes the local copy.
+	item *= 2  # Changes the local copy.
 
 for item: @~I64 in writableValues:
-	item @= *item * 2  ' Changes the array element.
+	item @= *item * 2  # Changes the array element.
 ```
 
 Enum iteration is supported. Iteration protocols for library containers are not yet designed.
@@ -535,7 +533,7 @@ Zero-length arrays are allowed when the element type is known. Their C11 represe
 
 Arrays are zero-indexed. Known out-of-bounds accesses are compile errors. There are no runtime bounds checks; invalid accesses have C-style undefined behavior.
 
-There is no built-in array-length operation. #array reports byte size, not element count.
+There is no built-in array-length operation. sizeof(array) reports byte size, not element count.
 
 Arrays shallow-copy on declaration, parameter passing, and return. Whole-array assignment and comparison operators are not supported; library functions handle contents.
 
@@ -597,7 +595,7 @@ whole + 1 advances one complete row. Dereference and indexing yield row values; 
 Cursors carry an address at runtime and derive their byte stride from their type. They store no bounds. Construction requires compile-time proof that backing byte size is divisible by byte stride:
 
 ```text
-#array % cursorStride == 0
+sizeof(array) % cursorStride == 0
 ```
 
 Construction over larger backing arrays and casts from raw pointers remains to be specified. No cursor(...) built-in was adopted.
@@ -639,20 +637,20 @@ This avoids requiring callers to reassign the head returned by g_list_append. Th
 
 Modules come from directory structure. There is no md/module declaration and no ex export modifier. Each directory can supply index.at as its barrel, selecting and aliasing its intended public surface.
 
-Imports use im, comma-separated lists, and optional as. The final component supplies the default local name. Conflicting imported names require aliases.
+Imports use import, comma-separated lists, and optional as. The final component supplies the default local name. Conflicting imported names require aliases.
 
 ```text
-im math.sqrt
-im math.sin, math.cos as cosine
+import math.sqrt
+import math.sin, math.cos as cosine
 ```
 
 Module imports bind namespaces; individual-name imports bind the name:
 
 ```text
-im tools
+import tools
 tools.run()
 
-im tools.run
+import tools.run
 run()
 ```
 
@@ -663,8 +661,8 @@ A module import resolves its barrel. Direct file imports may bypass the barrel; 
 For example, from the directory containing foo:
 
 ```text
-im foo.bar       ' Loads foo/bar/index.at.
-im foo.bar.blah  ' Loads foo/bar/blah.at.
+import foo.bar       # Loads foo/bar/index.at.
+import foo.bar.blah  # Loads foo/bar/blah.at.
 ```
 
 A barrel author chooses the names it exposes through imports and aliases. A barrel is an API convention, not an enforced privacy boundary.
@@ -692,7 +690,7 @@ native:
 
 Dependencies initially use local filesystem paths. The manifest may explicitly name paths outside the package even though source imports cannot traverse upward. Registry and version-resolution features are deferred.
 
-Declaring a dependency automatically binds its package namespace throughout the consuming package. Without an alias, use its declared dependency name; with an alias, use only that alias. No separate im is required merely to access the package namespace. im can still import individual names or internal files.
+Declaring a dependency automatically binds its package namespace throughout the consuming package. Without an alias, use its declared dependency name; with an alias, use only that alias. No separate import is required merely to access the package namespace. import can still import individual names or internal files.
 
 Local/dependency root-name collisions must be rejected or resolved by manifest aliasing. The exact YAML schema is not final.
 
@@ -737,7 +735,7 @@ The next proposal pass should resolve interactions rather than add syntax indefi
 - Test files use kebab-case and any filename matching *test.at is a test file; test files are excluded from ordinary builds. Test declarations and runner behavior are deferred.
 - _ := expression for explicit discard is tentative.
 - Chained comparisons are optional and low priority.
-- Comment punctuation and escape details are provisional.
+- Block-comment syntax, documentation attachment, and escape details remain open.
 - Formal grammar must address inline-block extent, comma continuation, multiline delimiters, the ban on semicolon-newline, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
@@ -755,8 +753,8 @@ No tuples, named function-call arguments, early return, break, continue, defer, 
 # Example using the current rules
 
 ```text
-' point.at
-st Point:
+# point.at
+struct Point:
 	x: ~F64 = 0.0,
 	y: ~F64 = 0.0
 
@@ -771,17 +769,17 @@ fn translate(point: @~Point, dx: F64, dy: F64):
 ```
 
 ```text
-' index.at in the same directory
-im point.Point
-im point.distanceSquared
-im point.translate
+# index.at in the same directory
+import point.Point
+import point.distanceSquared
+import point.translate
 ```
 
 ```text
-' main.at beside the geometry directory
-im geometry.Point
-im geometry.distanceSquared
-im geometry.translate
+# main.at beside the geometry directory
+import geometry.Point
+import geometry.distanceSquared
+import geometry.translate
 
 fn main():
 	origin: Point := {0.0, 0.0}

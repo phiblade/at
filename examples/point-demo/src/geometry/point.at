@@ -1,8 +1,6 @@
-'''
-Inline coordinates permit mutation only when the containing Point
-is also accessed through writable storage.
-'''
-st Point:
+# Inline coordinates permit mutation only when the containing Point
+# is also accessed through writable storage.
+struct Point:
 	x: ~F64 = 0.0,
 	y: ~F64 = 0.0
 

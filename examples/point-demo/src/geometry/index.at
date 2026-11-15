@@ -1,4 +1,4 @@
-' This barrel selects the geometry API available to consumers.
-im point.Point
-im point.translate
-im distance.distanceSquared
+# This barrel selects the geometry API available to consumers.
+import point.Point
+import point.translate
+import distance.distanceSquared
