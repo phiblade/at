@@ -39,7 +39,7 @@ afterward()
 
 Both work() and finish() belong to the inline if body. An inline block consumes the rest of its logical line; this also applies to inline functions and lambdas.
 
-Commas separate items in definitions and lists, including across newlines. They are not optional in multiline lists. Trailing commas are permitted outside function calls; call commas have argument-slot semantics.
+Struct, union, and enum members are separate declarations, separated by newlines or semicolons rather than commas. Commas remain required between initializers, array elements, parameters, arguments, and import-list items, including across newlines. Trailing commas are permitted in those lists outside function calls; call commas have argument-slot semantics.
 
 Parentheses do not make newlines expression continuations. Multiline arithmetic must be split into intermediate expressions. Complete rules for delimiter-only lines, multiline argument lists, and continuation after commas still need a formal grammar.
 
@@ -111,7 +111,7 @@ A writable struct does not override a read-only field. Both the access to the co
 
 ```text
 struct Point:
-	x: ~F64,
+	x: ~F64
 	y: F64
 
 point: ~Point := {3.0, 4.0}
@@ -354,11 +354,11 @@ Indirect function calls remain positional. The availability of declaration defau
 
 # Structs and untagged unions
 
-struct declares a struct with C-compatible field order, alignment, and padding:
+struct declares a struct with C-compatible field order, alignment, and padding. Members are separated by newlines, or semicolons on the same line (for example, `struct Point: x: ~F64; y: ~F64`):
 
 ```text
 struct Point:
-	x: ~F64 = 0.0,
+	x: ~F64 = 0.0
 	y: ~F64 = 0.0
 ```
 
@@ -388,7 +388,7 @@ union declares a C-layout untagged union:
 
 ```text
 union Number:
-	integer: I64,
+	integer: I64
 	decimal: F64
 ```
 
@@ -419,8 +419,8 @@ An enum is a closed, ordered set of symbols, optionally with one associated valu
 
 ```text
 enum HttpStatus: I64:
-	Ok = 200,
-	Missing = 404,
+	Ok = 200
+	Missing = 404
 	Failed = 500
 ```
 
@@ -755,7 +755,7 @@ No tuples, named function-call arguments, early return, break, continue, defer, 
 ```text
 # point.at
 struct Point:
-	x: ~F64 = 0.0,
+	x: ~F64 = 0.0
 	y: ~F64 = 0.0
 
 fn distanceSquared(a: @Point, b: @Point): F64:
