@@ -1,0 +1,11 @@
+'''
+Inline coordinates permit mutation only when the containing Point
+is also accessed through writable storage.
+'''
+st Point:
+	x: ~F64 = 0.0,
+	y: ~F64 = 0.0
+
+fn translate(point: @~Point, dx: F64 = 0.0, dy: F64 = 0.0):
+	point@.x += dx
+	point@.y += dy
