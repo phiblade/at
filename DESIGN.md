@@ -1,6 +1,6 @@
 # at Language Design Draft
 
-`at` is a statically typed language designed for concise source code, fast compilation, C-like runtime performance, and explicit memory management. This draft records the current design and its open questions. The planned compiler is written in C and translates `.at` files to C11.
+`at` is a statically typed language designed for concise source code, fast compilation, C-like runtime performance, and explicit memory management. This draft records the current design and its open questions. The compiler is written in C and translates `.at` files to C11.
 
 ## Names and source conventions
 
@@ -757,16 +757,13 @@ The top-level code in `main.at` runs once in source order after module initializ
 
 If the final top-level statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. How to establish that a wider inferred result fits remains open. Access to command-line arguments also remains open.
 
-The planned compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
+The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
 For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The backend uses the resolved declarations and dependency order to emit C forward declarations and initialization calls.
 
-| Command | Meaning |
-| --- | --- |
-| `at build` | Debug build. |
-| `at bd` | Alias for `at build`. |
-| `at build --release` | Optimized release build. |
-| `at br` | Alias for `at build --release`. |
+For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
+
+The project build interface is open. Earlier proposals include `at build` (`at bd`) and `at build --release` (`at br`). Whether project builds share the compiler executable can be decided after measuring the standalone compiler.
 
 Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Neither profile adds runtime bounds checks or lifetime tracking.
 
@@ -801,5 +798,5 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The first compiler milestone builds a single `main.at` with integer arithmetic, named function calls, and an exit status. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers. Its sources are illustrative until a compiler is available.
+The compiler currently builds a single `main.at` containing an integer arithmetic expression and uses its result as the exit status. Named functions and calls complete the first milestone. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
 

@@ -1,6 +1,6 @@
 # Point demo
 
-A multi-file example of the [at language design](../../DESIGN.md). The `at` compiler is still planned.
+A multi-file example of the [at language design](../../DESIGN.md). Compiling it requires planned support for imports, structs, functions, and pointers.
 
 ```text
 point-demo/
@@ -19,4 +19,4 @@ The demo copies a writable point into a read-only snapshot, then moves the origi
 
 Debug assertions check squared distances of `25`, `52`, and `65` and confirm that the snapshot stays at `(3, 4)`. The final expression sets exit status `0`.
 
-The planned build commands from this directory are `at bd` for debug and `at br` for release. Release builds omit assertions.
+Release builds omit the assertions.
