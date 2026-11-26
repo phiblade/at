@@ -1,6 +1,6 @@
 # Point demo
 
-A small at project using a directory module and an `index.at` barrel. It follows the current [language design](../../DESIGN.md); no at compiler exists yet, so these sources are illustrative rather than executable today.
+A multi-file example of the [at language design](../../DESIGN.md). The `at` compiler is still planned.
 
 ```text
 point-demo/
@@ -13,10 +13,10 @@ point-demo/
       distance.at
 ```
 
-`main.at` imports the geometry barrel as `geo`. The barrel exposes `Point` and `translate` from `point.at`, and `distanceSquared` from `distance.at`. The distance implementation imports its type from the local `point.at` file. All source imports resolve within the importing directory or below it; no parent traversal or external dependency is needed.
+The manifest sets the source root to `src`, so `src/main.at` is the executable entry point. It imports the `geometry` barrel as `geo`. Inside `geometry`, `distance.at` explicitly imports `Point` from `point.at`.
 
-The example constructs a read-only origin and a writable point, then copies the point with `:=`. Moving the original through `@~Point` leaves the copy unchanged. Both the containing point and its coordinate fields explicitly permit writes. The second translation uses an empty argument slot to request the default horizontal offset.
+The demo copies a writable point into a read-only snapshot, then moves the original through `@~Point`. The first call to `translate` spreads a `Translation` struct with the provisional `..` syntax. The second uses an empty argument slot for the default horizontal offset.
 
-The squared distance starts at 25, becomes 52 after moving to `(4, 6)`, and becomes 65 after moving to `(4, 7)`. Debug assertions check these results and the unchanged snapshot. `main` ends with exit status zero; there is no console output.
+Debug assertions check squared distances of `25`, `52`, and `65` and confirm that the snapshot stays at `(3, 4)`. The final expression sets exit status `0`.
 
-Once the compiler is implemented, the intended build command from this directory is `at bd` (debug) or `at br` (release). The manifest selects `src/main.at` as the entry point. Assertions are omitted in release builds.
+The planned build commands from this directory are `at bd` for debug and `at br` for release. Release builds omit assertions.

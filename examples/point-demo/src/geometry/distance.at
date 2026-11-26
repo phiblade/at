@@ -1,7 +1,6 @@
 import point.Point
 
-# Both inputs are read-only; no square-root library is needed.
-fn distanceSquared(a: @Point, b: @Point): F64:
+function distanceSquared(a: @Point, b: @Point): F64:
 	dx := a@.x - b@.x
 	dy := a@.y - b@.y
 	dx * dx + dy * dy

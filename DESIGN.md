@@ -1,16 +1,12 @@
 # at Language Design Draft
 
-Working design record • 15 November 2026
+`at` is a statically typed language designed for concise source code, fast compilation, C-like runtime performance, and explicit memory management. This draft records the current design and its open questions. The planned compiler is written in C and translates `.at` files to C11.
 
-at is a statically typed language implemented in C, intended to offer concise, high-level source code with C-like performance and explicit memory management. The first compiler translates .at files into C11 and invokes a C compiler.
+## Names and source conventions
 
-This draft records the current design. Settled rules are stated directly; provisional choices and unresolved interactions are identified separately. It is a design record, not yet a complete grammar or an implemented specification.
+Source files use `.at` and kebab-case filenames. Types, including built-in types, use PascalCase. Functions, fields, and ordinary names use camelCase. Compiler enforcement of casing remains open.
 
-# Names and source conventions
-
-Source files use the .at extension and kebab-case filenames. Types use PascalCase, including built-in types; functions, fields, and ordinary names use camelCase. Whether casing is compiler-enforced remains open.
-
-Names have fixed declared or inferred types. Holding different types requires a variant. An inner scope may shadow an outer name; a second declaration of the same name in one scope is an error.
+Names have fixed declared or inferred types. A variant can hold values of different types. An inner scope can shadow an outer name. Each name is declared once per scope, with an exception for function overloads.
 
 ```text
 value: ~I64 := 5
@@ -22,13 +18,11 @@ if condition:
 	# This is a separate inner name.
 ```
 
-The language no longer supports unrestricted rebinding between unrelated types.
+## Statements and blocks
 
-# Statements and blocks
+Indentation defines blocks. Tabs are the intended indentation style; exact whitespace validation remains unspecified. Function declarations, aggregate declarations, and control-flow headers introduce blocks with a colon. Lambdas introduce their bodies with `=>`.
 
-Indentation defines blocks. Tabs are the intended indentation style; exact whitespace validation remains unspecified. Named declarations and control-flow headers introduce blocks with a colon.
-
-A newline ends a statement. A semicolon separates statements on the same line. A semicolon immediately followed by a newline is an error. A period is member access, not a statement terminator.
+A newline ends a statement. A semicolon separates statements on the same line and is an error immediately before a newline. A period denotes member access.
 
 ```text
 a := 1; b := 2
@@ -37,39 +31,39 @@ if ready: work(); finish()
 afterward()
 ```
 
-Both work() and finish() belong to the inline if body. An inline block consumes the rest of its logical line; this also applies to inline functions and lambdas.
+Both work() and finish() belong to the inline if body. An inline block consumes the rest of its logical line. An inline lambda body also ends at the closing delimiter of its enclosing construct or at a comma that separates entries in its enclosing list.
 
-Struct, union, and enum members are separate declarations, separated by newlines or semicolons rather than commas. Commas remain required between initializers, array elements, parameters, arguments, and import-list items, including across newlines. Trailing commas are permitted in those lists outside function calls; call commas have argument-slot semantics.
+Newlines or semicolons separate struct and union member declarations. Struct initializers, arrays, parameter lists, argument lists, and import lists use commas and allow a trailing comma.
 
-Parentheses do not make newlines expression continuations. Multiline arithmetic must be split into intermediate expressions. Complete rules for delimiter-only lines, multiline argument lists, and continuation after commas still need a formal grammar.
+A comma-separated list can continue on the next line after a comma. A delimited list can also break just after its opening delimiter or just before its matching closing delimiter. Multiline arithmetic must be split into intermediate expressions, including inside grouping parentheses.
 
-# Comments and documentation
+## Comments and documentation
 
-A # starts a comment through the end of the line. Consecutive # comments can span several lines; a separate block-comment delimiter is not yet settled.
+`#` starts a comment through the end of the line. Consecutive `#` lines can form a longer comment. A separate block-comment delimiter remains open.
+
+A block of `#` comments immediately above a declaration can document it. The provisional tag `@param name` describes a parameter, and `@compiletime` documents intended compile-time use.
 
 ```text
-# A line comment.
-value := 5  # An inline comment.
-
-# A multiline comment.
+# @param x The value to increment.
+# @compiletime Supports compile-time inputs.
+function increment(x: I64): I64:
+	x + 1
 ```
 
-Character and byte literals retain c"..." and b"..." syntax.
+Documentation tools and the linter interpret the tags. The linter can check parameter names and documented compile-time usage. Whether to retain documentation in debug metadata remains open.
 
-Earlier, all comments were proposed as structurally attached doc strings retained as debug metadata. Ordinary comments have since returned. The relationship between ordinary comments, attached documentation, and debug documentation metadata is unresolved; the earlier attachment model must not silently be treated as finalized.
-
-# Storage and assignment
+## Storage and assignment
 
 | Syntax | Meaning |
 | --- | --- |
-| name := expression | Declare storage and initialize it with a shallow copy of the expression value. |
-| name: Type := expression | The same, with an explicit type. |
-| target = expression | Assign into existing storage, subject to type and write permissions. |
-| pointer @= expression | Write through the pointer; conceptually C's *pointer = expression. |
-| &value | Take the address of storage. |
-| *pointer | Read the pointed-to value; forbidden as an lvalue. |
-| pointer@.field | Access a field through a pointer. |
-| value.field | Access an inline field. |
+| `name := expression` | Declare storage and initialize it with a shallow copy. |
+| `name: Type := expression` | Declare and initialize storage with an explicit type. |
+| `target = expression` | Assign into existing storage, subject to type and write permissions. |
+| `pointer @= expression` | Write through the pointer. |
+| `&value` | Take the address of storage. |
+| `*pointer` | Read the pointed-to value. |
+| `pointer@.field` | Access a field through a pointer. |
+| `value.field` | Access an inline field. |
 
 ```text
 a: ~I64 := 5
@@ -84,30 +78,26 @@ readback := *p
 
 q is a separate, read-only pointer value to writable integer storage. Changing p does not redirect q.
 
-Assignment expressions yield the assigned value. Operations without a meaningful result yield 0. No separate Unit return model has been adopted.
+Assignment expressions yield the assigned value. An assignment cannot be nested inside another assignment. Operations without a meaningful result yield `0`.
 
-Chained assignments are forbidden. An assignment may yield a value, but it cannot be nested inside another assignment.
+Use library operations to copy into existing structs or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
-Whole-struct and whole-array assignment with = is not supported. Their contents must be copied through library functions. Declaration with :=, parameter passing, and returns retain shallow value-copy semantics. There is no copy keyword.
+## Read permissions and write permissions
 
-# Read permissions and write permissions
-
-Everything is read-only by default. A ~ qualifier grants read/write access to the immediately following type layer.
+Storage is read-only by default. `~` grants read/write access to the immediately following type layer.
 
 | Type | Permissions |
 | --- | --- |
-| I64 | Read-only integer. |
-| ~I64 | Writable integer. |
-| @I64 | Fixed pointer to a read-only integer. |
-| @~I64 | Fixed pointer to a writable integer. |
-| ~@I64 | Writable pointer to a read-only integer. |
-| ~@~I64 | Writable pointer to a writable integer. |
+| `I64` | Read-only integer. |
+| `~I64` | Writable integer. |
+| `@I64` | Fixed pointer to a read-only integer. |
+| `@~I64` | Fixed pointer to a writable integer. |
+| `~@I64` | Writable pointer to a read-only integer. |
+| `~@~I64` | Writable pointer to a writable integer. |
 
-The earlier r, rw, and w syntax is superseded. Write-only access has no current replacement.
+Assignments and casts can preserve or drop permissions. A writable alias can still modify storage accessed through a read-only alias.
 
-Permissions can be dropped implicitly but cannot be gained through assignment or casts. Read-only access restricts that access path; another authorized writable alias can change the same storage.
-
-A writable struct does not override a read-only field. Both the access to the containing storage and the member's declaration must permit the write.
+A struct field write requires writable access to both the containing storage and the field.
 
 ```text
 struct Point:
@@ -130,9 +120,9 @@ box: Box := {&number}
 box.item @= 20  # Allowed: changes number.
 ```
 
-Replacing box.item itself would be forbidden.
+The read-only `box` fixes the pointer stored in `box.item`.
 
-# Initialization and deferred expressions
+## Initialization and deferred expressions
 
 Uninitialized writable storage is allowed:
 
@@ -141,9 +131,9 @@ answer: ~I64
 answer = 42
 ```
 
-Reading before initialization is a compile-time error. The intended compiler analysis includes initialization across branches and function calls, but exact guarantees through aliases, foreign calls, and output parameters are still to be designed.
+Reading before initialization is a compile-time error. The intended analysis covers branches and function calls. Guarantees through aliases, foreign calls, and output parameters remain open.
 
-A read-only declaration cannot be left without an initializer. It must have an immediate initializer or an explicit deferred expression.
+A read-only declaration requires an immediate initializer or an explicit deferred expression.
 
 ```text
 answer: I64             # Error.
@@ -152,7 +142,7 @@ answer: I64 := ?pending # Valid deferred initializer.
 pending = 42
 ```
 
-?name introduces or refers to a local single-binding placeholder. It exists in compiler bookkeeping and has no independent runtime object. Its eventual binding may still compute a runtime value.
+`?name` introduces or refers to a local single-binding placeholder tracked by the compiler. Binding it can compute a runtime value.
 
 Deferred initializers may contain computation and multiple placeholders:
 
@@ -192,11 +182,11 @@ else:
 
 Read-only struct fields can be initialized this way too. The object remains unreadable until its deferred initialization resolves.
 
-# Primitive types and literals
+## Primitive types and literals
 
-Integer types are I8, I16, I32, I64, U8, U16, U32, and U64. Floating-point types are F32 and F64. Bool literals are true and false.
+Integer types are `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, and `U64`. Floating-point types are `F32` and `F64`. `Bool` literals are `true` and `false`.
 
-Unconstrained integer literals default to I64; floating-point literals default to F64. An expected type can determine a literal's type when the value fits.
+Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
 ```text
 small: U8 := 5
@@ -227,7 +217,7 @@ byte := b"a"
 
 A character literal must contain one scalar; a byte literal must fit one byte. C-style escapes, Rust-style Unicode escapes such as \u{732B}, and byte escapes \xNN are provisionally accepted.
 
-# Strings
+## Strings
 
 String literals contain null-terminated UTF-8 bytes in static, read-only storage. Their default type is @U8 under the read-only defaults.
 
@@ -244,7 +234,7 @@ There is no string interpolation. Formatting uses runtime library functions with
 
 String == and != compare pointer addresses. Text comparison is a library operation.
 
-# Arithmetic and evaluation
+## Arithmetic and evaluation
 
 `sizeof(...)` reports the byte size of a type or expression. Its operand is not evaluated; `sizeof(Point)` and `sizeof(point)` are the type and expression forms. Fixed-array size is known at compile time.
 
@@ -255,85 +245,112 @@ small := I16(value)
 decimal := F64(integer)
 ```
 
-Signed integer overflow is undefined behavior; unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
+Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
 
 C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
 
 Compound assignments such as +=, -=, *=, /=, %=, &=, |=, ^=, <<=, and >>= are supported. There are no ++ or -- operators.
 
-Operands and function arguments evaluate left to right. Short-circuit operators and conditional expressions evaluate only the required operands.
+Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 
-Conditions use C-style truthiness: zero and null are false, nonzero values are true.
+Conditions use C-style truthiness. Zero and null are false, and nonzero values are true.
 
 and and or short-circuit and return the selected operand, as in Python. not produces Bool. Different possible operand-result types can form a tagged variant.
 
-C arithmetic and bitwise precedence and Python-style logical precedence are the intended baseline; an exact operator table still needs to be written. Chained comparisons are a low-priority possibility, not a required initial feature.
+C arithmetic and bitwise precedence and Python-style logical precedence are the baseline for the operator table.
 
-# Functions and callable values
+## Compile-time evaluation
 
-Named functions use fn, parentheses for parameters, optional postfix return types, and a colon before the body:
+The compiler evaluates expressions at compile time when a construct requires a known value, such as a fixed array length or a range binding. It resolves calls normally and evaluates a call if its inputs are known and the executed operations are supported at compile time. Failure is a compile error at the use site. Ordinary calls take the runtime compilation path.
 
 ```text
-fn add(a: I64, b: I64): I64:
+range Codes((x) => increment(x), 1):
+	$First,
+	$Second
+```
+
+## Call arguments
+
+A call encloses its arguments in parentheses. `f()` supplies zero arguments, and `f(value,)` supplies the same single argument as `f(value)`. In a standalone expression, `(value)` groups the expression.
+
+An argument list is wholly positional or wholly labeled. Positional arguments match parameters in declaration order. Labeled arguments use `name = value` and match parameters by name, independent of order. Labels must be unique and name parameters of the callable.
+
+The provisional `foo(..g)` syntax passes the fields of the struct `g` as the entire positional argument list. The struct expression is evaluated once, and its fields supply one argument each in field declaration order.
+
+```text
+function foo(a: I64, b: I64):
+	a + b
+
+struct Bar:
+	a: I64
+	b: I64
+
+g: Bar := {0, 1}
+foo(..g)  # Same arguments as foo(g.a, g.b).
+```
+
+## Functions and callable values
+
+Named function declarations start with `function`. A colon introduces the body, which can be inline or indented on the next line.
+
+```text
+function add(a: I64, b: I64): I64:
 	a + b
 ```
 
-The final expression is the result. There is no early return keyword. Parameters and returned values use shallow value-copy semantics, including structs and arrays.
+Lambda expressions use `=>` before an inline or indented body. A binding can store a lambda value.
+
+```text
+square := (x: I64): I64 => x * x
+```
+
+Both forms use a parenthesized parameter list. Use `()` for zero parameters. An optional `: Type` after the list specifies the return type. Otherwise the return type is inferred.
+
+The final expression supplies the result.
 
 Reference parameters are explicit:
 
 ```text
-fn change(value: @~I64):
+function change(value: @~I64):
 	value @= 20
 ```
 
 Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. Returning a pointer to expired local storage remains programmer error; there is no general automatic promotion of escaping locals.
 
-Lambdas use fn and =>:
+Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
+
+Callable types use signatures without a body. Include parameter labels to make them available through the callable type:
 
 ```text
-square := fn x => x * x
-add := fn a: I64, b: I64 => a + b
-typedAdd := fn (a: I64, b: I64): I64 => a + b
-convertedAdd := fn a: I64, b: I64 => I64(a + b)
+type Operation = (I64, I64): I64
+type LabeledOperation = (left: I64, right: I64): I64
 ```
 
-An explicit lambda return annotation requires the parenthesized signature. Otherwise the return type is inferred.
+Callable values, including callable fields, use ordinary call syntax.
 
-Lambdas are function pointers, not closures. They cannot capture enclosing function locals, but can access module-level names. Named local functions are also allowed without captures; they compile to ordinary C functions with unique internal names.
+The compiler specializes unannotated parameters for the argument types used and checks the operations in each specialization. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
-Callable types use signatures without a body:
+## Default arguments and overloads
 
-```text
-type Operation = fn (I64, I64): I64
-```
-
-Callable values use ordinary call syntax, including callable fields. No implicit dot-call rewriting of ordinary functions is supported.
-
-Unannotated parameters make a function subject to compile-time specialization. The compiler emits concrete versions for argument types used; unsupported operations fail when a specialization is checked. No runtime type dispatch is required. Recursive functions are supported; inference limits for recursive definitions remain open.
-
-Explicit generic structs and their syntax are deferred. No generic-struct feature was adopted merely to support containers.
-
-# Default arguments and overloads
-
-Calls are positional only. Named function-call arguments were removed. Parameter defaults remain, but callers request each default using an empty argument slot:
+Leave an empty slot in a positional call or omit a label in a labeled call to request a parameter's default.
 
 ```text
-fn foo(a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64):
+function foo(a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64):
 	a + b + c + d
 
 foo(,,,5)
 foo(1, 2, 3, 5)
+foo(d = 5)
 ```
 
-Skipping a parameter without a default is an error. Defaults never reduce argument-slot count:
+An omitted argument requires a default. Positional calls have one slot per parameter. Each empty slot at the end requires an extra comma before the closing parenthesis.
 
 ```text
-foo(5)    # A one-slot call.
-foo(5,,)  # A three-slot call with two explicit default requests.
+f()        # Zero slots.
+f(,)       # One empty slot.
+f(5,)      # One supplied slot.
+f(5,,,)    # Three slots, two requesting defaults.
 ```
-
-A trailing call comma therefore cannot be treated as optional punctuation. Exact grammar for a single empty default slot and an empty zero-argument call remains to be settled.
 
 Default expressions:
 
@@ -344,17 +361,17 @@ Default expressions:
 - Follow ordinary lifetime rules.
 - May call functions and have side effects.
 
-Function overloading is supported. Exact matches are preferred; permitted implicit conversions are ranked following the general C++ approach. A candidate must be no worse for every supplied argument and better for at least one, with a uniquely best candidate required. Detailed conversion ranks and interactions with specialization remain open.
+Multiple `function` declarations can overload a name with distinct parameter signatures. Exact matches are preferred. A candidate wins if its conversions are at least as good for every supplied argument and better for at least one against each other viable candidate. Conversion ranking and its interaction with specialization remain open.
 
 Return types alone do not distinguish overloads. Omitted slots do not supply argument types for disambiguation.
 
 An expected callable type can select an overloaded function. Otherwise taking an ambiguous overloaded function value is an error.
 
-Indirect function calls remain positional. The availability of declaration defaults through callable values has not been fully settled.
+An indirect call can use labels exposed by its callable type. The availability of declaration defaults through callable values has not been fully settled.
 
-# Structs and untagged unions
+## Structs and untagged unions
 
-struct declares a struct with C-compatible field order, alignment, and padding. Members are separated by newlines, or semicolons on the same line (for example, `struct Point: x: ~F64; y: ~F64`):
+`struct` defines a type with C-compatible field order, alignment, and padding.
 
 ```text
 struct Point:
@@ -362,15 +379,15 @@ struct Point:
 	y: ~F64 = 0.0
 ```
 
-Field defaults are allowed. Initializers use braces and can be either wholly positional or wholly named:
+Braces initialize a struct with a type inferred from context or written explicitly as in `Point{...}`. Entries are either all positional or all labeled. Labeled entries use `name = value` and match unique fields by name.
 
 ```text
 a: Point := {3.0, 4.0}
-b: Point := {x = 3.0, y = 4.0}
+b := Point{y = 4.0, x = 3.0}
 c: Point := {x = 3.0}
 ```
 
-No mixing is allowed. The recorded policy requires complete positional initialization; named initializers may omit fields. Omitted fields use declared defaults, otherwise zero initialization when valid. A type without a valid zero requires an explicit initializer or field default, including a permitted deferred initializer.
+A positional list supplies one slot per field in declaration order, with an empty slot requesting the field's default. A labeled list can omit fields. Omitted fields use declared defaults, otherwise zero initialization when valid. A type without a valid zero requires an explicit initializer or field default, including a permitted deferred initializer.
 
 Distinct struct declarations create distinct types. Explicit value conversion is allowed between structs with matching field names, regardless of declaration order. Corresponding types must match or permit lossless field conversions.
 
@@ -378,13 +395,11 @@ Distinct struct declarations create distinct types. Explicit value conversion is
 position := Position(velocity)
 ```
 
-This creates a new value; it does not reinterpret the source object. Narrowing must be explicit in individual field expressions.
+This creates a new value by copying and converting fields. Narrowing must be explicit in individual field expressions.
 
-Whole-struct =, ==, and != are not supported. Content copying and equality are library operations.
+Recursive structs can refer to themselves through pointers and must have finite layouts. A type can refer to a later type declaration in the same file or to an imported type.
 
-Recursion through pointers is allowed; infinitely sized inline recursive layouts are errors. Declarations resolve throughout a module regardless of source-file order, and the C backend generates forward declarations.
-
-union declares a C-layout untagged union:
+`union` defines an untagged union with C layout.
 
 ```text
 union Number:
@@ -392,11 +407,11 @@ union Number:
 	decimal: F64
 ```
 
-Members overlap and the programmer tracks valid interpretation. This is distinct from tagged variants. Opaque types are deferred until foreign declarations are designed.
+Members share storage. The programmer tracks which member can be read.
 
-# Variants and type tests
+## Variants and type tests
 
-A | B is a tagged variant. It contains one active alternative and enough metadata to identify its type.
+`A | B` is a tagged variant that stores one active alternative and its type information.
 
 ```text
 value: I64 | F64 := 42
@@ -407,70 +422,100 @@ else:
 	value + 1.0
 ```
 
-is tests the active type and narrows the value in the matching branch. Branches and match arms with differing result types infer variants.
+`is` tests the active type and narrows the value in the matching branch. Branches and `match` arms with differing result types infer variants.
 
-Variant alternatives form a closed, explicit set. There is no universal Any type. Variant representation, alternative normalization, and qualifier interactions still need specification.
+Each variant has a closed set of alternatives. Representation, alternative normalization, and qualifier interactions remain open.
 
-# Symbols and enums
+## Symbols and domains
 
-$ is the symbol type and $Name denotes a symbol. A symbol's identity is unique within its namespace, and its runtime representation is opaque. Standalone symbols do not require an enum declaration.
+`$` is a compile-time symbol type. Equality compares package and spelling. A bare `$Name` uses the current package by default. `state := $Pending` binds a symbol for equality or matching.
 
-An enum is a closed, ordered set of symbols, optionally with one associated value type shared by all members:
+A dependency's symbol can be qualified as `storage.$Missing`, where `storage` is the dependency name or its alias in `at.yml`. An import such as `import storage.$Missing as $StorageMissing` binds another local name for the same symbol.
 
-```text
-enum HttpStatus: I64:
-	Ok = 200
-	Missing = 404
-	Failed = 500
-```
-
-A symbol cannot be redeclared with conflicting associated values in the same namespace. Separate namespaces may contain distinct symbols with the same spelling.
-
-Symbols belong to the surrounding namespace, not an additional enum-member namespace. Using the discussion's namespaced spelling, a symbol declared in foo is foo.$Ok, not foo.HttpStatus.$Ok. Final module/file namespace mapping follows the module rules below and still needs complete name-resolution details.
+`domain` provisionally declares a type with a closed set of symbols. Members can come from the current package or a dependency, with newlines or semicolons between entries. An optional `= value` binds an associated value such as a string. A bare entry carries only its symbol identity.
 
 ```text
-import responses.$Ok
-import process.$Ok as $ExitOk
+domain FileResult:
+	$Ok = "success"
+	$Missing = "file missing"
+	$Denied
 
-symbol := $Ok            # Type $.
-status: HttpStatus := $Ok
-code: I64 := $Ok          # Associated integer value.
+domain LookupOutcome:
+	$Found
+	$Missing
+
+result := LookupOutcome$Missing
+fileMessage := @U8(FileResult$Missing)  # "file missing"
 ```
 
-An enum type accepts only its member symbols. Enum-to-$ conversion is implicit. Converting $ back to an enum requires proven membership; is can establish and narrow that membership.
+A symbol can belong to several domains and keeps its identity in each. Its associated value is fixed within each domain and retrieved by explicit conversion to the associated type.
 
-A compatible expected value type retrieves a symbol's associated value. The resulting value no longer carries symbol identity. A conversion without proof of a compatible associated value is a compile-time type error.
+To construct a domain or range value in an ordinary expression, write `Type$Name`. The symbol must be a member of that type. For example, `LookupOutcome$Missing` has type `LookupOutcome`. A bare `$Name` in an ordinary expression has type `$` regardless of the expected type.
 
-Order is guaranteed within an enum by declaration order. No specific numeric ordinal, contiguous numeric representation, or public numeric index is promised. Internal dense table indices are an implementation detail. Numeric conversion retrieves an associated value, never the hidden representation.
+## Ranges
 
-Ordering operators compare members of the same enum in declaration order. Plain $ values support identity equality but no global ordering. Enum iteration visits members in declaration order.
+`range` declares a type whose members are symbols with associated numeric values. Entries are comma-separated. The compiler evaluates the seed, explicit values, and needed step calls at compile time, resolving the entries in declaration order.
 
-The older suggestion that enums themselves are U8 | T variants is superseded.
+Each member uses its explicit `= value` if present. The first member otherwise requires a seed as the second item in the header. Later omissions apply the step lambda to the preceding value.
 
-# Conditions and matching
+The step parameter determines how the range's associated values are typed.
 
-if is an expression and statement form. Python-style conditional expressions are also supported:
+- A concrete numeric annotation such as `I64` sets one type for the seed, explicit values, and step results. The ordinary conversion rules apply.
+- A numeric variant annotation such as `I64 | F64` allows members with different numeric types. Each step uses the concrete type of the preceding value for its arithmetic. The result retains its numeric type as an active alternative of the declared variant.
+- With an unannotated parameter, the compiler uses the seed and explicit assignments to infer a common numeric type. Ordinary literal defaults and lossless conversions guide inference.
+
+```text
+range Code((x) => x + 1, 1):
+	$First,
+	$Second,
+	$Third
+```
+
+The members of `Code` get `1`, `2`, and `3` as `I64` values. A range with a numeric variant annotation can change the numeric type used for subsequent steps when an explicit assignment supplies a different alternative.
+
+```text
+range MixedCode((x: I64 | F64) => x + 1, 1):
+	$First,           # I64 1
+	$Second,          # I64 2
+	$Fraction = 2.5,  # F64 2.5
+	$Next             # F64 3.5
+```
+
+```text
+range LookupResult((x) => x + 1):
+	$Found = 0,
+	$Missing = 1
+
+range HttpStatus((x: I64) => x + 1):
+	$Ok = 200,
+	$Missing = 404,
+	$MethodNotAllowed
+
+lookup := LookupResult$Missing
+httpStatus := HttpStatus$Ok
+lookupCode := I64(lookup)  # 1
+httpCode := I64(httpStatus)  # 200
+missingCode := I64(HttpStatus$Missing)  # 404
+```
+
+A range fixes each member's associated value. An explicit conversion retrieves it. Different ranges and domains can bind the same symbol to different values and types.
+
+At runtime, a domain or range value can use a C integer tag local to its type. The backend chooses a width that fits the number of members in that type. It can use those tags for matching and associated-value lookup, while the compiler tracks package-wide symbol identities during compilation.
+
+## Conditions and matching
+
+`if` can be used as an expression or a statement. The conditional expression also has a Python-style form.
 
 ```text
 result := 5 if condition else 10
 ```
 
-An omitted else produces the result type's zero value only if that is valid. Types without a valid zero, including restricted symbol types, require else. Zero initialization of structs follows their field types' validity requirements; variants need further rules.
+An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Zero initialization of variants remains open.
 
-There are no early returns.
-
-match is an expression supporting enum symbols, variant types, and integer, character, and Boolean constants:
+`match` supports symbols, variant types, and integer, character, and Boolean constants. `_` denotes the fallback arm.
 
 ```text
-message := match status:
-	$Ok: "success"
-	$Missing, $Failed: "error"
-```
-
-_ is the fallback arm:
-
-```text
-message := match code:
+message := match httpCode:
 	200: "success"
 	404: "missing"
 	_: "error"
@@ -478,11 +523,22 @@ message := match code:
 
 Multiple comma-separated cases can share an arm. Guards are allowed. Guarded cases do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
 
-Every possible case must be covered or a fallback supplied. Different arm result types infer a variant. The earlier $: fallback spelling is superseded.
+Every possible case must be covered or a fallback supplied. Different arm result types infer a variant.
 
-# Loops
+A `match` subject with a known domain or range type supplies the type for shorthand member labels. For example, `$Ok` stands for `HttpStatus$Ok` when the subject has type `HttpStatus`.
 
-while checks before its body. do while runs the body at least once. There is no break or continue.
+```text
+message := match httpStatus:
+	$Ok: "success"
+	$Missing: "missing"
+	$MethodNotAllowed: "method not allowed"
+```
+
+For domains and ranges, exhaustiveness is checked against their declared symbols. A match on the unrestricted `$` type selects its arm at compile time and requires a fallback arm.
+
+## Loops
+
+`while` checks its condition before the body. `do` with a trailing `while` runs its body at least once.
 
 ```text
 while condition:
@@ -493,7 +549,7 @@ do:
 while condition
 ```
 
-Range loops use to and optional by, with an exclusive stopping bound:
+Range loops use `to` for the exclusive stopping bound and optional `by` for the step.
 
 ```text
 for i in 0 to 10:
@@ -503,7 +559,7 @@ for i in 10 to 0 by -1:
 	process(i)
 ```
 
-by defaults to 1. Start, stop, and step evaluate once, left to right, before iteration. A statically known zero step is an error. Behavior for a runtime zero step still needs a rule.
+`by` defaults to `1`. Start, stop, and step evaluate once, left to right, before iteration. A statically known zero step is an error. Runtime zero steps remain open.
 
 Loop names are read-only by default. Array iteration copies elements unless an explicit reference type is requested:
 
@@ -515,9 +571,9 @@ for item: @~I64 in writableValues:
 	item @= *item * 2  # Changes the array element.
 ```
 
-Enum iteration is supported. Iteration protocols for library containers are not yet designed.
+Iteration protocols for library containers remain open.
 
-# Arrays
+## Arrays
 
 Arrays have fixed size and inline storage:
 
@@ -535,8 +591,6 @@ Arrays are zero-indexed. Known out-of-bounds accesses are compile errors. There 
 
 There is no built-in array-length operation. sizeof(array) reports byte size, not element count.
 
-Arrays shallow-copy on declaration, parameter passing, and return. Whole-array assignment and comparison operators are not supported; library functions handle contents.
-
 An expected pointer type permits array-to-element-pointer decay. Other contexts retain array value semantics.
 
 Multidimensional arrays use C-style row-major layout:
@@ -552,13 +606,11 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-There are no built-in dynamic-array or hash-map types or literals. The earlier angle-bracket dynamic literals and .. concatenation proposal were removed.
-
-# Pointers and cursors
+## Pointers and cursors
 
 Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.
 
-p[i] reads the same element as *(p + i). Unlike explicit dereference, indexing is allowed as an assignment target:
+`p[i]` reads the same element as `*(p + i)` and can be an assignment target.
 
 ```text
 p[2] = 42
@@ -598,9 +650,9 @@ Cursors carry an address at runtime and derive their byte stride from their type
 sizeof(array) % cursorStride == 0
 ```
 
-Construction over larger backing arrays and casts from raw pointers remains to be specified. No cursor(...) built-in was adopted.
+Construction over larger backing arrays and casts from raw pointers remain open.
 
-# Allocation and runtime libraries
+## Allocation and runtime libraries
 
 There is no garbage collection, ownership system, automatic destruction, or defer statement. Allocation and cleanup are explicit. Dangling references, double frees, and invalid memory access remain programmer responsibilities.
 
@@ -617,11 +669,11 @@ alloc(Type) allocates space for one value; alloc(Type, count) allocates contiguo
 
 Fresh allocation is intended to permit initialization and writable access; the exact writable result type and how it interacts with read-only field declarations must be formalized.
 
-Typed realloc is included provisionally, with C-style movement and failure behavior. Its signature and examples need to be updated to the final = versus @= rules; no final wrapper signature has been settled.
+Typed `realloc` is provisional and follows C's movement and failure behavior. Its signature remains open.
 
 GLib supplies containers through runtime bindings. C prefixes map to namespaces, and names adapt to at casing conventions. Exact binding naming is not final.
 
-GLib void* payloads can point to at tagged variants with a closed set of alternatives. The variant's active-type metadata remains available to is and match. No generic container type or universal Any is required.
+GLib `void*` payloads can point to `at` tagged variants, whose active type remains available to `is` and `match`.
 
 The programmer supplies payload storage, on the stack or heap, and keeps it alive. Freeing list nodes does not automatically free payloads.
 
@@ -631,20 +683,22 @@ Wrappers may improve C APIs by accepting the address of a head pointer and updat
 append(&items, &payload)
 ```
 
-This avoids requiring callers to reassign the head returned by g_list_append. The wrapper uses ordinary pointer assignment semantics; old examples that used items @= append(...) are superseded.
+The wrapper updates the head using ordinary pointer assignment.
 
-# Modules and package imports
+## Modules and package imports
 
-Modules come from directory structure. There is no md/module declaration and no ex export modifier. Each directory can supply index.at as its barrel, selecting and aliasing its intended public surface.
+Directories define modules. A directory's `index.at` is its barrel and selects the public names through imports and aliases.
 
-Imports use import, comma-separated lists, and optional as. The final component supplies the default local name. Conflicting imported names require aliases.
+Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
+
+`import` takes a comma-separated list. The last component supplies each local name unless `as` supplies an alias. Conflicting names require aliases.
 
 ```text
 import math.sqrt
 import math.sin, math.cos as cosine
 ```
 
-Module imports bind namespaces; individual-name imports bind the name:
+File and module imports bind namespaces. An individual-name import binds that name directly:
 
 ```text
 import tools
@@ -654,9 +708,9 @@ import tools.run
 run()
 ```
 
-Ordinary source imports resolve downward from the importing file's directory. They cannot traverse to parents or a source root. Shared code needed across branches is a separate declared package.
+Source imports resolve from the importing file's directory downward. A declared dependency shares code across directory branches.
 
-A module import resolves its barrel. Direct file imports may bypass the barrel; they are allowed, including across packages, but discouraged for consumers.
+A module import resolves its barrel. Direct file imports bypass the barrel and can cross package boundaries.
 
 For example, from the directory containing foo:
 
@@ -665,20 +719,19 @@ import foo.bar       # Loads foo/bar/index.at.
 import foo.bar.blah  # Loads foo/bar/blah.at.
 ```
 
-A barrel author chooses the names it exposes through imports and aliases. A barrel is an API convention, not an enforced privacy boundary.
+Local functions obey lexical scope.
 
-Local functions obey lexical scope, and local helper files need not be re-exported by a barrel. Exact distinctions between directory-module shared names, file namespaces, and explicit imports need consolidation.
+File-scope initializers run once before the executable entry file runs, in source order within each file. Initialization dependencies take precedence across files. Independent imports initialize in their written order, including from left to right in a comma-separated import list. A shared dependency initializes once.
 
-Module-level initializers run once before main, with dependencies first and source order preserved within a file. Cycles among function and type declarations are allowed where layouts remain finite; initialization cycles are errors. Cross-file initialization order is not finalized.
+Cycles among function and type declarations are allowed where layouts remain finite. Initialization cycles are errors.
 
-# Package manifest
+## Package manifest
 
-at.yml declares the package, source root, executable entry, dependencies, and native build requirements. The following shape is provisional:
+at.yml declares the package, source root, dependencies, and native build requirements. The following shape is provisional:
 
 ```yaml
 name: example
 source: src
-entry: src/main.at
 dependencies:
   glib:
     path: ../at-glib
@@ -690,115 +743,63 @@ native:
 
 Dependencies initially use local filesystem paths. The manifest may explicitly name paths outside the package even though source imports cannot traverse upward. Registry and version-resolution features are deferred.
 
-Declaring a dependency automatically binds its package namespace throughout the consuming package. Without an alias, use its declared dependency name; with an alias, use only that alias. No separate import is required merely to access the package namespace. import can still import individual names or internal files.
+Declaring a dependency automatically binds its namespace throughout the consuming package. The manifest alias takes precedence over the dependency name. Source imports can bind individual names or files from that package.
 
 Local/dependency root-name collisions must be rejected or resolved by manifest aliasing. The exact YAML schema is not final.
 
 Native binding packages can declare pkg-config requirements; dependent applications inherit those native build needs.
 
-# Entry point and build tools
+## Entry point and build tools
 
-Executables retain an explicit fn main. Its return type can be inferred:
+The reserved filename `main.at` identifies the executable entry point at the package's source root. Entry files are excluded from source imports. A package without a source-root `main.at` is a library.
 
-```text
-fn main():
-	0
-```
+The top-level code in `main.at` runs once in source order after module initialization. Its runtime bindings are local to that execution.
 
-A C-style argc/argv signature is also allowed, using the platform C integer type and nested byte pointers. Libraries omit the manifest entry.
+If the final top-level statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. How to establish that a wider inferred result fits remains open. Access to command-line arguments also remains open.
 
-The exit status must be representable as C int, with an empty body yielding 0. How an inferred I64 main result satisfies this boundary without violating the lossless-conversion rule remains unresolved; constants and proven ranges can be accepted.
+The planned compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
-The compiler is written in C and emits C11. It invokes a C compiler to build native executables. Generated #line directives map backend diagnostics to .at source locations. An --emit-c option preserves generated C for inspection.
+For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The backend uses the resolved declarations and dependency order to emit C forward declarations and initialization calls.
 
 | Command | Meaning |
 | --- | --- |
-| at build | Debug build. |
-| at bd | Alias for at build. |
-| at build --release | Optimized release build. |
-| at br | Alias for at build --release. |
+| `at build` | Debug build. |
+| `at bd` | Alias for `at build`. |
+| `at build --release` | Optimized release build. |
+| `at br` | Alias for `at build --release`. |
 
 Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Neither profile adds runtime bounds checks or lifetime tracking.
 
-assert(condition) runs in debug builds and is omitted in release builds, including evaluation of its condition.
+`assert(condition)` runs in debug builds. Release builds omit the assertion and evaluation of its condition.
 
 Unused locals and imports produce warnings, not build failures by default. Ordinary unused function results are allowed. Explicit _ := expression discard syntax is tentative.
 
-# Deferred decisions and specification gaps
+## Open design questions
 
-The next proposal pass should resolve interactions rather than add syntax indefinitely.
-
-- Foreign function declaration syntax and opaque types are deferred together. ex previously meant foreign, then exported; both meanings were dropped.
-- Exceptions are desired for later discussion. For now, errors use ordinary return values, without prejudging the eventual exception model.
+- Foreign function declarations and opaque types.
+- Exceptions. Current errors use ordinary return values.
 - Closures and captures are deferred. Current lambdas are plain function pointers.
 - Explicit generic structs are deferred.
-- Test files use kebab-case and any filename matching *test.at is a test file; test files are excluded from ordinary builds. Test declarations and runner behavior are deferred.
-- _ := expression for explicit discard is tentative.
+- Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
+- Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
-- Block-comment syntax, documentation attachment, and escape details remain open.
-- Formal grammar must address inline-block extent, comma continuation, multiline delimiters, the ban on semicolon-newline, and callable/default-slot edge cases.
+- Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
+- The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
 - Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
 - Zero initialization of variants and structs containing nonzeroable members needs a complete validity rule.
-- Symbol namespaces, repeated declarations, associated-value inference, enum layout, and linking across packages need a concrete representation model.
+- Domain declaration syntax, exact runtime tag layout, and membership checks for compile-time symbol values remain open.
+- Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
 - Array-by-value ABI lowering and temporary writable qualifiers need backend rules.
-- Package/file namespace resolution and cross-file initialization order need consolidation.
-- alloc permissions, realloc signatures, and main exit conversion need reconciliation with the final type rules.
+- Cross-file initialization dependencies through function calls need a precise rule.
+- alloc permissions, realloc signatures, and entry-file exit conversion need reconciliation with the final type rules.
 
-No tuples, named function-call arguments, early return, break, continue, defer, increment/decrement operators, runtime bounds checks, built-in dynamic containers, whole-aggregate assignment/comparison, or implicit dot-call rewriting are part of the current design.
+The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks, built-in dynamic containers, and implicit dot-call rewriting.
 
-# Example using the current rules
+## Implementation targets
 
-```text
-# point.at
-struct Point:
-	x: ~F64 = 0.0
-	y: ~F64 = 0.0
-
-fn distanceSquared(a: @Point, b: @Point): F64:
-	dx := a@.x - b@.x
-	dy := a@.y - b@.y
-	dx * dx + dy * dy
-
-fn translate(point: @~Point, dx: F64, dy: F64):
-	point@.x += dx
-	point@.y += dy
-```
-
-```text
-# index.at in the same directory
-import point.Point
-import point.distanceSquared
-import point.translate
-```
-
-```text
-# main.at beside the geometry directory
-import geometry.Point
-import geometry.distanceSquared
-import geometry.translate
-
-fn main():
-	origin: Point := {0.0, 0.0}
-	point: ~Point := {3.0, 4.0}
-	before := distanceSquared(&origin, &point)
-
-	translate(&point, 1.0, 2.0)
-	after := distanceSquared(&origin, &point)
-
-	square := fn x => x * x
-	squared := square(5)
-
-	bonus: I64 := ?amount + 1
-	amount = 4
-
-	assert(after > before)
-	assert(squared + bonus == 30)
-	0
-```
-
-These are illustrative design examples, not compiler-validated programs.
+The first compiler milestone builds a single `main.at` with integer arithmetic, named function calls, and an exit status. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers. Its sources are illustrative until a compiler is available.
 

@@ -1,22 +1,26 @@
 import geometry as geo
 
-fn main():
-	# The barrel exposes the type and operations from separate files.
-	origin: geo.Point := {0.0, 0.0}
-	point: ~geo.Point := {x = 3.0, y = 4.0}
-	snapshot := point
+struct Translation:
+	target: @~geo.Point
+	dx: F64
+	dy: F64
 
-	before := geo.distanceSquared(&origin, &point)
-	geo.translate(&point, 1.0, 2.0)
-	after := geo.distanceSquared(&origin, &point)
+origin: geo.Point := {0.0, 0.0}
+point: ~geo.Point := {x = 3.0, y = 4.0}
+snapshot := point
 
-	# An empty argument slot explicitly requests the dx default.
-	geo.translate(&point,,1.0)
-	finalDistance := geo.distanceSquared(&origin, &point)
+before := geo.distanceSquared(&origin, &point)
+translation: Translation := {&point, 1.0, 2.0}
+geo.translate(..translation)
+after := geo.distanceSquared(&origin, &point)
 
-	# The snapshot is an independent, read-only value.
-	assert(snapshot.x == 3.0 and snapshot.y == 4.0)
-	assert(before == 25.0)
-	assert(after == 52.0)
-	assert(finalDistance == 65.0)
-	0
+# An empty argument slot explicitly requests the dx default.
+geo.translate(&point,,1.0)
+finalDistance := geo.distanceSquared(&origin, &point)
+
+# The snapshot is an independent, read-only value.
+assert(snapshot.x == 3.0 and snapshot.y == 4.0)
+assert(before == 25.0)
+assert(after == 52.0)
+assert(finalDistance == 65.0)
+0
