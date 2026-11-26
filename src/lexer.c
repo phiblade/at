@@ -38,6 +38,9 @@ Token next_token(Lexer *lexer)
         token.kind = TOK_NEWLINE;
         lexer->line_start = s;
         ++lexer->line;
+    } else if (*s == ':' && s[1] == '=') {
+        s += 2;
+        token.kind = TOK_BIND;
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;
@@ -54,13 +57,20 @@ Token next_token(Lexer *lexer)
     return token;
 }
 
-void source_error(const char *path, Token where, const char *message)
-{
+static void diagnostic(const char *path, Token where, const char *level, const char *message) {
     size_t column = (size_t)(where.text - where.line_start);
-    fprintf(stderr, "%s:%zu:%zu: error: %s\n", path, where.line, column + 1, message);
+    fprintf(stderr, "%s:%zu:%zu: %s: %s\n", path, where.line, column + 1, level, message);
     fwrite(where.line_start, 1, strcspn(where.line_start, "\r\n"), stderr);
     fputc('\n', stderr);
     for (size_t i = 0; i < column; ++i)
         fputc(where.line_start[i] == '\t' ? '\t' : ' ', stderr);
     fputs("^\n", stderr);
+}
+
+void source_error(const char *path, Token where, const char *message) {
+    diagnostic(path, where, "error", message);
+}
+
+void source_warning(const char *path, Token where, const char *message) {
+    diagnostic(path, where, "warning", message);
 }

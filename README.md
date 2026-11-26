@@ -20,10 +20,13 @@ Run `meson setup build` once per checkout. After editing the compiler, repeat th
 Save this program as `main.at`.
 
 ```text
-function add(a: I64, b: I64): I64:
-	a + b
+function distanceSquared(x: I64, y: I64): I64:
+	xx := x * x
+	yy := y * y
+	xx + yy
 
-add(20, 22)
+answer := distanceSquared(3, 4)
+answer
 ```
 
 From that directory, run the compiler built above (shown here as `at` on your path).
@@ -31,13 +34,17 @@ From that directory, run the compiler built above (shown here as `at` on your pa
 ```sh
 at
 ./main
-echo $?    # 42
+echo $?    # 25
 ```
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions and one optional entry expression. Each function takes positional `I64` parameters and returns the value of a single inline or indented expression. The return annotation is optional. Calls can appear before declarations.
+The compiler accepts uniquely named file-scope functions with positional `I64` parameters and an optional return annotation. Calls can appear before function declarations.
 
-Expressions support decimal `I64` literals, parameter names, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be declared `~I64`. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
-The entry result must fit a C `int`. Literal arithmetic is checked at compile time. When the entry calls a function, the executable checks the result before narrowing it and reports an error on overflow. An entry file containing only declarations or comments exits with zero.
+Expressions support decimal `I64` literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+
+A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
+
+In `main.at`, the final executable expression supplies the exit status. Ending the file's execution with a declaration or an empty body gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.

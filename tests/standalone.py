@@ -47,7 +47,6 @@ with TemporaryDirectory() as temp:
         ("40 +\n2\n", "1:5", "expected an expression"),
         ("(40 + 2", "1:8", "expected ')'"),
         ("40 2", "1:4", "unexpected text"),
-        ("4\n2", "2:1", "only one top-level expression"),
         ("9" * 20, "1:19", "integer literal exceeds I64 range"),
     ]:
         entry.write_text(source)
@@ -105,8 +104,8 @@ with TemporaryDirectory() as temp:
     run(root, root / "main", status=42)
 
     for source, location, message in [
-        ("function f(x: I64): y", "1:21", "unknown parameter"),
-        ("function f(x: I64): x\nx", "2:1", "unknown parameter"),
+        ("function f(x: I64): y", "1:21", "unknown name"),
+        ("function f(x: I64): x\nx", "2:1", "unknown name"),
         ("function f(): missing()", "1:15", "unknown function"),
         ("missing(42)", "1:1", "unknown function"),
         ("function f(x: I64): x\nf()", "2:1", "too few arguments"),
@@ -133,3 +132,90 @@ with TemporaryDirectory() as temp:
     entry.write_text("function first(): second()\nfunction second(): first()\n")
     run(root, at)
     run(root, root / "main")
+
+    entry.write_text("function distanceSquared(x: I64, y: I64): I64:\n"
+                     "\txx := x * x\n\tyy := y * y\n\txx + yy\n\n"
+                     "answer := distanceSquared(3, 4)\nanswer\n")
+    run(root, at, "--emit-c")
+    run(root, root / "main", status=25)
+    run(root, os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+        "main.c", "-o", "from-c")
+    run(root, root / "from-c", status=25)
+
+    # Each initializer runs once, discarded calls still execute, and only the
+    # final executable statement sets the exit status (even across declarations).
+    entry.write_text("saved := first(); middle(); saved + saved\n"
+                     "function first(): 21\nfunction middle(): 100\n")
+    run(root, at, "--emit-c")
+    run(root, root / "main", status=42)
+    main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
+    assert main_c.count("at_fn_first(") == main_c.count("at_fn_middle(") == 1
+    assert main_c.index("at_fn_first(") < main_c.index("at_fn_middle(")
+
+    for source, status in [
+        ("4\n2", 2),
+        ("function f(): x: I64 := 5; x * x\nf()", 25),
+        ("function f(): I64: x := 5; x * x\nf()", 25),
+        ("a: I64 := f(\r\n  4,\r\n); b := a + 1\r\n"
+         "function f(n: I64):\r\n  a := n * n; b := a + 1\r\n"
+         "  # keep the same block\r\n\r\n  b\r\nb", 18),
+        ("function box(): 21\nbox := box(); box + box", 42),
+        ("function square(x: I64): I64: result := x * x; result\nsquare(5)", 25),
+        ("function bump(): n: ~I64 := 40; n = n + 2\nbump()", 42),
+        ("function bump(n: ~I64): I64:\n  n = n + 2\nn := 40\nbump(n) + n", 82),
+        ("n: ~I64 := 40; n = 41; n = n + 1", 42),
+        ("n: ~I64 := 1; a := (n = 5); a + n", 10),
+        ("n: ~I64 := 10; n + (n = 32)", 42),
+        ("function pack(a: I64, b: I64, c: I64): a * 100 + b * 10 + c\n"
+         "n: ~I64 := 1; pack(n, (n = 2), n)", 122),
+        ("freezer_stock := 9; freezer_stock", 9),
+    ]:
+        entry.write_text(source)
+        run(root, at)
+        run(root, root / "main", status=status)
+
+    entry.write_text("function f():\n  42\n  unused := 9\n  0\nf()")
+    warning = run(root, at)
+    assert "main.at:3:3: warning: unused local" in warning.stderr
+    run(root, root / "main")
+    entry.write_text("42; unused := 9")
+    run(root, at)
+    run(root, root / "main")
+
+    for source, location, message in [
+        ("a := later\nlater := 2", "1:6", "local used before its declaration"),
+        ("function f(): a := a; a", "1:20", "local used before its declaration"),
+        ("function f():\n  a\n  a := 1", "2:3", "local used before its declaration"),
+        ("function f(): x := 5", "1:15", "function must end with an expression that produces a value"),
+        ("function square(x: I64): I64:\n  result := x * x\n  # end\n",
+         "2:3", "function must end with an expression that produces a value"),
+        ("function f(): answer: ~I64 := 1", "1:15", "function must end with an expression"),
+        ("x := y := 5", "1:8", "':=' starts a declaration"),
+        ("x: ~I64 := 1; x = x = 9", "1:21", "assignments cannot be nested"),
+        ("x: ~I64 := 1; x = (x = 9) + 2", "1:17", "assignments cannot be nested"),
+        ("function f(x: I64): x = 3", "1:21", "assignment requires writable storage"),
+        ("x = 2\nx: ~I64 := 4", "1:1", "local used before its declaration"),
+        ("x = 2", "1:1", "unknown name"),
+        ("1 = 2", "1:3", "expected a writable name"),
+        ("function f(a: I64): a\nx: ~I64 := 1; f(x = 2)", "2:17", "labeled arguments"),
+        ("a := 1; a := 2", "1:9", "duplicate local name"),
+        ("function f(x: I64): x := 1; x", "1:21", "duplicate local name"),
+        ("x := 1\nfunction f(): x", "2:15", "unknown name"),
+        ("function f(): x := 1; x\nx", "2:1", "unknown name"),
+        ("x := 1; x = 2", "1:9", "assignment requires writable storage"),
+        ("function f(): 1\nf := f()\nf()", "3:1", "I64 local cannot be called"),
+        ("a: F64 := 1", "1:4", "expected I64"),
+        ("a := 1; # trailing separator\na", "1:7", "expected a statement after ';'"),
+        ("function f():\n  a := 1\n   a", "3:4", "unexpected indentation"),
+        ("function f():\n    a := 1\n  a", "3:3", "unexpected indentation"),
+    ]:
+        entry.write_text(source)
+        failure = run(root, at, status=1, env={**os.environ, "CC": str(root / "absent-cc")})
+        assert f"main.at:{location}: error: {message}" in failure.stderr, failure.stderr
+
+    if sizeof(c_int) < 8:
+        entry.write_text("value := 9223372036854775807\nvalue")
+        run(root, at)
+        assert "entry result must fit a C int" in run(root, root / "main", status=1).stderr
+        entry.write_text("function f(): 1\nf()\n9223372036854775807")
+        assert "entry result must fit a C int" in run(root, at, status=1).stderr

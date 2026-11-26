@@ -17,7 +17,7 @@ static void signature(FILE *out, const Function *f)
         fputs("void", out);
     for (Parameter *p = f->parameters; p; p = p->next) {
         fputs("int64_t ", out);
-        name(out, "at_arg_", p->name);
+        name(out, "at_var_", p->name);
         if (p->next)
             fputs(", ", out);
     }
@@ -39,9 +39,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         else
             fprintf(out, "INT64_C(%" PRId64 ")", expr->value);
         break;
-    case PARAMETER:
-        name(out, "at_arg_", expr->token);
+    case NAME_REF:
+        name(out, "at_var_", expr->token);
         break;
+    case ASSIGN:
     case ARITHMETIC:
         fputc('(', out);
         if (expr->operands.left)
@@ -63,30 +64,51 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 }
 
-/* Inner operations get temporaries in source order. The root feeds its caller's statement. */
-static void emit_statement(FILE *out, Expr *expr, size_t *counter, const char *prefix)
-{
-    if (expr->kind == ARITHMETIC) {
-        if (expr->operands.left)
-            emit_statement(out, expr->operands.left, counter, NULL);
-        emit_statement(out, expr->operands.right, counter, NULL);
-    } else if (expr->kind == CALL) {
-        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument)
-            emit_statement(out, arg, counter, NULL);
-    } else if (!prefix) {
+static void emit_inputs(FILE *out, Expr *expr, size_t *counter);
+
+static void emit_temporary(FILE *out, Expr *expr, size_t *counter, bool capture_names) {
+    if (expr->kind == LITERAL || (expr->kind == NAME_REF && !capture_names))
         return;
-    }
-    fprintf(out, "#line %zu\n    ", expr->token.line);
-    size_t id = 0;
-    if (prefix) {
-        fputs(prefix, out);
-    } else {
-        id = ++*counter;
-        fprintf(out, "int64_t at_tmp_%zu = ", id);
-    }
+    emit_inputs(out, expr, counter);
+    size_t id = ++*counter;
+    fprintf(out, "#line %zu\n    int64_t at_tmp_%zu = ", expr->token.line, id);
     emit_expr(out, expr);
     fputs(";\n", out);
     expr->temporary = id;
+}
+
+/* Evaluate nested operations once in source order before emitting the root. */
+static void emit_inputs(FILE *out, Expr *expr, size_t *counter) {
+    if (expr->kind == ASSIGN) {
+        emit_inputs(out, expr->operands.right, counter);
+    } else if (expr->kind == ARITHMETIC) {
+        if (expr->operands.left)
+            emit_temporary(out, expr->operands.left, counter,
+                           expr->operands.right->contains_assignment);
+        emit_temporary(out, expr->operands.right, counter, false);
+    } else if (expr->kind == CALL) {
+        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument)
+            emit_temporary(out, arg, counter, expr->contains_assignment);
+    }
+}
+
+/* Leave the final expression for the caller's return or exit-status conversion. */
+static Expr *emit_statements(FILE *out, const Body *body, size_t *counter) {
+    Expr *result = body_result(body);
+    Statement *stop = result ? body->last : NULL;
+    for (Statement *s = body->first; s != stop; s = s->next) {
+        emit_inputs(out, s->expr, counter);
+        if (s->name.text) {
+            fprintf(out, "#line %zu\n    %sint64_t ", s->name.line, s->writable ? "" : "const ");
+            name(out, "at_var_", s->name);
+            fputs(" = ", out);
+        } else {
+            fprintf(out, "#line %zu\n    (void)", s->expr->token.line);
+        }
+        emit_expr(out, s->expr);
+        fputs(";\n", out);
+    }
+    return result;
 }
 
 static void source_file(FILE *out, const char *path)
@@ -104,7 +126,7 @@ static void source_file(FILE *out, const char *path)
 void emit_program(FILE *out, const char *path, Program *program)
 {
     fputs("#include <stdint.h>\n#include <limits.h>\n", out);
-    if (program->entry_calls_function)
+    if (program->runtime_exit_check)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
     fputc('\n', out);
     source_file(out, path);
@@ -118,18 +140,23 @@ void emit_program(FILE *out, const char *path, Program *program)
         signature(out, f);
         fputs("\n{\n", out);
         size_t counter = 0;
-        emit_statement(out, f->body, &counter, "return ");
-        fputs("}\n", out);
+        Expr *result = emit_statements(out, &f->body, &counter);
+        emit_inputs(out, result, &counter);
+        fprintf(out, "#line %zu\n    return ", result->token.line);
+        emit_expr(out, result);
+        fputs(";\n}\n", out);
     }
 
-    Expr *entry = program->entry;
     fputs("\nint main(void)\n{\n", out);
+    size_t counter = 0;
+    Expr *entry = emit_statements(out, &program->entry, &counter);
     if (!entry) {
         fputs("    return 0;\n", out);
-    } else if (program->entry_calls_function) {
-        size_t counter = 0;
-        emit_statement(out, entry, &counter, "int64_t result = ");
-        fputs("    if (result < INT_MIN || result > INT_MAX) {\n"
+    } else if (program->runtime_exit_check) {
+        emit_inputs(out, entry, &counter);
+        fprintf(out, "#line %zu\n    int64_t result = ", entry->token.line);
+        emit_expr(out, entry);
+        fputs(";\n    if (result < INT_MIN || result > INT_MAX) {\n"
               "        fputs(\"at: entry result must fit a C int\\n\", stderr);\n"
               "        return EXIT_FAILURE;\n    }\n", out);
         fprintf(out, "#line %zu\n    return (int)result;\n", entry->token.line);

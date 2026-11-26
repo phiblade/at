@@ -9,7 +9,7 @@
 enum { MAX_DEPTH = 256 };
 
 /* Names and locations borrow the source buffer. Nodes live until the file is done. */
-typedef union { Expr expr; Function function; Parameter parameter; } Node;
+typedef union { Expr expr; Statement statement; Function function; Parameter parameter; } Node;
 typedef struct Block {
     struct Block *next;
     size_t used;
@@ -92,11 +92,13 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->kind = kind;
     expr->token = token;
     expr->height = 1;
+    expr->contains_assignment = kind == ASSIGN;
     return expr;
 }
 
 static void include_child(Parser *p, Expr *parent, const Expr *child)
 {
+    parent->contains_assignment |= child->contains_assignment;
     if (child->height >= MAX_DEPTH)
         fail(p, parent->token, "expression is too deeply nested");
     if (parent->height <= child->height)
@@ -150,13 +152,16 @@ static Expr *operand(Parser *p, unsigned depth)
         fail(p, t, "expected an expression");
     take(p);
     if (!accept(p, '('))
-        return node(p, PARAMETER, t);
+        return node(p, NAME_REF, t);
 
     Expr *call = node(p, CALL, t);
     Expr **tail = &call->arguments;
     newlines(p);
     if (!accept(p, ')')) {
         do {
+            Lexer lookahead = p->lexer;
+            if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=')
+                fail(p, p->token, "labeled arguments are not supported yet");
             Expr *arg = expression(p, 1, depth + 1);
             include_child(p, call, arg);
             *tail = arg;
@@ -169,8 +174,9 @@ static Expr *operand(Parser *p, unsigned depth)
 static int precedence(int op)
 {
     switch (op) {
-    case '+': case '-': return 1;
-    case '*': case '/': case '%': return 2;
+    case '=': return 1;
+    case '+': case '-': return 2;
+    case '*': case '/': case '%': return 3;
     default: return 0;
     }
 }
@@ -179,12 +185,22 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
 {
     Expr *left = operand(p, depth);
     for (;;) {
+        if (p->token.kind == TOK_BIND)
+            fail(p, p->token, "':=' starts a declaration and cannot be used in an expression");
         int level = precedence(p->token.kind);
         if (level < minimum)
             return left;
         Token op = take(p);
         Expr *right = expression(p, level + 1, depth + 1);
-        Expr *expr = node(p, ARITHMETIC, op);
+        ExprKind kind = ARITHMETIC;
+        if (op.kind == '=') {
+            if (left->contains_assignment || right->contains_assignment)
+                fail(p, op, "assignments cannot be nested");
+            if (left->kind != NAME_REF)
+                fail(p, op, "expected a writable name on the left of '='");
+            kind = ASSIGN;
+        }
+        Expr *expr = node(p, kind, op);
         expr->operands.left = left;
         expr->operands.right = right;
         include_child(p, expr, left);
@@ -216,9 +232,48 @@ static Function *find_function(Program *program, Token name)
     return NULL;
 }
 
-static Function *function_definition(Parser *p)
-{
-    Token keyword = take(p);
+static void parse_statement(Parser *p, Body *body) {
+    Statement *s = &allocate(p)->statement;
+    if (p->token.kind == TOK_NAME) {
+        Lexer lookahead = p->lexer;
+        int next = next_token(&lookahead).kind;
+        if (next == TOK_BIND || next == ':') {
+            s->name = take(p);
+            if (accept(p, ':')) {
+                s->writable = accept(p, '~');
+                integer_type(p);
+            }
+            expect(p, TOK_BIND, "expected ':=' in binding");
+        }
+    }
+    s->expr = expression(p, 1, 1);
+    if (body->last)
+        body->last->next = s;
+    else
+        body->first = s;
+    body->last = s;
+}
+
+/* Returns true when the next statement starts a new logical line. */
+static bool end_statement(Parser *p) {
+    if (p->token.kind == ';') {
+        Token separator = take(p);
+        if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END)
+            fail(p, separator, "expected a statement after ';'");
+        return false;
+    }
+    if (p->token.kind != TOK_END && p->token.kind != TOK_NEWLINE)
+        fail(p, p->token, "unexpected text after expression");
+    newlines(p);
+    return true;
+}
+
+static ptrdiff_t column(Token t) {
+    return t.text - t.line_start;
+}
+
+static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
+    take(p);
     Token name = expect(p, TOK_NAME, "expected a function name");
     if (find_function(&p->program, name))
         fail(p, name, "duplicate function name");
@@ -233,25 +288,43 @@ static Function *function_definition(Parser *p)
             if (find_parameter(f, param))
                 fail(p, param, "duplicate parameter name");
             expect(p, ':', "expected ':' after parameter name");
-            integer_type(p);
             *tail = &allocate(p)->parameter;
             (*tail)->name = param;
+            (*tail)->writable = accept(p, '~');
+            integer_type(p);
             tail = &(*tail)->next;
         } while (more_items(p));
     }
     expect(p, ':', "expected ':' after parameter list");
     Lexer lookahead = p->lexer;
     if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == ':') {
-        integer_type(p);
-        take(p); /* Colon before the annotated function's body. */
+        /* An unannotated inline body can start with 'name: I64 := ...'. */
+        Token type = next_token(&lookahead);
+        if (type.kind == '~')
+            type = next_token(&lookahead);
+        bool typed_local = !token_is(p->token, "I64") && type.kind == TOK_NAME &&
+                           next_token(&lookahead).kind == TOK_BIND;
+        if (!typed_local) {
+            integer_type(p);
+            take(p);
+        }
     }
-    if (accept(p, TOK_NEWLINE)) {
+    bool indented = accept(p, TOK_NEWLINE);
+    if (indented) {
         newlines(p);
-        if (p->token.kind == TOK_END ||
-            p->token.text - p->token.line_start <= keyword.text - keyword.line_start)
+        if (p->token.kind == TOK_END || column(p->token) <= top_indent)
             fail(p, p->token, "expected an indented function body");
     }
-    f->body = expression(p, 1, 1);
+    ptrdiff_t indent = column(p->token);
+    for (;;) {
+        parse_statement(p, &f->body);
+        if (!end_statement(p))
+            continue;
+        if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
+            break;
+        if (column(p->token) > indent)
+            fail(p, p->token, "unexpected indentation in function body");
+    }
     return f;
 }
 
@@ -259,48 +332,83 @@ static void parse_file(Parser *p)
 {
     p->token = next_token(&p->lexer);
     newlines(p);
-    ptrdiff_t top_indent = p->token.text - p->token.line_start;
+    ptrdiff_t top_indent = column(p->token);
+    bool line_start = true;
     Function **tail = &p->program.functions;
     while (p->token.kind != TOK_END) {
-        if (p->token.text - p->token.line_start != top_indent)
+        if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
         if (p->token.kind == TOK_FUNCTION) {
-            *tail = function_definition(p);
+            *tail = function_definition(p, top_indent);
             tail = &(*tail)->next;
+            line_start = true;
         } else {
-            if (p->program.entry)
-                fail(p, p->token, "only one top-level expression is supported");
-            p->program.entry = expression(p, 1, 1);
+            parse_statement(p, &p->program.entry);
+            line_start = end_statement(p);
         }
-        if (p->token.kind != TOK_END && p->token.kind != TOK_NEWLINE)
-            fail(p, p->token, "unexpected text after expression");
-        newlines(p);
     }
 }
 
-/* All declarations are indexed before any body is checked. */
-static void resolve(Parser *p, Function *scope, Expr *expr)
-{
+typedef struct {
+    Function *function;
+    Statement *locals;
+    Statement *current;
+} Scope;
+
+static Statement *find_local(const Scope *scope, Token name) {
+    for (Statement *s = scope->locals; s; s = s->previous_binding)
+        if (same_name(s->name, name))
+            return s;
+    return NULL;
+}
+
+static _Noreturn void unbound(Parser *p, const Scope *scope, Token name, const char *message) {
+    for (Statement *s = scope->current; s; s = s->next)
+        if (s->name.text && same_name(s->name, name))
+            fail(p, name, "local used before its declaration");
+    fail(p, name, message);
+}
+
+static bool resolve_storage(Parser *p, const Scope *scope, Token name) {
+    Statement *local = find_local(scope, name);
+    if (local) {
+        local->used = true;
+        return local->writable;
+    }
+    Parameter *param = scope->function ? find_parameter(scope->function, name) : NULL;
+    if (param)
+        return param->writable;
+    unbound(p, scope, name, "unknown name");
+}
+
+/* Resolve against the visible locals and report whether this is pure literal arithmetic. */
+static bool resolve(Parser *p, const Scope *scope, Expr *expr) {
     switch (expr->kind) {
     case LITERAL:
-        break;
-    case ARITHMETIC:
-        if (expr->operands.left)
-            resolve(p, scope, expr->operands.left);
+        return true;
+    case ARITHMETIC: {
+        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left);
+        bool right = resolve(p, scope, expr->operands.right);
+        return left && right;
+    }
+    case NAME_REF:
+        resolve_storage(p, scope, expr->token);
+        return false;
+    case ASSIGN: {
+        Token target = expr->operands.left->token;
+        if (!resolve_storage(p, scope, target))
+            fail(p, target, "assignment requires writable storage");
         resolve(p, scope, expr->operands.right);
-        break;
-    case PARAMETER:
-        if (!scope || !find_parameter(scope, expr->token))
-            fail(p, expr->token, "unknown parameter");
-        break;
+        return false;
+    }
     case CALL: {
-        if (scope && find_parameter(scope, expr->token))
+        if (find_local(scope, expr->token))
+            fail(p, expr->token, "I64 local cannot be called");
+        if (scope->function && find_parameter(scope->function, expr->token))
             fail(p, expr->token, "I64 parameter cannot be called");
         Function *f = find_function(&p->program, expr->token);
         if (!f)
-            fail(p, expr->token, "unknown function");
-        if (!scope)
-            p->program.entry_calls_function = true;
+            unbound(p, scope, expr->token, "unknown function");
         Parameter *param = f->parameters;
         for (Expr *arg = expr->arguments; arg; arg = arg->next_argument) {
             if (!param)
@@ -310,9 +418,35 @@ static void resolve(Parser *p, Function *scope, Expr *expr)
         }
         if (param)
             fail(p, expr->token, "too few arguments");
-        break;
+        return false;
     }
     }
+    abort();
+}
+
+static bool resolve_body(Parser *p, Body *body, Function *function) {
+    Scope scope = {.function = function};
+    Expr *result = body_result(body);
+    bool runtime_result = false;
+    for (Statement *s = body->first; s; s = s->next) {
+        scope.current = s;
+        if (s->name.text && (find_local(&scope, s->name) ||
+                             (function && find_parameter(function, s->name))))
+            fail(p, s->name, "duplicate local name");
+        bool constant = resolve(p, &scope, s->expr);
+        if (s == body->last && result)
+            runtime_result = !constant;
+        if (s->name.text) {
+            s->previous_binding = scope.locals;
+            scope.locals = s;
+        }
+    }
+    if (function && !result)
+        fail(p, body->last->name, "function must end with an expression that produces a value");
+    for (Statement *s = body->first; s; s = s->next)
+        if (s->name.text && !s->used)
+            source_warning(p->path, s->name, "unused local");
+    return runtime_result;
 }
 
 static bool translate(Parser *p, FILE *output)
@@ -322,9 +456,8 @@ static bool translate(Parser *p, FILE *output)
         return false;
     parse_file(p);
     for (Function *f = p->program.functions; f; f = f->next)
-        resolve(p, f, f->body);
-    if (p->program.entry)
-        resolve(p, NULL, p->program.entry);
+        resolve_body(p, &f->body, f);
+    p->program.runtime_exit_check = resolve_body(p, &p->program.entry, NULL);
     emit_program(output, p->path, &p->program);
     if (ferror(output)) {
         perror("at: writing generated C");

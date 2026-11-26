@@ -78,7 +78,7 @@ readback := *p
 
 q is a separate, read-only pointer value to writable integer storage. Changing p does not redirect q.
 
-Assignment expressions yield the assigned value. An assignment cannot be nested inside another assignment. Operations without a meaningful result yield `0`.
+A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. An ordinary assignment with `=` currently yields the assigned value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
 
 Use library operations to copy into existing structs or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
@@ -306,7 +306,7 @@ square := (x: I64): I64 => x * x
 
 Both forms use a parenthesized parameter list. Use `()` for zero parameters. An optional `: Type` after the list specifies the return type. Otherwise the return type is inferred.
 
-The final expression supplies the result.
+The final statement of a named function or lambda must produce a value, whether its result type is explicit or inferred. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
 Reference parameters are explicit:
 
@@ -755,7 +755,7 @@ The reserved filename `main.at` identifies the executable entry point at the pac
 
 The top-level code in `main.at` runs once in source order after module initialization. Its runtime bindings are local to that execution.
 
-If the final top-level executable statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. The first implementation checks constant arithmetic at compile time and checks a call-dependent result at runtime before converting it. General static range proofs and access to command-line arguments remain open.
+If the final top-level executable statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. The compiler checks literal arithmetic at compile time. For a final expression that reads a local, makes an assignment, or calls a function, the executable checks the result before converting it. General static range proofs and access to command-line arguments remain open.
 
 The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
@@ -798,5 +798,5 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds a single `main.at` with decimal integer arithmetic, named `I64` functions, positional calls, and an exit status. It resolves forward references within the file and emits C11. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
+The compiler builds a single `main.at` with decimal integer arithmetic, named `I64` functions, positional calls, local bindings, assignment to writable integers, and statement sequences. It resolves forward function references within the file and emits C11. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
 
