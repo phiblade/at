@@ -1,4 +1,9 @@
+#ifdef __APPLE__
+/* Darwin exposes mkdtemp() in the full <unistd.h> namespace. */
+#define _DARWIN_C_SOURCE 1
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "compile.h"
 
 #include <errno.h>
