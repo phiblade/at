@@ -1,6 +1,6 @@
 # Point demo
 
-A multi-file example of the [at language design](../../DESIGN.md). Compiling it requires planned support for imports, structs, functions, and pointers.
+A multi-file example of the [at language design](../../DESIGN.md). Compiling it requires planned features including imports, structs, and pointers.
 
 ```text
 point-demo/

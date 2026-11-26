@@ -755,7 +755,7 @@ The reserved filename `main.at` identifies the executable entry point at the pac
 
 The top-level code in `main.at` runs once in source order after module initialization. Its runtime bindings are local to that execution.
 
-If the final top-level statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. How to establish that a wider inferred result fits remains open. Access to command-line arguments also remains open.
+If the final top-level executable statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. The first implementation checks constant arithmetic at compile time and checks a call-dependent result at runtime before converting it. General static range proofs and access to command-line arguments remain open.
 
 The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
@@ -798,5 +798,5 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler currently builds a single `main.at` containing an integer arithmetic expression and uses its result as the exit status. Named functions and calls complete the first milestone. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
+The compiler builds a single `main.at` with decimal integer arithmetic, named `I64` functions, positional calls, and an exit status. It resolves forward references within the file and emits C11. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
 

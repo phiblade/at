@@ -1,0 +1,29 @@
+#ifndef AT_LEXER_H
+#define AT_LEXER_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/* Punctuation tokens use their ASCII character as their kind. */
+enum { TOK_END = 256, TOK_NEWLINE, TOK_INTEGER, TOK_NAME, TOK_FUNCTION };
+
+typedef struct {
+    int kind;
+    const char *text;
+    size_t length;
+    const char *line_start;
+    size_t line;
+} Token;
+
+typedef struct {
+    const char *cursor;
+    const char *line_start;
+    size_t line;
+} Lexer;
+
+Token next_token(Lexer *lexer);
+bool token_is(Token token, const char *text);
+bool same_name(Token a, Token b);
+void source_error(const char *path, Token where, const char *message);
+
+#endif

@@ -75,3 +75,61 @@ with TemporaryDirectory() as temp:
     entry.write_text("# empty entry\n")
     run(root, at)
     run(root, root / "main")
+
+    entry.write_text("function add(a: I64, b: I64): I64:\n"
+                     "\ta + b\n\n"
+                     "add(20, 22)\n")
+    run(root, at)
+    run(root, root / "main", status=42)
+
+    # All three calls precede their declarations. The inner calls must run in order.
+    entry.write_text("combine(\n  left(),\n  right(), # trailing comma\n)\n"
+                     "function left(): I64: value(4)\n"
+                     "function right():\n  # body\n  value(2)\n"
+                     "function combine(\n  a: I64, b: I64,\n): a * 10 + b\n"
+                     "function value(a: I64): I64: a\n")
+    run(root, at, "--emit-c")
+    run(root, root / "main", status=42)
+    main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
+    steps = [line for line in main_c.splitlines() if "at_fn_" in line]
+    assert len(steps) == 3, steps
+    for line, name in zip(steps, ("at_fn_left", "at_fn_right", "at_fn_combine")):
+        assert name in line, line
+    run(root, os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+        "main.c", "-o", "from-c")
+    run(root, root / "from-c", status=42)
+
+    # C keywords and the entry function have ordinary, separate names in at.
+    entry.write_text("function main(int: I64): -(-int)\nmain(21) * 2\n")
+    run(root, at)
+    run(root, root / "main", status=42)
+
+    for source, location, message in [
+        ("function f(x: I64): y", "1:21", "unknown parameter"),
+        ("function f(x: I64): x\nx", "2:1", "unknown parameter"),
+        ("function f(): missing()", "1:15", "unknown function"),
+        ("missing(42)", "1:1", "unknown function"),
+        ("function f(x: I64): x\nf()", "2:1", "too few arguments"),
+        ("function f(): 0\nf(1)", "2:3", "too many arguments"),
+        ("function f(x: I64, x: I64): x", "1:20", "duplicate parameter name"),
+        ("function f(): 1\nfunction f(): 2", "2:10", "duplicate function name"),
+        ("function g(): 1\nfunction f(g: I64): g()", "2:21", "I64 parameter cannot be called"),
+        ("function f():\n42", "2:1", "expected an indented function body"),
+        ("function f(x: F64): x", "1:15", "expected I64"),
+        ("function f(): F64: 1", "1:15", "expected I64"),
+        ("function f(): 4\nf(,)", "2:3", "expected an expression"),
+    ]:
+        entry.write_text(source)
+        failure = run(root, at, status=1, env={**os.environ, "CC": str(root / "absent-cc")})
+        assert f"main.at:{location}: error: {message}" in failure.stderr, failure.stderr
+    run(root, root / "main", status=42)
+
+    if sizeof(c_int) < 8:
+        entry.write_text("function large(): 9223372036854775807\nlarge()\n")
+        run(root, at)
+        failure = run(root, root / "main", status=1)
+        assert "entry result must fit a C int" in failure.stderr
+
+    entry.write_text("function first(): second()\nfunction second(): first()\n")
+    run(root, at)
+    run(root, root / "main")

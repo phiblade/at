@@ -1,136 +1,172 @@
 #define _POSIX_C_SOURCE 200809L
 #include "compile.h"
+#include "program.h"
 
-#include <inttypes.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* A node contains a literal, a unary operator (right), or a binary operator. */
-typedef struct Expr {
-    char op;
-    unsigned height;
-    int64_t value;
-    struct Expr *left;
-    struct Expr *right;
-} Expr;
+enum { MAX_DEPTH = 256 };
+
+/* Names and locations borrow the source buffer. Nodes live until the file is done. */
+typedef union { Expr expr; Function function; Parameter parameter; } Node;
+typedef struct Block {
+    struct Block *next;
+    size_t used;
+    Node nodes[64];
+} Block;
 
 typedef struct {
     const char *path;
-    size_t line;
-    const char *start;
-    const char *cursor;
+    Lexer lexer;
+    Token token;
+    Program program;
+    Block *blocks;
+    jmp_buf failed;
 } Parser;
 
-enum { MAX_DEPTH = 256 };
-
-static void diagnostic(const Parser *p, const char *message)
+static _Noreturn void fail(Parser *p, Token where, const char *message)
 {
-    fprintf(stderr, "%s:%zu:%zu: error: %s\n%s\n", p->path, p->line,
-            (size_t)(p->cursor - p->start) + 1, message, p->start);
-    for (const char *s = p->start; s < p->cursor; ++s)
-        fputc(*s == '\t' ? '\t' : ' ', stderr);
-    fputs("^\n", stderr);
+    source_error(p->path, where, message);
+    longjmp(p->failed, 1);
 }
 
-static void skip_space(Parser *p)
+static Node *allocate(Parser *p)
 {
-    p->cursor += strspn(p->cursor, " \t");
-}
-
-static void free_expr(Expr *expr)
-{
-    if (expr) {
-        free_expr(expr->left);
-        free_expr(expr->right);
-        free(expr);
-    }
-}
-
-static Expr *node(Parser *p, char op, Expr *left, Expr *right, int64_t value)
-{
-    unsigned height = right ? right->height + 1 : 1;
-    if (left && left->height >= height)
-        height = left->height + 1;
-    Expr *expr = NULL;
-    if (height > MAX_DEPTH) {
-        diagnostic(p, "expression is too deeply nested");
-    } else {
-        expr = malloc(sizeof *expr);
-        if (expr) {
-            *expr = (Expr){op, height, value, left, right};
-            return expr;
+    Block *b = p->blocks;
+    if (!b || b->used == sizeof b->nodes / sizeof b->nodes[0]) {
+        b = calloc(1, sizeof *b);
+        if (!b) {
+            perror("at: allocating syntax tree");
+            longjmp(p->failed, 1);
         }
-        perror("at: allocating expression");
+        b->next = p->blocks;
+        p->blocks = b;
     }
-    free_expr(left);
-    free_expr(right);
-    return NULL;
+    return &b->nodes[b->used++];
 }
 
-static bool digit(char c)
+static Token take(Parser *p)
 {
-    return c >= '0' && c <= '9';
+    Token old = p->token;
+    p->token = next_token(&p->lexer);
+    return old;
+}
+
+static bool accept(Parser *p, int kind)
+{
+    if (p->token.kind != kind)
+        return false;
+    take(p);
+    return true;
+}
+
+static Token expect(Parser *p, int kind, const char *message)
+{
+    if (p->token.kind != kind)
+        fail(p, p->token, message);
+    return take(p);
+}
+
+static void newlines(Parser *p)
+{
+    while (accept(p, TOK_NEWLINE))
+        ;
+}
+
+/* After a list item, a line break is legal after a comma or before ')'. */
+static bool more_items(Parser *p)
+{
+    bool comma = accept(p, ',');
+    newlines(p);
+    if (accept(p, ')'))
+        return false;
+    if (!comma)
+        fail(p, p->token, "expected ',' or ')'");
+    return true;
+}
+
+static Expr *node(Parser *p, ExprKind kind, Token token)
+{
+    Expr *expr = &allocate(p)->expr;
+    expr->kind = kind;
+    expr->token = token;
+    expr->height = 1;
+    return expr;
+}
+
+static void include_child(Parser *p, Expr *parent, const Expr *child)
+{
+    if (child->height >= MAX_DEPTH)
+        fail(p, parent->token, "expression is too deeply nested");
+    if (parent->height <= child->height)
+        parent->height = child->height + 1;
 }
 
 static Expr *integer(Parser *p, bool negative)
 {
+    Token t = take(p);
     uint64_t magnitude = 0;
     uint64_t limit = (uint64_t)INT64_MAX + (negative ? 1u : 0u);
-    while (digit(*p->cursor)) {
-        unsigned d = (unsigned)(*p->cursor - '0');
-        if (magnitude > (limit - d) / 10) {
-            diagnostic(p, "integer literal exceeds I64 range");
-            return NULL;
+    for (size_t i = 0; i < t.length; ++i) {
+        unsigned digit = (unsigned)(t.text[i] - '0');
+        if (magnitude > (limit - digit) / 10) {
+            t.text += i;
+            fail(p, t, "integer literal exceeds I64 range");
         }
-        magnitude = magnitude * 10 + d;
-        ++p->cursor;
+        magnitude = magnitude * 10 + digit;
     }
-    int64_t value;
+    Expr *expr = node(p, LITERAL, t);
     if (magnitude > INT64_MAX)
-        value = INT64_MIN;
+        expr->value = INT64_MIN;
     else
-        value = negative ? -(int64_t)magnitude : (int64_t)magnitude;
-    return node(p, 0, NULL, NULL, value);
+        expr->value = negative ? -(int64_t)magnitude : (int64_t)magnitude;
+    return expr;
 }
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
 
 static Expr *operand(Parser *p, unsigned depth)
 {
-    skip_space(p);
-    if (depth > MAX_DEPTH) {
-        diagnostic(p, "expression is too deeply nested");
-        return NULL;
-    }
-    char c = *p->cursor;
-    if (digit(c))
+    Token t = p->token;
+    if (depth > MAX_DEPTH)
+        fail(p, t, "expression is too deeply nested");
+    if (t.kind == TOK_INTEGER)
         return integer(p, false);
-    if (c == '+' || c == '-') {
-        ++p->cursor;
-        skip_space(p);
-        if (digit(*p->cursor))
-            return integer(p, c == '-');
-        Expr *right = operand(p, depth + 1);
-        return right ? node(p, c, NULL, right, 0) : NULL;
+    if (accept(p, '+') || accept(p, '-')) {
+        if (p->token.kind == TOK_INTEGER)
+            return integer(p, t.kind == '-');
+        Expr *expr = node(p, ARITHMETIC, t);
+        expr->operands.right = operand(p, depth + 1);
+        include_child(p, expr, expr->operands.right);
+        return expr;
     }
-    if (c == '(') {
-        ++p->cursor;
+    if (accept(p, '(')) {
         Expr *inner = expression(p, 1, depth + 1);
-        if (!inner)
-            return NULL;
-        if (*p->cursor != ')') {
-            diagnostic(p, "expected ')'");
-            free_expr(inner);
-            return NULL;
-        }
-        ++p->cursor;
+        expect(p, ')', "expected ')'");
         return inner;
     }
-    diagnostic(p, "expected an expression");
-    return NULL;
+    if (t.kind != TOK_NAME)
+        fail(p, t, "expected an expression");
+    take(p);
+    if (!accept(p, '('))
+        return node(p, PARAMETER, t);
+
+    Expr *call = node(p, CALL, t);
+    Expr **tail = &call->arguments;
+    newlines(p);
+    if (!accept(p, ')')) {
+        do {
+            Expr *arg = expression(p, 1, depth + 1);
+            include_child(p, call, arg);
+            *tail = arg;
+            tail = &arg->next_argument;
+        } while (more_items(p));
+    }
+    return call;
 }
 
-static int precedence(char op)
+static int precedence(int op)
 {
     switch (op) {
     case '+': case '-': return 1;
@@ -142,104 +178,184 @@ static int precedence(char op)
 static Expr *expression(Parser *p, int minimum, unsigned depth)
 {
     Expr *left = operand(p, depth);
-    while (left) {
-        skip_space(p);
-        char op = *p->cursor;
-        int level = precedence(op);
+    for (;;) {
+        int level = precedence(p->token.kind);
         if (level < minimum)
-            break;
-        ++p->cursor;
+            return left;
+        Token op = take(p);
         Expr *right = expression(p, level + 1, depth + 1);
-        if (!right) {
-            free_expr(left);
-            return NULL;
+        Expr *expr = node(p, ARITHMETIC, op);
+        expr->operands.left = left;
+        expr->operands.right = right;
+        include_child(p, expr, left);
+        include_child(p, expr, right);
+        left = expr;
+    }
+}
+
+static void integer_type(Parser *p)
+{
+    if (!token_is(p->token, "I64"))
+        fail(p, p->token, "expected I64");
+    take(p);
+}
+
+static Parameter *find_parameter(Function *f, Token name)
+{
+    for (Parameter *param = f->parameters; param; param = param->next)
+        if (same_name(param->name, name))
+            return param;
+    return NULL;
+}
+
+static Function *find_function(Program *program, Token name)
+{
+    for (Function *f = program->functions; f; f = f->next)
+        if (same_name(f->name, name))
+            return f;
+    return NULL;
+}
+
+static Function *function_definition(Parser *p)
+{
+    Token keyword = take(p);
+    Token name = expect(p, TOK_NAME, "expected a function name");
+    if (find_function(&p->program, name))
+        fail(p, name, "duplicate function name");
+    Function *f = &allocate(p)->function;
+    f->name = name;
+    expect(p, '(', "expected '(' after function name");
+    Parameter **tail = &f->parameters;
+    newlines(p);
+    if (!accept(p, ')')) {
+        do {
+            Token param = expect(p, TOK_NAME, "expected a parameter name");
+            if (find_parameter(f, param))
+                fail(p, param, "duplicate parameter name");
+            expect(p, ':', "expected ':' after parameter name");
+            integer_type(p);
+            *tail = &allocate(p)->parameter;
+            (*tail)->name = param;
+            tail = &(*tail)->next;
+        } while (more_items(p));
+    }
+    expect(p, ':', "expected ':' after parameter list");
+    Lexer lookahead = p->lexer;
+    if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == ':') {
+        integer_type(p);
+        take(p); /* Colon before the annotated function's body. */
+    }
+    if (accept(p, TOK_NEWLINE)) {
+        newlines(p);
+        if (p->token.kind == TOK_END ||
+            p->token.text - p->token.line_start <= keyword.text - keyword.line_start)
+            fail(p, p->token, "expected an indented function body");
+    }
+    f->body = expression(p, 1, 1);
+    return f;
+}
+
+static void parse_file(Parser *p)
+{
+    p->token = next_token(&p->lexer);
+    newlines(p);
+    ptrdiff_t top_indent = p->token.text - p->token.line_start;
+    Function **tail = &p->program.functions;
+    while (p->token.kind != TOK_END) {
+        if (p->token.text - p->token.line_start != top_indent)
+            fail(p, p->token, "unexpected indentation at file scope");
+        if (p->token.kind == TOK_FUNCTION) {
+            *tail = function_definition(p);
+            tail = &(*tail)->next;
+        } else {
+            if (p->program.entry)
+                fail(p, p->token, "only one top-level expression is supported");
+            p->program.entry = expression(p, 1, 1);
         }
-        left = node(p, op, left, right, 0);
-    }
-    return left;
-}
-
-static void emit_expr(FILE *out, const Expr *expr)
-{
-    if (!expr) {
-        fputc('0', out);
-    } else if (!expr->op) {
-        if (expr->value == INT64_MIN)
-            fputs("INT64_MIN", out);
-        else if (expr->value < 0)
-            fprintf(out, "(-INT64_C(%" PRId64 "))", -expr->value);
-        else
-            fprintf(out, "INT64_C(%" PRId64 ")", expr->value);
-    } else {
-        fputc('(', out);
-        if (expr->left)
-            emit_expr(out, expr->left);
-        fprintf(out, " %c ", expr->op);
-        emit_expr(out, expr->right);
-        fputc(')', out);
+        if (p->token.kind != TOK_END && p->token.kind != TOK_NEWLINE)
+            fail(p, p->token, "unexpected text after expression");
+        newlines(p);
     }
 }
 
-static void emit_program(FILE *out, const Expr *expr, const char *path, size_t line)
+/* All declarations are indexed before any body is checked. */
+static void resolve(Parser *p, Function *scope, Expr *expr)
 {
-    fputs("#include <stdint.h>\n#include <limits.h>\n\n#define AT_RESULT ", out);
-    emit_expr(out, expr);
-    fprintf(out, "\n\nint main(void)\n{\n#line %zu \"", line);
-    for (const unsigned char *s = (const unsigned char *)path; *s; ++s) {
-        if (*s < ' ' || *s > '~' || *s == '"' || *s == '\\' || *s == '?')
-            fprintf(out, "\\%03o", (unsigned)*s);
-        else
-            fputc(*s, out);
+    switch (expr->kind) {
+    case LITERAL:
+        break;
+    case ARITHMETIC:
+        if (expr->operands.left)
+            resolve(p, scope, expr->operands.left);
+        resolve(p, scope, expr->operands.right);
+        break;
+    case PARAMETER:
+        if (!scope || !find_parameter(scope, expr->token))
+            fail(p, expr->token, "unknown parameter");
+        break;
+    case CALL: {
+        if (scope && find_parameter(scope, expr->token))
+            fail(p, expr->token, "I64 parameter cannot be called");
+        Function *f = find_function(&p->program, expr->token);
+        if (!f)
+            fail(p, expr->token, "unknown function");
+        if (!scope)
+            p->program.entry_calls_function = true;
+        Parameter *param = f->parameters;
+        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument) {
+            if (!param)
+                fail(p, arg->token, "too many arguments");
+            resolve(p, scope, arg);
+            param = param->next;
+        }
+        if (param)
+            fail(p, expr->token, "too few arguments");
+        break;
     }
-    fputs("\"\n    _Static_assert(AT_RESULT >= INT_MIN && AT_RESULT <= INT_MAX,\n"
-          "                   \"entry result must fit a C int\");\n", out);
-    fprintf(out, "#line %zu\n    return (int)AT_RESULT;\n}\n", line);
+    }
+}
+
+static bool translate(Parser *p, FILE *output)
+{
+    /* Syntax errors abandon this file. The caller owns the source and all blocks. */
+    if (setjmp(p->failed))
+        return false;
+    parse_file(p);
+    for (Function *f = p->program.functions; f; f = f->next)
+        resolve(p, f, f->body);
+    if (p->program.entry)
+        resolve(p, NULL, p->program.entry);
+    emit_program(output, p->path, &p->program);
+    if (ferror(output)) {
+        perror("at: writing generated C");
+        return false;
+    }
+    return true;
 }
 
 bool at_compile(FILE *source, const char *path, FILE *output)
 {
-    char *line = NULL;
-    size_t capacity = 0, line_number = 0, result_line = 1;
-    Expr *result = NULL;
+    /* A NUL delimiter either reads the entire source or locates an invalid byte. */
+    char *buffer = NULL;
+    size_t capacity = 0;
+    ssize_t length = getdelim(&buffer, &capacity, '\0', source);
+    const char *text = length < 0 ? "" : buffer;
+    Parser p = {.path = path, .lexer = {text, text, 1}};
     bool success = false;
-    ssize_t length;
-    while ((length = getline(&line, &capacity, source)) >= 0) {
-        ++line_number;
-        while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
-            line[--length] = '\0';
-        Parser p = {path, line_number, line, line};
-        const char *nul = memchr(line, '\0', (size_t)length);
-        if (nul) {
-            p.cursor = nul;
-            diagnostic(&p, "unexpected NUL byte");
-            goto done;
-        }
-        skip_space(&p);
-        if (*p.cursor == '\0' || *p.cursor == '#')
-            continue;
-        if (result) {
-            diagnostic(&p, "only one top-level expression is supported");
-            goto done;
-        }
-        result = expression(&p, 1, 1);
-        if (!result)
-            goto done;
-        if (*p.cursor != '\0' && *p.cursor != '#') {
-            diagnostic(&p, "unexpected text after expression");
-            goto done;
-        }
-        result_line = line_number;
-    }
-    if (!feof(source) || ferror(source)) {
+    if (ferror(source) || (length < 0 && !feof(source))) {
         perror(path);
-        goto done;
+    } else if (length > 0 && buffer[length - 1] == '\0') {
+        Token end;
+        do { end = next_token(&p.lexer); } while (end.kind != TOK_END);
+        source_error(path, end, "unexpected NUL byte");
+    } else {
+        success = translate(&p, output);
     }
-    emit_program(output, result, path, result_line);
-    success = !ferror(output);
-    if (!success)
-        perror("at: writing generated C");
-done:
-    free_expr(result);
-    free(line);
+    while (p.blocks) {
+        Block *next = p.blocks->next;
+        free(p.blocks);
+        p.blocks = next;
+    }
+    free(buffer);
     return success;
 }
