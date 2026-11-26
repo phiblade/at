@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* Punctuation tokens use their ASCII character as their kind. */
-enum { TOK_END = 256, TOK_NEWLINE, TOK_INTEGER, TOK_NAME, TOK_FUNCTION, TOK_BIND };
+enum { TOK_END = 256, TOK_NEWLINE, TOK_INTEGER, TOK_NAME, TOK_FUNCTION, TOK_BIND, TOK_IMPORT, TOK_AS };
 
 typedef struct {
     int kind;

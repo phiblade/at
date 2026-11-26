@@ -1,7 +1,9 @@
 project('at', 'c', default_options: ['c_std=c11', 'warning_level=3'])
 
-at = executable('at', 'src/main.c', 'src/compile.c', 'src/lexer.c', 'src/emit.c')
+at = executable('at', 'src/main.c', 'src/compile.c', 'src/lexer.c', 'src/emit.c', 'src/source.c')
 
 test('driver help', at, args: ['--help'])
-test('standalone compilation', find_program('python3'),
+python = find_program('python3')
+test('standalone compilation', python,
      args: [files('tests/standalone.py'), at])
+test('direct file imports', python, args: [files('tests/imports.py'), at])

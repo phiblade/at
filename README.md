@@ -4,7 +4,7 @@
 
 ## Build the compiler
 
-On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration test uses Python 3.
+On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3.
 
 ```sh
 meson setup build
@@ -48,3 +48,14 @@ Expressions support decimal `I64` literals, parameters, locals, calls, parenthes
 A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
 
 In `main.at`, the final executable expression supplies the exit status. Ending the file's execution with a declaration or an empty body gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+
+## Import a file
+
+Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.
+
+```text
+import geometry
+geometry.distanceSquared(3, 4)
+```
+
+The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions available through `geo`. Imported files can contain functions and their own direct file imports. All files compile into one C11 translation unit.

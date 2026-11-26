@@ -52,8 +52,14 @@ Token next_token(Lexer *lexer)
     }
     lexer->cursor = s;
     token.length = (size_t)(s - token.text);
-    if (token.kind == TOK_NAME && token_is(token, "function"))
-        token.kind = TOK_FUNCTION;
+    if (token.kind == TOK_NAME) {
+        if (token_is(token, "function"))
+            token.kind = TOK_FUNCTION;
+        else if (token_is(token, "import"))
+            token.kind = TOK_IMPORT;
+        else if (token_is(token, "as"))
+            token.kind = TOK_AS;
+    }
     return token;
 }
 

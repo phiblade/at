@@ -4,6 +4,11 @@
 #include "lexer.h"
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+
+typedef struct SourceFile SourceFile;
+typedef struct Function Function;
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, ASSIGN } ExprKind;
 
@@ -16,7 +21,11 @@ typedef struct Expr {
     struct Expr *next_argument;
     union {
         int64_t value;
-        struct Expr *arguments;
+        struct {
+            Token qualifier;
+            Function *target;
+            struct Expr *arguments;
+        } call;
         struct { struct Expr *left, *right; } operands;
     };
 } Expr;
@@ -47,19 +56,45 @@ typedef struct Parameter {
     struct Parameter *next;
 } Parameter;
 
-typedef struct Function {
+struct Function {
     Token name;
+    size_t file_id;
     Parameter *parameters;
     Body body;
     struct Function *next;
-} Function;
+};
+
+typedef struct Import {
+    Token name;
+    SourceFile *file;
+    bool used;
+    struct Import *next;
+} Import;
+
+struct SourceFile {
+    char *path;
+    char *text;
+    dev_t device;
+    ino_t inode;
+    dev_t directory_device;
+    ino_t directory_inode;
+    size_t id;
+    Function *functions;
+    Import *imports;
+    SourceFile *next;
+};
 
 typedef struct {
-    Function *functions;
+    SourceFile *files; /* The entry file is first. */
+    SourceFile *last_file;
     Body entry;
     bool runtime_exit_check;
 } Program;
 
-void emit_program(FILE *out, const char *path, Program *program);
+void emit_program(FILE *out, Program *program);
+/* Takes ownership of path, including on failure or a cache hit. */
+SourceFile *load_source(Program *program, char *path);
+SourceFile *find_input(const Program *program, const struct stat *info);
+void free_sources(Program *program);
 
 #endif

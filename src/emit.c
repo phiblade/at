@@ -8,10 +8,18 @@ static void name(FILE *out, const char *prefix, Token token)
     fwrite(token.text, 1, token.length, out);
 }
 
+static void function_name(FILE *out, const Function *f) {
+    if (f->file_id)
+        fprintf(out, "at_file%zu_fn_", f->file_id);
+    else
+        fputs("at_fn_", out);
+    fwrite(f->name.text, 1, f->name.length, out);
+}
+
 static void signature(FILE *out, const Function *f)
 {
     fputs("static int64_t ", out);
-    name(out, "at_fn_", f->name);
+    function_name(out, f);
     fputc('(', out);
     if (!f->parameters)
         fputs("void", out);
@@ -52,9 +60,9 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc(')', out);
         break;
     case CALL:
-        name(out, "at_fn_", expr->token);
+        function_name(out, expr->call.target);
         fputc('(', out);
-        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument) {
+        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
             emit_expr(out, arg);
             if (arg->next_argument)
                 fputs(", ", out);
@@ -72,6 +80,7 @@ static void emit_temporary(FILE *out, Expr *expr, size_t *counter, bool capture_
     emit_inputs(out, expr, counter);
     size_t id = ++*counter;
     fprintf(out, "#line %zu\n    int64_t at_tmp_%zu = ", expr->token.line, id);
+    expr->temporary = 0;
     emit_expr(out, expr);
     fputs(";\n", out);
     expr->temporary = id;
@@ -87,7 +96,7 @@ static void emit_inputs(FILE *out, Expr *expr, size_t *counter) {
                            expr->operands.right->contains_assignment);
         emit_temporary(out, expr->operands.right, counter, false);
     } else if (expr->kind == CALL) {
-        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument)
+        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument)
             emit_temporary(out, arg, counter, expr->contains_assignment);
     }
 }
@@ -123,30 +132,38 @@ static void source_file(FILE *out, const char *path)
     fputs("\"\n", out);
 }
 
-void emit_program(FILE *out, const char *path, Program *program)
-{
+static void emit_function(FILE *out, Function *f) {
+    fprintf(out, "\n#line %zu\n", f->name.line);
+    signature(out, f);
+    fputs("\n{\n", out);
+    size_t counter = 0;
+    Expr *result = emit_statements(out, &f->body, &counter);
+    emit_inputs(out, result, &counter);
+    fprintf(out, "#line %zu\n    return ", result->token.line);
+    emit_expr(out, result);
+    fputs(";\n}\n", out);
+}
+
+void emit_program(FILE *out, Program *program) {
     fputs("#include <stdint.h>\n#include <limits.h>\n", out);
     if (program->runtime_exit_check)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
     fputc('\n', out);
-    source_file(out, path);
-    for (Function *f = program->functions; f; f = f->next) {
-        fprintf(out, "#line %zu\n", f->name.line);
-        signature(out, f);
-        fputs(";\n", out);
+    for (SourceFile *file = program->files; file; file = file->next) {
+        source_file(out, file->path);
+        for (Function *f = file->functions; f; f = f->next) {
+            fprintf(out, "#line %zu\n", f->name.line);
+            signature(out, f);
+            fputs(";\n", out);
+        }
     }
-    for (Function *f = program->functions; f; f = f->next) {
-        fprintf(out, "\n#line %zu\n", f->name.line);
-        signature(out, f);
-        fputs("\n{\n", out);
-        size_t counter = 0;
-        Expr *result = emit_statements(out, &f->body, &counter);
-        emit_inputs(out, result, &counter);
-        fprintf(out, "#line %zu\n    return ", result->token.line);
-        emit_expr(out, result);
-        fputs(";\n}\n", out);
+    for (SourceFile *file = program->files; file; file = file->next) {
+        source_file(out, file->path);
+        for (Function *f = file->functions; f; f = f->next)
+            emit_function(out, f);
     }
 
+    source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
     size_t counter = 0;
     Expr *entry = emit_statements(out, &program->entry, &counter);

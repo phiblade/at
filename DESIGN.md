@@ -798,5 +798,5 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds a single `main.at` with decimal integer arithmetic, named `I64` functions, positional calls, local bindings, assignment to writable integers, and statement sequences. It resolves forward function references within the file and emits C11. The [point demo](examples/point-demo/README.md) is the next integration target for imports, structs, and pointers.
+The compiler builds `main.at` and directly imported function files into one C11 translation unit. It supports decimal integer arithmetic, named `I64` functions, positional calls, local bindings, assignment to writable integers, and statement sequences. Direct file imports support qualified calls, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) is the next integration target for directory barrels, structs, and pointers.
 

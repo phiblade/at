@@ -9,39 +9,43 @@
 enum { MAX_DEPTH = 256 };
 
 /* Names and locations borrow the source buffer. Nodes live until the file is done. */
-typedef union { Expr expr; Statement statement; Function function; Parameter parameter; } Node;
+typedef union { Expr expr; Statement statement; Function function; Parameter parameter; Import import; } Node;
 typedef struct Block {
     struct Block *next;
     size_t used;
     Node nodes[64];
 } Block;
 
-typedef struct {
-    const char *path;
-    Lexer lexer;
-    Token token;
+struct Compilation {
     Program program;
     Block *blocks;
+};
+
+typedef struct {
+    Compilation *unit;
+    SourceFile *file;
+    Lexer lexer;
+    Token token;
     jmp_buf failed;
 } Parser;
 
 static _Noreturn void fail(Parser *p, Token where, const char *message)
 {
-    source_error(p->path, where, message);
+    source_error(p->file->path, where, message);
     longjmp(p->failed, 1);
 }
 
 static Node *allocate(Parser *p)
 {
-    Block *b = p->blocks;
+    Block *b = p->unit->blocks;
     if (!b || b->used == sizeof b->nodes / sizeof b->nodes[0]) {
         b = calloc(1, sizeof *b);
         if (!b) {
             perror("at: allocating syntax tree");
             longjmp(p->failed, 1);
         }
-        b->next = p->blocks;
-        p->blocks = b;
+        b->next = p->unit->blocks;
+        p->unit->blocks = b;
     }
     return &b->nodes[b->used++];
 }
@@ -151,11 +155,18 @@ static Expr *operand(Parser *p, unsigned depth)
     if (t.kind != TOK_NAME)
         fail(p, t, "expected an expression");
     take(p);
-    if (!accept(p, '('))
+    Token qualifier = {0};
+    if (accept(p, '.')) {
+        qualifier = t;
+        t = expect(p, TOK_NAME, "expected a function name after '.'");
+        expect(p, '(', "expected '(' after qualified function name");
+    } else if (!accept(p, '(')) {
         return node(p, NAME_REF, t);
+    }
 
     Expr *call = node(p, CALL, t);
-    Expr **tail = &call->arguments;
+    call->call.qualifier = qualifier;
+    Expr **tail = &call->call.arguments;
     newlines(p);
     if (!accept(p, ')')) {
         do {
@@ -224,11 +235,18 @@ static Parameter *find_parameter(Function *f, Token name)
     return NULL;
 }
 
-static Function *find_function(Program *program, Token name)
+static Function *find_function(SourceFile *file, Token name)
 {
-    for (Function *f = program->functions; f; f = f->next)
+    for (Function *f = file->functions; f; f = f->next)
         if (same_name(f->name, name))
             return f;
+    return NULL;
+}
+
+static Import *find_import(SourceFile *file, Token name) {
+    for (Import *i = file->imports; i; i = i->next)
+        if (same_name(i->name, name))
+            return i;
     return NULL;
 }
 
@@ -275,10 +293,13 @@ static ptrdiff_t column(Token t) {
 static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a function name");
-    if (find_function(&p->program, name))
+    if (find_function(p->file, name))
         fail(p, name, "duplicate function name");
+    if (find_import(p->file, name))
+        fail(p, name, "function name conflicts with an import");
     Function *f = &allocate(p)->function;
     f->name = name;
+    f->file_id = p->file->id;
     expect(p, '(', "expected '(' after function name");
     Parameter **tail = &f->parameters;
     newlines(p);
@@ -328,13 +349,68 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     return f;
 }
 
+static char *import_path(Parser *p, Token first, Token last) {
+    const char *slash = strrchr(p->file->path, '/');
+    size_t dir = slash ? (size_t)(slash + 1 - p->file->path) : 0;
+    const char *end = last.text + last.length;
+    size_t span = (size_t)(end - first.text);
+    char *path = malloc(dir + span + sizeof ".at");
+    if (!path) {
+        perror("at: allocating import path");
+        longjmp(p->failed, 1);
+    }
+    memcpy(path, p->file->path, dir);
+    char *dest = path + dir;
+    for (const char *s = first.text; s < end; ++s) {
+        if (*s != ' ' && *s != '\t')
+            *dest++ = *s == '.' ? '/' : *s;
+    }
+    strcpy(dest, ".at");
+    return path;
+}
+
+static void import_files(Parser *p, ptrdiff_t top_indent) {
+    take(p);
+    for (;;) {
+        Token first = expect(p, TOK_NAME, "expected a file name after import");
+        Token last = first;
+        while (accept(p, '.'))
+            last = expect(p, TOK_NAME, "expected a path component after '.'");
+        Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : last;
+        if (token_is(last, "main"))
+            fail(p, last, "cannot import the entry file main.at");
+        if (find_import(p->file, name) || find_function(p->file, name))
+            fail(p, name, "import name already in use");
+        Import *import = &allocate(p)->import;
+        import->name = name;
+        import->file = load_source(&p->unit->program, import_path(p, first, last));
+        if (!import->file)
+            fail(p, first, "could not load imported file");
+        if (import->file == p->unit->program.files)
+            fail(p, first, "cannot import the entry file main.at");
+        import->next = p->file->imports;
+        p->file->imports = import;
+        if (!accept(p, ',') || p->token.kind == TOK_END)
+            return;
+        if (p->token.kind == TOK_NEWLINE) {
+            /* A trailing comma can end the list or introduce an indented continuation. */
+            Lexer lookahead = p->lexer;
+            Token next;
+            do { next = next_token(&lookahead); } while (next.kind == TOK_NEWLINE);
+            if (next.kind == TOK_END || column(next) <= top_indent)
+                return;
+            newlines(p);
+        }
+    }
+}
+
 static void parse_file(Parser *p)
 {
     p->token = next_token(&p->lexer);
     newlines(p);
     ptrdiff_t top_indent = column(p->token);
     bool line_start = true;
-    Function **tail = &p->program.functions;
+    Function **tail = &p->file->functions;
     while (p->token.kind != TOK_END) {
         if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
@@ -343,7 +419,12 @@ static void parse_file(Parser *p)
             tail = &(*tail)->next;
             line_start = true;
         } else {
-            parse_statement(p, &p->program.entry);
+            if (p->token.kind == TOK_IMPORT)
+                import_files(p, top_indent);
+            else if (p->file == p->unit->program.files)
+                parse_statement(p, &p->unit->program.entry);
+            else
+                fail(p, p->token, "imported files currently support functions and imports only");
             line_start = end_statement(p);
         }
     }
@@ -402,15 +483,29 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr) {
         return false;
     }
     case CALL: {
-        if (find_local(scope, expr->token))
-            fail(p, expr->token, "I64 local cannot be called");
-        if (scope->function && find_parameter(scope->function, expr->token))
-            fail(p, expr->token, "I64 parameter cannot be called");
-        Function *f = find_function(&p->program, expr->token);
-        if (!f)
+        Token qualifier = expr->call.qualifier;
+        Token receiver = qualifier.text ? qualifier : expr->token;
+        if (find_local(scope, receiver))
+            fail(p, receiver, qualifier.text ? "I64 local has no members" : "I64 local cannot be called");
+        if (scope->function && find_parameter(scope->function, receiver))
+            fail(p, receiver, qualifier.text ? "I64 parameter has no members" : "I64 parameter cannot be called");
+        SourceFile *file = p->file;
+        if (qualifier.text) {
+            Import *import = find_import(file, qualifier);
+            if (!import)
+                unbound(p, scope, qualifier, "unknown import namespace");
+            import->used = true;
+            file = import->file;
+        }
+        Function *f = find_function(file, expr->token);
+        if (!f) {
+            if (qualifier.text)
+                fail(p, expr->token, "unknown function in imported file");
             unbound(p, scope, expr->token, "unknown function");
+        }
+        expr->call.target = f;
         Parameter *param = f->parameters;
-        for (Expr *arg = expr->arguments; arg; arg = arg->next_argument) {
+        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
             if (!param)
                 fail(p, arg->token, "too many arguments");
             resolve(p, scope, arg);
@@ -445,20 +540,59 @@ static bool resolve_body(Parser *p, Body *body, Function *function) {
         fail(p, body->last->name, "function must end with an expression that produces a value");
     for (Statement *s = body->first; s; s = s->next)
         if (s->name.text && !s->used)
-            source_warning(p->path, s->name, "unused local");
+            source_warning(p->file->path, s->name, "unused local");
     return runtime_result;
 }
 
-static bool translate(Parser *p, FILE *output)
-{
-    /* Syntax errors abandon this file. The caller owns the source and all blocks. */
+static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
-    parse_file(p);
-    for (Function *f = p->program.functions; f; f = f->next)
-        resolve_body(p, &f->body, f);
-    p->program.runtime_exit_check = resolve_body(p, &p->program.entry, NULL);
-    emit_program(output, p->path, &p->program);
+    Program *program = &p->unit->program;
+    /* Parsing an import appends a previously unseen file to this work list.
+       Every signature is available before the second loop resolves any call. */
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        const char *text = file->text ? file->text : "";
+        p->lexer = (Lexer){text, text, 1};
+        parse_file(p);
+    }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        for (Function *f = file->functions; f; f = f->next)
+            resolve_body(p, &f->body, f);
+        if (file == program->files)
+            program->runtime_exit_check = resolve_body(p, &program->entry, NULL);
+        for (Import *i = file->imports; i; i = i->next)
+            if (!i->used)
+                source_warning(file->path, i->name, "unused import");
+    }
+    return true;
+}
+
+Compilation *at_compile(const char *entry_path) {
+    Compilation *unit = calloc(1, sizeof *unit);
+    if (!unit) {
+        perror("at: allocating compilation");
+        return NULL;
+    }
+    char *path = strdup(entry_path);
+    if (!path) {
+        perror("at: allocating entry path");
+    } else if (load_source(&unit->program, path)) {
+        Parser p = {.unit = unit};
+        if (check_files(&p))
+            return unit;
+    }
+    at_free(unit);
+    return NULL;
+}
+
+bool at_is_input(const Compilation *unit, const struct stat *info) {
+    return find_input(&unit->program, info) != NULL;
+}
+
+bool at_write_c(Compilation *unit, FILE *output) {
+    emit_program(output, &unit->program);
     if (ferror(output)) {
         perror("at: writing generated C");
         return false;
@@ -466,29 +600,14 @@ static bool translate(Parser *p, FILE *output)
     return true;
 }
 
-bool at_compile(FILE *source, const char *path, FILE *output)
-{
-    /* A NUL delimiter either reads the entire source or locates an invalid byte. */
-    char *buffer = NULL;
-    size_t capacity = 0;
-    ssize_t length = getdelim(&buffer, &capacity, '\0', source);
-    const char *text = length < 0 ? "" : buffer;
-    Parser p = {.path = path, .lexer = {text, text, 1}};
-    bool success = false;
-    if (ferror(source) || (length < 0 && !feof(source))) {
-        perror(path);
-    } else if (length > 0 && buffer[length - 1] == '\0') {
-        Token end;
-        do { end = next_token(&p.lexer); } while (end.kind != TOK_END);
-        source_error(path, end, "unexpected NUL byte");
-    } else {
-        success = translate(&p, output);
+void at_free(Compilation *unit) {
+    if (!unit)
+        return;
+    free_sources(&unit->program);
+    while (unit->blocks) {
+        Block *next = unit->blocks->next;
+        free(unit->blocks);
+        unit->blocks = next;
     }
-    while (p.blocks) {
-        Block *next = p.blocks->next;
-        free(p.blocks);
-        p.blocks = next;
-    }
-    free(buffer);
-    return success;
+    free(unit);
 }

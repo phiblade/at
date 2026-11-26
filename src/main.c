@@ -52,7 +52,7 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool output_allowed(const char *path, const struct stat *source)
+static bool output_allowed(const char *path, const Compilation *unit)
 {
     struct stat target;
     if (stat(path, &target) < 0) {
@@ -61,7 +61,7 @@ static bool output_allowed(const char *path, const struct stat *source)
         perror(path);
         return false;
     }
-    if (source->st_dev == target.st_dev && source->st_ino == target.st_ino) {
+    if (at_is_input(unit, &target)) {
         fprintf(stderr, "at: output would overwrite input: %s\n", path);
         return false;
     }
@@ -82,21 +82,13 @@ static bool publish(const char *from, const char *to)
 
 static bool build(const char *input, const char *output, bool emit_c)
 {
-    FILE *source = fopen(input, "rb");
-    if (!source) {
-        perror(input);
+    Compilation *unit = at_compile(input);
+    if (!unit)
         return false;
-    }
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
     char *saved_c = emit_c ? with_suffix(output, ".c") : NULL;
-    struct stat source_info;
-    if (fstat(fileno(source), &source_info) < 0) {
-        perror(input);
-        goto done;
-    }
-    if (!output_allowed(output, &source_info) ||
-        (emit_c && !output_allowed(saved_c, &source_info)))
+    if (!output_allowed(output, unit) || (emit_c && !output_allowed(saved_c, unit)))
         goto done;
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
@@ -119,7 +111,9 @@ static bool build(const char *input, const char *output, bool emit_c)
         perror(c_file);
         goto done;
     }
-    bool translated = at_compile(source, input, generated);
+    bool translated = at_write_c(unit, generated);
+    at_free(unit);
+    unit = NULL;
     if (fclose(generated) != 0) {
         perror(c_file);
         goto done;
@@ -139,7 +133,7 @@ done:
     free(c_file);
     free(dir);
     free(saved_c);
-    fclose(source);
+    at_free(unit);
     return success;
 }
 
