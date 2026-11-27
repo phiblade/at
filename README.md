@@ -233,6 +233,21 @@ multiply(..makeSize(6, 7))
 
 `makeSize` runs once. Its `width` field supplies `a` and its `height` field supplies `b`.
 
+## Keep a pointer in a struct
+
+```text
+struct Buffer:
+	data: @~I64
+	count: I64
+
+values: ~I64[] := [20, 2]
+buffer := Buffer{values, 2}
+buffer.data[buffer.count - 1] += 20
+values[0] + values[1]  # 42
+```
+
+`buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `@~I64` lets the program write an element through a fixed field. To redirect a field, declare it with a leading `~`, such as `data: ~@I64`, and use a writable struct.
+
 ## Import a file
 
 Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.

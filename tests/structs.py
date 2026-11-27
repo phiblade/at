@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 
 at = Path(sys.argv[1]).resolve()
 
@@ -11,7 +12,7 @@ with TemporaryDirectory() as temp:
     entry = root / "main.at"
 
     def build(source, error=None):
-        entry.write_text(source)
+        entry.write_text(dedent(source))
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
@@ -21,6 +22,7 @@ with TemporaryDirectory() as temp:
         else:
             assert result.returncode == 0, result.stderr
             assert subprocess.run([root / "main"]).returncode == 42
+        return result.stderr
 
     size = "struct Size:\n\twidth: I64\n\theight: I64\n"
     build(size + "function makeSize(width: I64, height: I64): Size:\n\t{width, height}\n"
@@ -89,6 +91,92 @@ with TemporaryDirectory() as temp:
     (root / "other.at").write_text(size)
     build("import shapes, other\nfunction area(s: shapes.Size): s.width * s.height\n"
           "p: other.Size := {6, 7}; area(p)", "different struct declarations")
+
+    build("""
+        struct Node: value: I64; next: ~@Node
+        function sum(head: @Node):
+            p: ~@Node := head
+            total: ~I64 := 0
+            while p != 0:
+                total += p@.value
+                p = p@.next
+            total
+        tail := Node{value = 22}
+        head: ~Node := {20, 0}
+        head.next = &tail
+        copy := head
+        head.next = 0
+        sum(&copy) if head.next == 0
+    """)
+    build("""
+        struct Buffer: data: @~I64; count: I64
+        function update(data: @~I64, count: I64): data[count - 1] += data[0]
+        function view(data: @~I64): Buffer{data, 2}
+        values: ~I64[] := [20, 2]
+        fixed := Buffer{count = 2, data = values}
+        update(..fixed)
+        update(..view(values))
+        values[1]
+    """)
+
+    # Two imported layouts can refer back to each other through a pointer.
+    (root / "owner.at").write_text("import link\nstruct Owner: link: ~link.Link\n")
+    (root / "link.at").write_text("import owner\nstruct Link: back: ~@owner.Owner; value: I64\n")
+    build("""
+        import owner
+        obj: ~owner.Owner := {{value = 42}}
+        obj.link.back = &obj
+        obj.link.back@.link.value
+    """)
+
+    # The field's type comes from a forward call. It supplies the element type
+    # for a positional literal, whose initializer uses the original block scope.
+    warnings = build("""
+        struct Slot: data: ~@Point
+        struct Point: x: I64
+        struct Ref: slot: @~Slot
+        function read(slot: @~Slot, n: I64):
+            ref := wrap(slot)
+            if true:
+                x := n + 2
+                ref.slot@.data = [{x}]
+                ref.slot@.data@.x
+            else: 0
+        function wrap(slot: @~Slot): Ref{slot}
+        storage: ~Slot := {}
+        read(&storage, 40)
+    """)
+    assert "unused local" not in warnings, warnings
+
+    build("""
+        struct Cursor: p: ~@I64
+        function step(): 1
+        values := [20, 22]
+        cursor: ~Cursor := {}
+        cursor.p = values if true else values
+        saved := cursor.p
+        cursor.p += step()
+        *saved + *cursor.p
+    """)
+    build("""
+        struct Cursor: data: ~@~I64
+        function redirect(c: @~Cursor, dest: @~I64): c@.data = dest; 2
+        old: ~I64 := 40
+        other: ~I64 := 1
+        c: ~Cursor := {&old}
+        c.data[0] += redirect(&c, &other)
+        42 if old == 42 and other == 1 and c.data == &other
+    """)
+    for source, error in [
+        ("struct S: p: @Missing", "unknown type"),
+        ("struct S: p: @~I64\na := 0; s := S{&a}", "requires writable storage"),
+        ("struct S: p: @~I64\na: ~I64 := 0; s: ~S := {&a}; s.p = &a; 0", "requires writable storage"),
+        ("struct S: p: ~@~I64\na: ~I64 := 0; s := S{&a}; s.p = 0; 0", "requires writable storage"),
+        ("struct S: p: ~@I64\na: ~I64 := 0; s: ~S := {&a}; s.p @= 42", "requires writable storage"),
+        ("struct S: p: ~@~I64\na := [1]; s: ~S := {}; s.p = a; 0", "requires writable storage"),
+        ("import shapes, other\nstruct S: p: @shapes.Size\nv := other.Size{}; s := S{&v}", "expected pointer"),
+    ]:
+        build(source, error)
 
     pair = "struct Pair: first: I64; second: I64\n"
     pack = "function pack(tens: I64, ones: I64): tens * 10 + ones\n"

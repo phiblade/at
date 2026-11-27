@@ -1,3 +1,7 @@
+struct Samples:
+	data: @I64
+	count: I64
+
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
 function encode(samples: @I64, count: I64): I64:
 	if samples == 0 or count <= 0 or count > 9:

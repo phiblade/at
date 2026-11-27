@@ -150,7 +150,7 @@ static void emit_expr(FILE *out, const Expr *expr)
                 name(out, ".at_field_", item->label);
                 fputs(" = ", out);
             }
-            emit_expr(out, item);
+            emit_value(out, item);
             if (item->next_argument)
                 fputs(", ", out);
         }
@@ -180,7 +180,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 }
 
-/* Apply array decay where a binding, assignment, or argument consumes the value. */
+/* Use the array's element storage when the destination expects a pointer. */
 static void emit_value(FILE *out, const Expr *expr)
 {
     emit_expr(out, expr);

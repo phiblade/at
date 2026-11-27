@@ -12,6 +12,26 @@ enum { MAX_DEPTH = 256 };
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
 
+typedef struct Scope {
+    const struct Scope *parent;
+    Function *function;
+    Statement *locals;
+    Statement *current;
+} Scope;
+
+typedef struct PendingFieldStore {
+    Expr *assignment;
+    const Scope *scope;
+    struct PendingFieldStore *next;
+} PendingFieldStore;
+
+typedef struct UnusedLocal {
+    Statement *binding;
+    SourceFile *file;
+    const char *message;
+    struct UnusedLocal *next;
+} UnusedLocal;
+
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     Type type;
@@ -24,6 +44,9 @@ typedef union {
     Member member;
     Structure structure;
     Import import;
+    Scope scope;
+    PendingFieldStore store;
+    UnusedLocal unused;
 } Node;
 typedef struct Block {
     struct Block *next;
@@ -43,6 +66,8 @@ typedef struct {
     Token token;
     size_t next_local_id;
     Type *pointers;
+    PendingFieldStore *pending_stores;
+    UnusedLocal *unused_locals;
     jmp_buf failed;
 } Parser;
 
@@ -413,7 +438,7 @@ static TypeRef parse_type(Parser *p)
     return type;
 }
 
-/* Locals and parameters accept one pointer layer around a named type. */
+/* A storage annotation accepts one pointer layer around a named type. */
 static TypeRef parse_storage_type(Parser *p)
 {
     PointerAccess access = NO_POINTER;
@@ -542,7 +567,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         Member *m = &allocate(p)->member;
         m->name = field;
         m->writable = accept(p, '~');
-        m->type = parse_type(p);
+        m->type = parse_storage_type(p);
         if (p->token.kind == '[')
             fail(p, p->token, "array struct fields are not supported yet");
         if (p->token.kind == '=')
@@ -867,13 +892,6 @@ static void parse_file(Parser *p)
     }
 }
 
-typedef struct Scope {
-    const struct Scope *parent;
-    Function *function;
-    Statement *locals;
-    Statement *current;
-} Scope;
-
 static Statement *find_own_local(const Scope *scope, Token name) {
     for (Statement *s = scope->locals; s; s = s->previous_binding)
         if (same_name(s->name, name))
@@ -922,6 +940,8 @@ static void resolve_type(Parser *p, TypeRef *type)
     type->resolved = &record->type;
 }
 
+static void resolve_storage_type(Parser *p, TypeRef *type);
+
 static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
 {
     if (s->complete)
@@ -929,7 +949,7 @@ static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
     s->visiting = true;
     for (Member *m = s->fields; m; m = m->next) {
         p->file = s->file;
-        resolve_type(p, &m->type);
+        resolve_storage_type(p, &m->type);
         Structure *nested = m->type.resolved->record;
         if (nested) {
             if (nested->visiting)
@@ -1055,6 +1075,18 @@ static bool is_zero_literal(const Expr *expr)
     return expr->kind == LITERAL && expr->type == &i64_type && expr->value == 0;
 }
 
+static void infer_type(Parser *p, Expr *expr);
+
+/* Keep the bindings visible at a store whose receiver depends on a forward call. */
+static const Scope *save_scope(Parser *p, const Scope *scope)
+{
+    Scope *saved = &allocate(p)->scope;
+    *saved = *scope;
+    if (scope->parent)
+        saved->parent = save_scope(p, scope->parent);
+    return saved;
+}
+
 static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
 {
     TypeRef *type = &expr->construct.type;
@@ -1159,13 +1191,21 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case ASSIGN: {
         Expr *target = expr->operands.left;
         resolve(p, scope, target, NULL);
+        expr->type_source = target;
+        if (expr->token.kind == '=' && target->kind == FIELD && !target->type_known) {
+            PendingFieldStore *store = &allocate(p)->store;
+            store->assignment = expr;
+            store->scope = save_scope(p, scope);
+            store->next = p->pending_stores;
+            p->pending_stores = store;
+            break;
+        }
         Type *context = NULL;
         if (expr->token.kind == TOK_COMPOUND_ASSIGN)
             context = &i64_type;
         else if (target->type && target->type->pointee)
             context = target->type;
         resolve(p, scope, expr->operands.right, context);
-        expr->type_source = target;
         break;
     }
     case CONDITIONAL: {
@@ -1218,6 +1258,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     }
     expr->type_known = !expr->type_source;
+    if (expr->type_source && expr->type_source->type_known &&
+        (!expr->second_type_source || expr->second_type_source->type_known))
+        infer_type(p, expr);
     return constant;
 }
 
@@ -1333,6 +1376,22 @@ static void resolve_range(Parser *p, const Scope *scope, ForLoop *range)
     range->variable.type = (TypeRef){.name = i64_type.name, .resolved = &i64_type};
 }
 
+static void warn_unused_local(Parser *p, Statement *binding, const char *message)
+{
+    if (binding->used)
+        return;
+    if (!p->pending_stores) {
+        source_warning(p->file->path, binding->name, message);
+        return;
+    }
+    UnusedLocal *entry = &allocate(p)->unused;
+    entry->binding = binding;
+    entry->file = p->file;
+    entry->message = message;
+    entry->next = p->unused_locals;
+    p->unused_locals = entry;
+}
+
 static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
 {
     Scope nested = {.parent = scope, .function = scope->function};
@@ -1348,8 +1407,8 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
         resolve(p, scope, loop->precondition, &i64_type);
     }
     resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
-    if (iteration && !iteration->variable.used)
-        source_warning(p->file->path, iteration->variable.name, "unused loop variable");
+    if (iteration)
+        warn_unused_local(p, &iteration->variable, "unused loop variable");
 }
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result)
@@ -1398,8 +1457,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
              "function must end with an expression that produces a value");
     }
     for (Statement *s = body->first; s; s = s->next)
-        if (s->name.text && !s->used)
-            source_warning(p->file->path, s->name, "unused local");
+        if (s->name.text)
+            warn_unused_local(p, s, "unused local");
     return runtime_result;
 }
 
@@ -1547,11 +1606,23 @@ static bool check_files(Parser *p) {
             resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
+    }
+    while (p->pending_stores) {
+        PendingFieldStore *store = p->pending_stores;
+        p->pending_stores = store->next;
+        Expr *assignment = store->assignment;
+        Expr *target = assignment->operands.left;
+        infer_type(p, target);
+        p->file = assignment->file;
+        resolve(p, store->scope, assignment->operands.right, target->type->pointee ? target->type : NULL);
+    }
+    for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
+        if (!entry->binding->used)
+            source_warning(entry->file->path, entry->binding->name, entry->message);
+    for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
             if (!i->used)
                 source_warning(file->path, i->name, "unused import");
-    }
-    for (SourceFile *file = program->files; file; file = file->next) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;

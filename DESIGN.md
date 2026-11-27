@@ -426,7 +426,9 @@ position := Position(velocity)
 
 This creates a new value by copying and converting fields. Narrowing must be explicit in individual field expressions.
 
-Recursive structs can refer to themselves through pointers and must have finite layouts. A type can refer to a later type declaration in the same file or to an imported type.
+A pointer field stores an address. Copying the struct copies that address, and an omitted pointer field defaults to null (`0`) unless it has a declared default. Rebinding the field requires writable containing storage and a leading `~` on the field. Writing through the pointer requires `@~T` and is independent of whether the field can be rebound.
+
+Only by-value fields contribute layout dependencies. A struct can point to itself or to a later or imported struct, including one that embeds it by value.
 
 `union` defines an untagged union with C layout.
 
@@ -838,6 +840,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

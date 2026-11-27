@@ -20,7 +20,8 @@ for step in steps:
 	sample @= distance.distanceSquared(&origin, &position)
 
 # Read the saved trace in reverse and retrace the route.
-code := trace.encode(first, sample - first + 1)
+view := trace.Samples{first, sample - first + 1}
+code := trace.encode(..view)
 newest: ~I64[] := samples
 sample = &newest[0]
 written := trace.decodeNewestFirst(code, sample, sampleCount)
