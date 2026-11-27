@@ -168,6 +168,8 @@ count  # 42
 
 `&` preserves permissions. If `count` is declared with `count := 41`, its address has type `@I64` and calling `bump(&count)` is a compile error. A reader accepting `@I64` can use either kind of address.
 
+For a pointer to a struct, `p@.field` is shorthand for `(*p).field`. An `@Point` can read `p@.x`. An `@~Point` can also update it if `x` is writable. Use `&p@.x` to pass the address of that field.
+
 ## Use a struct by value
 
 ```text

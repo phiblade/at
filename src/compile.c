@@ -297,7 +297,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         return expr;
     }
     Expr *base = primary(p, depth);
-    while (p->token.kind == '.' || p->token.kind == '[') {
+    while (p->token.kind == '.' || p->token.kind == TOK_POINTER_FIELD || p->token.kind == '[') {
         Token op = take(p);
         Expr *access;
         if (op.kind == '[') {
@@ -308,7 +308,15 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             newlines(p);
             expect(p, ']', "expected ']' after index");
         } else {
-            Token field = expect(p, TOK_NAME, "expected a field name after '.'");
+            const char *message = "expected a field name after '.'";
+            if (op.kind == TOK_POINTER_FIELD) {
+                Expr *deref = node(p, DEREFERENCE, op);
+                deref->operands.right = base;
+                include_child(p, deref, base);
+                base = deref;
+                message = "expected a field name after '@.'";
+            }
+            Token field = expect(p, TOK_NAME, message);
             access = node(p, FIELD, field);
         }
         access->operands.left = base;

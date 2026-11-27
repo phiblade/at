@@ -59,6 +59,33 @@ with TemporaryDirectory() as temp:
 
     build("struct P: x: ~I64\nfunction bump(p: ~P): p.x = p.x + 2\n"
           "p: ~P := {20}; bump(p) + p.x")
+
+    point = "struct Point: x: ~I64\n"
+    build(point + "struct Box: point: ~Point\n"
+          "function set(p: @~I64): p @= 42\n"
+          "function write(b: @~Box): set(&b@.point.x)\n"
+          "function read(b: @Box): b@.point.x\n"
+          "b: ~Box := {{0}}; write(&b); read(&b)")
+
+    # Each compound update selects its destination exactly once.
+    build(point + "function choose(calls: @~I64): (calls[0] += 1) == 1\n"
+          "function bump(p: @~Point, q: @~Point, calls: @~I64):\n"
+          "\t(p if choose(calls) else q)@.x += 1\n"
+          "a: ~Point := {40}; b: ~Point := {10}; calls: ~I64 := 0\n"
+          "first := bump(&a, &b, &calls); second := bump(&a, &b, &calls)\n"
+          "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11")
+
+    for source, error in [
+        ("function f(p: @Point): p@.x = 1", "assignment requires writable storage"),
+        ("function f(p: @~Size): p@.width += 1", "assignment requires writable storage"),
+        ("function f(p: @Point): q := &p@.x; q @= 1", "requires writable storage"),
+        ("function f(p: @Point): p@.missing", "unknown struct field"),
+        ("function f(p: Point): p@.x", "dereference requires a pointer"),
+        ("function f(p: @I64): p@.x", "field access requires a struct"),
+        ("function f(p: @Point): p@.", "expected a field name after '@.'"),
+    ]:
+        build(point + size + source, error)
+
     (root / "other.at").write_text(size)
     build("import shapes, other\nfunction area(s: shapes.Size): s.width * s.height\n"
           "p: other.Size := {6, 7}; area(p)", "different struct declarations")

@@ -20,6 +20,6 @@ Meson builds and runs these same sources with `meson test -C build 'point demo'`
 | --- | --- |
 | Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
 | Walk an array by value, walk indices with `to` and `by`, and compare independent array copies. The final Boolean supplies the exit status. | [main.at](src/main.at) |
-| Compare writable coordinates with a read-only offset. `&point[0].x` takes a field's address, `*axis` reads the coordinate, and `@=` stores the updated value. | [point.at](src/geometry/point.at) |
+| Translate a point in place. `shift(&point@.x, step.dx)` updates the original coordinate through `*axis` and `@=`. The second coordinate uses `point@.y += step.dy`. | [point.at](src/geometry/point.at) |
 | Read points through `@Point`, pass and return structs by value, and spread a computed displacement into positional arguments with `..`. Both helpers are declared after their first calls. | [distance.at](src/geometry/distance.at) |
 | Pack and unpack with pre-test and post-test loops, integer arithmetic, and block and inline conditionals. `takeNewest(&code)` edits a value parameter's local copy. The recursive check digit uses the zero supplied by an omitted `else`. | [trace.at](src/trace.at) |

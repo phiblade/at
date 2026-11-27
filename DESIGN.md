@@ -641,7 +641,7 @@ The current compiler supports positive-length, one-dimensional local arrays of `
 
 ## Pointers and cursors
 
-The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
+The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. For a struct pointer, `p@.field` means `(*p).field`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
 
 `&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `@~T` and read-only storage produces `@T`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
 
