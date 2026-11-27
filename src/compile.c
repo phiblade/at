@@ -2,6 +2,7 @@
 #include "compile.h"
 #include "program.h"
 
+#include <inttypes.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@ Type bool_type = {.name = {.text = "Bool", .length = 4}};
 
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
+    Type type;
     Expr expr;
     Conditional branch;
     Loop loop;
@@ -106,8 +108,11 @@ static bool more_items(Parser *p, int close)
     newlines(p);
     if (accept(p, close))
         return false;
-    if (!comma)
-        fail(p, p->token, close == ')' ? "expected ',' or ')'" : "expected ',' or '}'");
+    if (!comma) {
+        char message[32];
+        snprintf(message, sizeof message, "expected ',' or '%c'", close);
+        fail(p, p->token, message);
+    }
     return true;
 }
 
@@ -188,7 +193,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
             }
             Token label = {0};
             Lexer lookahead = p->lexer;
-            if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=') {
+            if (parent->kind != ARRAY_LITERAL && p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=') {
                 if (parent->kind == CALL)
                     fail(p, p->token, "labeled arguments are not supported yet");
                 label = take(p);
@@ -197,6 +202,8 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
             Expr *item = expression(p, 1, depth + 1);
             item->label = label;
             include_child(p, parent, item);
+            if (parent->kind == ARRAY_LITERAL)
+                ++parent->array.length;
             *tail = item;
             tail = &item->next_argument;
         } while (more_items(p, close));
@@ -219,6 +226,11 @@ static Expr *primary(Parser *p, unsigned depth)
         return block_if(p, t, depth);
     if (t.kind == TOK_ELSE)
         fail(p, t, "unexpected else");
+    if (accept(p, '[')) {
+        Expr *array = node(p, ARRAY_LITERAL, t);
+        array->array.items = items(p, array, ']', depth);
+        return array;
+    }
     if (accept(p, '(')) {
         Expr *inner = expression(p, 1, depth + 1);
         expect(p, ')', "expected ')'");
@@ -277,9 +289,20 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         return expr;
     }
     Expr *base = primary(p, depth);
-    while (accept(p, '.')) {
-        Token field = expect(p, TOK_NAME, "expected a field name after '.'");
-        Expr *access = node(p, FIELD, field);
+    while (p->token.kind == '.' || p->token.kind == '[') {
+        Token op = take(p);
+        Expr *access;
+        if (op.kind == '[') {
+            access = node(p, INDEX, op);
+            newlines(p);
+            access->operands.right = expression(p, 1, depth + 1);
+            include_child(p, access, access->operands.right);
+            newlines(p);
+            expect(p, ']', "expected ']' after index");
+        } else {
+            Token field = expect(p, TOK_NAME, "expected a field name after '.'");
+            access = node(p, FIELD, field);
+        }
         access->operands.left = base;
         include_child(p, access, base);
         base = access;
@@ -345,8 +368,8 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         if (level == PREC_ASSIGN) {
             if (left->contains_assignment || right->contains_assignment)
                 fail(p, op, "assignments cannot be nested");
-            if (left->kind != NAME_REF && left->kind != FIELD)
-                fail(p, op, "expected a writable name or field on the left of an assignment");
+            if (left->kind != NAME_REF && left->kind != FIELD && left->kind != INDEX)
+                fail(p, op, "expected a writable name, field, or array element on the left of an assignment");
             kind = ASSIGN;
         }
         Expr *expr = node(p, kind, op);
@@ -424,6 +447,17 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
             if (accept(p, ':')) {
                 s->writable = accept(p, '~');
                 s->type = parse_type(p);
+                if (accept(p, '[')) {
+                    s->array_annotation = true;
+                    newlines(p);
+                    if (!accept(p, ']')) {
+                        s->length = expression(p, 1, depth + 1);
+                        newlines(p);
+                        expect(p, ']', "expected ']' after array length");
+                    }
+                    if (p->token.kind == '[')
+                        fail(p, p->token, "multidimensional arrays are not supported yet");
+                }
             }
             expect(p, TOK_BIND, "expected ':=' in binding");
         }
@@ -476,6 +510,8 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         m->name = field;
         m->writable = accept(p, '~');
         m->type = parse_type(p);
+        if (p->token.kind == '[')
+            fail(p, p->token, "array struct fields are not supported yet");
         if (p->token.kind == '=')
             fail(p, p->token, "declared field defaults are not supported yet");
         *tail = m;
@@ -606,6 +642,24 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
     return expr;
 }
 
+static Token after_dimensions(Lexer *peek, Token next)
+{
+    while (next.kind == '[') {
+        unsigned brackets = 1;
+        while (brackets) {
+            next = next_token(peek);
+            if (next.kind == TOK_END)
+                return next;
+            if (next.kind == '[')
+                ++brackets;
+            if (next.kind == ']')
+                --brackets;
+        }
+        next = next_token(peek);
+    }
+    return next;
+}
+
 /* Distinguish a result annotation from an inline typed local declaration. */
 static bool has_result_type(Parser *p, Function *f)
 {
@@ -613,8 +667,12 @@ static bool has_result_type(Parser *p, Function *f)
         return false;
     Lexer peek = p->lexer;
     Token next = next_token(&peek);
-    if (next.kind == '.')
-        return next_token(&peek).kind == TOK_NAME && next_token(&peek).kind == ':';
+    if (next.kind == '.') {
+        if (next_token(&peek).kind != TOK_NAME)
+            return false;
+        return after_dimensions(&peek, next_token(&peek)).kind == ':';
+    }
+    next = after_dimensions(&peek, next);
     if (next.kind != ':')
         return false;
     next = next_token(&peek);
@@ -623,8 +681,13 @@ static bool has_result_type(Parser *p, Function *f)
     if (next.kind != TOK_NAME)
         return true;
     next = next_token(&peek);
-    if (next.kind == '.')
-        return !(next_token(&peek).kind == TOK_NAME && next_token(&peek).kind == TOK_BIND);
+    if (next.kind == '.') {
+        if (next_token(&peek).kind != TOK_NAME)
+            return true;
+        return after_dimensions(&peek, next_token(&peek)).kind != TOK_BIND;
+    }
+    if (next.kind == '[')
+        return after_dimensions(&peek, next).kind != TOK_BIND;
     /* 'A: b := ...' can declare local A of type b, or return A and bind b.
        Start with the local interpretation until file declarations are known. */
     f->ambiguous_header = next.kind == TOK_BIND;
@@ -656,12 +719,16 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
             (*tail)->type = parse_type(p);
+            if (p->token.kind == '[')
+                fail(p, p->token, "array parameters are not supported yet");
             tail = &(*tail)->next;
         } while (more_items(p, ')'));
     }
     expect(p, ':', "expected ':' after parameter list");
     if (has_result_type(p, f)) {
         f->result = parse_type(p);
+        if (p->token.kind == '[')
+            fail(p, p->token, "array return types are not supported yet");
         take(p);
     }
     parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
@@ -838,7 +905,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         expr->writable = local->writable;
         expr->binding = local;
         expr->type = local->type.resolved;
-        if (!local->type.name.text)
+        if (!local->type.name.text || unsized_array(local->type.resolved))
             expr->type_source = local->expr;
         return;
     }
@@ -877,6 +944,23 @@ static Function *call_target(Parser *p, const Scope *scope, Expr *expr)
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
+
+static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
+{
+    if (element->element)
+        fail(p, where, "multidimensional arrays are not supported yet");
+    Type **arrays = &p->unit->program.arrays;
+    for (Type *t = *arrays; t; t = t->next_array)
+        if (t->element == element && t->length == length)
+            return t;
+    Type *t = &allocate(p)->type;
+    t->element = element;
+    t->length = length;
+    t->array_id = *arrays ? (*arrays)->array_id + 1 : 1;
+    t->next_array = *arrays;
+    *arrays = t;
+    return t;
+}
 
 static Expr *alternative_value(const Expr *expr)
 {
@@ -937,6 +1021,26 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case NAME_REF:
         resolve_name(p, scope, expr);
         break;
+    case ARRAY_LITERAL: {
+        Expr *first = expr->array.items;
+        if (!first)
+            fail(p, expr->token, "zero-length arrays are not supported yet");
+        if (expected && !expected->element)
+            fail(p, expr->token, "expected a scalar or struct value, got an array literal");
+        Type *element = expected ? expected->element : NULL;
+        for (Expr *item = first; item; item = item->next_argument)
+            resolve(p, scope, item, element);
+        if (element)
+            expr->type = array_type(p, element, expr->array.length, expr->token);
+        else
+            expr->type_source = first;
+        break;
+    }
+    case INDEX:
+        resolve(p, scope, expr->operands.left, NULL);
+        resolve(p, scope, expr->operands.right, &i64_type);
+        expr->type_source = expr->operands.left;
+        break;
     case FIELD:
         resolve(p, scope, expr->operands.left, NULL);
         expr->type_source = expr->operands.left;
@@ -955,7 +1059,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (branch->no.first)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
         if (!expr->discarded) {
-            if (expected)
+            if (expected && !unsized_array(expected))
                 expr->type = expected;
             else {
                 /* Either arm can anchor an inferred recursive return type. */
@@ -1012,7 +1116,23 @@ static void infer_type(Parser *p, Expr *expr)
     while (pending) {
         expr = pending;
         pending = expr->type_source;
-        if (expr->kind == FIELD) {
+        if (expr->kind == ARRAY_LITERAL) {
+            p->file = expr->file;
+            type = array_type(p, type, expr->array.length, expr->token);
+        } else if (expr->kind == INDEX) {
+            p->file = expr->file;
+            if (!type->element)
+                fail(p, expr->token, "indexing requires an array");
+            int64_t index;
+            if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
+                char message[96];
+                snprintf(message, sizeof message, "array index out of bounds (index %" PRId64 ", length %" PRId64 ")",
+                         index, type->length);
+                fail(p, expr->operands.right->token, message);
+            }
+            expr->writable = expr->operands.left->writable;
+            type = type->element;
+        } else if (expr->kind == FIELD) {
             p->file = expr->file;
             if (!type->record)
                 fail(p, expr->token, "field access requires a struct");
@@ -1073,6 +1193,17 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             s->local_id = ++p->next_local_id;
         }
         resolve_type(p, &s->type);
+        if (s->array_annotation) {
+            int64_t length = 0;
+            if (s->length) {
+                resolve(p, &scope, s->length, &i64_type);
+                if (!constant_integer(s->length, &length))
+                    fail(p, s->length->token, "array length must be a compile-time integer");
+                if (length <= 0)
+                    fail(p, s->length->token, "array length must be positive in this compiler");
+            }
+            s->type.resolved = array_type(p, s->type.resolved, length, s->name);
+        }
         bool yields = s->expr == result && use_result;
         s->expr->discarded = !s->name.text && !yields;
         bool constant = resolve(p, &scope, s->expr, yields ? expected : s->type.resolved);
@@ -1100,6 +1231,17 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
     if (wanted == found || (wanted == &i64_type && found == &bool_type))
         return;
+    if (wanted->element) {
+        if (!found->element)
+            fail(p, where, "expected an array value");
+        if (wanted->element != found->element)
+            fail(p, where, "array element types do not match");
+        if (wanted->length && wanted->length != found->length)
+            fail(p, where, "array length does not match the declared length");
+        return;
+    }
+    if (found->element)
+        fail(p, where, "expected a scalar or struct value, got an array");
     Token actual = found->name;
     Token expected = wanted->name;
     if (same_name(actual, expected))
@@ -1177,7 +1319,7 @@ static bool check_files(Parser *p) {
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
             if (e->kind == ASSIGN) {
-                if (e->type->record)
+                if (e->type->record || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");
                 if (!e->operands.left->writable)
                     fail(p, e->operands.left->token, "assignment requires writable storage");
@@ -1186,16 +1328,28 @@ static bool check_files(Parser *p) {
                 else
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
+            if (e->kind == ARRAY_LITERAL && !e->expected) {
+                for (Expr *item = e->array.items; item; item = item->next_argument)
+                    if (item->type != e->type->element)
+                        fail(p, item->token, "inferred array elements must have the same type");
+            }
             if (e->kind == CONDITIONAL) {
                 if (retains_condition(e))
                     check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
                 Expr *no = alternative_value(e);
-                if (!e->discarded && !e->expected && no && no->type != body_result(&e->branch->yes)->type)
-                    fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
+                if (!e->discarded && no && no->type != body_result(&e->branch->yes)->type) {
+                    if (unsized_array(e->expected))
+                        fail(p, no->token, "conditional branches must supply the same array length");
+                    if (!e->expected)
+                        fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
+                }
             }
         }
-        for (Function *f = file->functions; f; f = f->next)
+        for (Function *f = file->functions; f; f = f->next) {
             f->result.resolved = body_result(&f->body)->type;
+            if (f->result.resolved->element)
+                fail(p, f->name, "array return types are not supported yet");
+        }
     }
     return true;
 }

@@ -635,6 +635,8 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
+The current compiler supports positive-length, one-dimensional local arrays of `I64`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. Array parameters, returns, and array fields in structs are deferred.
+
 ## Pointers and cursors
 
 Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.

@@ -205,7 +205,7 @@ with TemporaryDirectory() as temp:
         ("x: ~I64 := 1; x = (x *= 2)", "1:17", "assignments cannot be nested"),
         ("x: ~I64 := 1; x += x -= 2", "1:22", "assignments cannot be nested"),
         ("x := 1; x %= 2", "1:9", "assignment requires writable storage"),
-        ("1 /= 2", "1:3", "expected a writable name or field"),
+        ("1 /= 2", "1:3", "expected a writable name, field, or array element"),
         ("b: ~Bool := true; b += true", "1:21", "expected type 'Bool', got 'I64'"),
         ("function f(x: I64): x = 3", "1:21", "assignment requires writable storage"),
         ("x = 2\nx: ~I64 := 4", "1:1", "local used before its declaration"),

@@ -1,0 +1,113 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from textwrap import dedent
+
+at = Path(sys.argv[1]).resolve()
+
+with TemporaryDirectory() as temp:
+    root = Path(temp)
+
+    def check(source, error=None):
+        (root / "main.at").write_text(dedent(source).strip() + "\n")
+        env = os.environ.copy()
+        if error:
+            env["CC"] = str(root / "absent-cc")
+        result = subprocess.run([at, "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
+        if error:
+            assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
+        else:
+            assert result.returncode == 0, result.stderr
+            assert subprocess.run([root / "main"], timeout=5).returncode == 42, source
+
+    check("""
+        values: ~I64[3] := [10, 20, 10]
+        values[1] += 2
+        total: ~I64 := 0
+        for i in 0 to 3:
+            total += values[i]
+        total
+    """)
+    check("""
+        function nextIndex(): 1
+        function amount(): 2
+        a: ~I64[] := [0, 19]
+        copy := a
+        result := a[nextIndex()] += amount()
+        result + a[1] + copy[1] - 19
+    """)
+    main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
+    assert main_c.count("at_fn_nextIndex(") == main_c.count("at_fn_amount(") == 1, main_c
+    assert main_c.index("at_fn_nextIndex(") < main_c.index("at_fn_amount("), main_c
+    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors", "-O2",
+                    "main.c", "-o", "strict"], cwd=root, check=True)
+    assert subprocess.run([root / "strict"]).returncode == 42
+
+    check("""
+        n := 1
+        i: ~I64 := 0
+        numbers: I64[n + 2] := [
+            i, i += 1, i += 1,
+        ]
+        i = 0
+        40 + numbers[(i += 1)] + i + numbers[0]
+    """)
+    check("""
+        function answer(): flags: Bool[] := [false, true]; 42 if flags[1]
+        answer()
+    """)
+    check("""
+        function pick(): I64: arr := [forward(), forward()]; arr[1]
+        function forward(): p := 42; p
+        pick()
+    """)
+    check("""
+        function second(flag: Bool):
+            a: I64[] := [true, 42] if flag else [false, 0]
+            b: ~I64[] := a
+            b[0] = b[1]
+            b[0]
+        second(true)
+    """)
+    (root / "lib.at").write_text("struct Box: n: ~I64\n")
+    check("""
+        import lib
+        function get(): boxes: lib.Box[2] := [lib.Box{1}, {20}]; boxes[1].n
+        boxes: ~lib.Box[] := [{1}, {20}]
+        boxes[1].n += 2
+        boxes[1].n + get()
+    """)
+    check("42 if [true, false][0]")
+    check("a: ~I64[] := [20]; a[0] + (a[0] += 2)")
+    check("a := [42] if false; 42 - a[0]")
+    check("function runtimeLength(n: I64): n\na: I64[1 or runtimeLength(0)] := [42]; a[0]")
+    for source, error in [
+        ("a := [1, 2]; a[2]", "array index out of bounds"),
+        ("a: ~I64[] := [1]; a[-1] = 2", "array index out of bounds"),
+        ("n := 1; a: ~I64[] := [1]; a[n + 0] += 2", "array index out of bounds"),
+        ("a := [1]; a[0] += 1", "assignment requires writable storage"),
+        ("a: ~I64[] := [1]; b := a; b[0] = 2", "assignment requires writable storage"),
+        ("a: ~I64[] := [1]; a = [2]; 0", "assignment requires a scalar target"),
+        ("a: I64[3] := [1, 2]", "array length does not match"),
+        ("a: I64[] := [1] if true else [1, 2]", "conditional branches must supply the same array length"),
+        ("a := [1, 2]; b: Bool[] := a", "array element types do not match"),
+        ("a := [1, 2]; b: I64[1] := a", "array length does not match"),
+        ("n: ~I64 := 2; a: I64[n] := [1, 2]", "array length must be a compile-time integer"),
+        ("function f(): 1\na: I64[if true: f(); 1] := [42]", "array length must be a compile-time integer"),
+        ("a: I64[0] := []", "array length must be positive"),
+        ("a := []", "zero-length arrays"),
+        ("a := [[1]]", "multidimensional arrays"),
+        ("a: I64[1][1] := [[2]]", "multidimensional arrays"),
+        ("a := [1, false]", "inferred array elements must have the same type"),
+        ("a: Bool[] := [42]", "expected type 'Bool'"),
+        ("a: I64[] := 1", "expected an array"),
+        ("a := 2; a[0]", "indexing requires an array"),
+        ("struct S: n: I64\na := [42]; a[S{0}]", "expected type 'I64'"),
+        ("function f(): [42]", "array return types"),
+        ("function f(x: I64[1]): 42", "array parameters"),
+        ("function f(): I64[1]: [42]", "array return types"),
+        ("struct S: x: I64[1]", "array struct fields"),
+    ]:
+        check(source, error)

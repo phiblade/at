@@ -11,10 +11,18 @@ typedef struct SourceFile SourceFile;
 typedef struct Function Function;
 
 typedef struct Structure Structure;
-typedef struct {
+typedef struct Type {
     Token name;
     Structure *record;
+    struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
+    int64_t length;
+    size_t array_id;
+    struct Type *next_array;
 } Type;
+
+static inline bool unsized_array(const Type *type) {
+    return type && type->element && !type->length;
+}
 
 extern Type i64_type;
 extern Type bool_type;
@@ -42,7 +50,8 @@ struct Structure {
     Structure *next_layout;
 };
 
-typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL } ExprKind;
+typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
+               ARRAY_LITERAL, INDEX } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -67,6 +76,7 @@ typedef struct Expr {
         struct Statement *binding; /* NULL for a parameter. */
         struct Conditional *branch;
         struct { TypeRef type; struct Expr *items; } construct;
+        struct { struct Expr *items; int64_t length; } array;
         struct {
             Token qualifier;
             Token spread; /* When present, arguments holds the one struct operand. */
@@ -86,6 +96,8 @@ typedef struct Statement {
     size_t local_id;
     bool used;
     TypeRef type;
+    bool array_annotation;
+    Expr *length;
     bool writable;
     bool integer_known;
     int64_t integer_value;
@@ -164,12 +176,14 @@ typedef struct {
     SourceFile *last_file;
     Body entry;
     Structure *layouts; /* Dependencies precede their containing structs. */
+    Type *arrays;
     bool runtime_exit_check;
     bool runtime_step_check;
 } Program;
 
 void emit_program(FILE *out, Program *program);
 bool known_integer(const Expr *expr, int64_t *value);
+bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
 SourceFile *load_source(Program *program, char *path);
 SourceFile *find_input(const Program *program, const struct stat *info);

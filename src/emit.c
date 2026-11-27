@@ -19,7 +19,9 @@ static void function_name(FILE *out, const Function *f) {
 
 static void emit_type(FILE *out, const Type *type)
 {
-    if (type->record) {
+    if (type->element) {
+        fprintf(out, "struct at_array_%zu", type->array_id);
+    } else if (type->record) {
         fprintf(out, "struct at_s%zu_", type->record->file->id);
         name(out, "", type->name);
     } else {
@@ -94,6 +96,23 @@ static void emit_expr(FILE *out, const Expr *expr)
     case FIELD:
         emit_expr(out, expr->operands.left);
         name(out, ".at_field_", expr->token);
+        break;
+    case INDEX:
+        emit_expr(out, expr->operands.left);
+        fputs(".items[", out);
+        emit_expr(out, expr->operands.right);
+        fputc(']', out);
+        break;
+    case ARRAY_LITERAL:
+        fputc('(', out);
+        emit_type(out, expr->type);
+        fputs("){{", out);
+        for (Expr *item = expr->array.items; item; item = item->next_argument) {
+            emit_expr(out, item);
+            if (item->next_argument)
+                fputs(", ", out);
+        }
+        fputs("}}", out);
         break;
     case CONSTRUCT:
         fputc('(', out);
@@ -241,8 +260,18 @@ static void emit_inputs(Writer *w, Expr *expr) {
         emit_temporary(w, expr->operands.right, false);
     } else if (expr->kind == FIELD) {
         emit_inputs(w, expr->operands.left);
-    } else if (expr->kind == CALL || expr->kind == CONSTRUCT) {
-        Expr *first = expr->kind == CALL ? expr->call.arguments : expr->construct.items;
+    } else if (expr->kind == INDEX) {
+        /* Keep a named array in place so an element store reaches its original storage. */
+        emit_temporary(w, expr->operands.left, false);
+        emit_temporary(w, expr->operands.right, true);
+    } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
+        Expr *first;
+        if (expr->kind == CALL)
+            first = expr->call.arguments;
+        else if (expr->kind == CONSTRUCT)
+            first = expr->construct.items;
+        else
+            first = expr->array.items;
         for (Expr *arg = first; arg; arg = arg->next_argument)
             emit_temporary(w, arg, expr->contains_assignment);
     }
@@ -337,7 +366,8 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
         if (s->name.text) {
             if (!s->writable)
                 fputs("const ", out);
-            emit_type(out, s->type.resolved ? s->type.resolved : s->expr->type);
+            Type *type = s->type.resolved;
+            emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
             fputc(' ', out);
             variable_name(out, s->local_id, s->name);
             fputs(" = ", out);
@@ -395,6 +425,14 @@ void emit_program(FILE *out, Program *program) {
             fputs(";\n", out);
         }
         fputs("};\n", out);
+    }
+    for (Type *t = program->arrays; t; t = t->next_array) {
+        if (unsized_array(t))
+            continue;
+        emit_type(out, t);
+        fputs(" { ", out);
+        emit_type(out, t->element);
+        fprintf(out, " items[%" PRId64 "]; };\n", t->length);
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);

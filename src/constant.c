@@ -39,8 +39,7 @@ static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
     return true;
 }
 
-/* Used for range-step diagnostics. Emission still evaluates the source expression. */
-bool known_integer(const Expr *expr, int64_t *value)
+static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant)
 {
     int64_t left = 0, right;
     switch (expr->kind) {
@@ -53,18 +52,18 @@ bool known_integer(const Expr *expr, int64_t *value)
         *value = expr->binding->integer_value;
         return true;
     case COMPARE: case ARITHMETIC:
-        if (expr->operands.left && !known_integer(expr->operands.left, &left))
+        if (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant))
             return false;
-        return known_integer(expr->operands.right, &right) &&
+        return fold_integer(expr->operands.right, &right, require_constant) &&
                calculate(expr->token.kind, left, right, value);
     case LOGICAL_NOT:
-        if (!known_integer(expr->operands.right, &right))
+        if (!fold_integer(expr->operands.right, &right, require_constant))
             return false;
         *value = !right;
         return true;
     case CONDITIONAL: {
         const Conditional *branch = expr->branch;
-        if (!known_integer(branch->condition, &left))
+        if (!fold_integer(branch->condition, &left, require_constant))
             return false;
         if ((expr->token.kind == TOK_AND && !left) || (expr->token.kind == TOK_OR && left)) {
             *value = left;
@@ -75,10 +74,27 @@ bool known_integer(const Expr *expr, int64_t *value)
             *value = 0;
             return true;
         }
+        /* A compile-time expression must account for every executed statement. */
+        if (require_constant) {
+            for (Statement *s = arm->first; s != arm->last; s = s->next)
+                if (!s->expr || !fold_integer(s->expr, &right, true))
+                    return false;
+        }
         const Expr *result = body_result(arm);
-        return result && known_integer(result, value);
+        return result && fold_integer(result, value, require_constant);
     }
     default:
         return false;
     }
+}
+
+/* Index and step checks can use a known result even if producing it has effects. */
+bool known_integer(const Expr *expr, int64_t *value)
+{
+    return fold_integer(expr, value, false);
+}
+
+bool constant_integer(const Expr *expr, int64_t *value)
+{
+    return fold_integer(expr, value, true);
 }
