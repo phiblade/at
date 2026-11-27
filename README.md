@@ -170,6 +170,19 @@ count  # 42
 
 For a pointer to a struct, `p@.field` is shorthand for `(*p).field`. An `@Point` can read `p@.x`. An `@~Point` can also update it if `x` is writable. Use `&p@.x` to pass the address of that field.
 
+## Return a pointer
+
+```text
+function last(values: @I64, count: I64): @I64:
+	&values[count - 1] if values != 0 and count > 0 else 0
+
+numbers := [10, 42]
+p := last(numbers, 2)
+*p if p != 0  # 42
+```
+
+The result points into `numbers`, which must stay alive while `p` is used. An explicit `@T` result gives callers read-only access even when the function receives writable storage. Use `@~T` to preserve write access, or omit the annotation to infer the result type. The compiler rejects direct returns such as `&local` and `&valueParameter`.
+
 ## Reassign a pointer local
 
 ```text

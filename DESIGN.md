@@ -315,7 +315,7 @@ function change(value: @~I64):
 	value @= 20
 ```
 
-Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. Returning a pointer to expired local storage remains programmer error; there is no general automatic promotion of escaping locals.
+Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. A returned pointer keeps the lifetime of its backing storage. Functions can return `@T` or `@~T` explicitly or by inference. An explicit `@T` result can drop write access. The compiler rejects visible returns of local storage, including local arrays and addresses of by-value parameters. It follows pointer arithmetic and local aliases whose address binding stays fixed. The programmer is responsible for lifetimes through calls, stored pointers, and reassigned aliases.
 
 Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
 

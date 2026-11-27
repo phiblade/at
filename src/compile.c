@@ -732,6 +732,8 @@ static Token after_dimensions(Lexer *peek, Token next)
 /* Distinguish a result annotation from an inline typed local declaration. */
 static bool has_result_type(Parser *p, Function *f)
 {
+    if (p->token.kind == '@')
+        return true;
     if (p->token.kind != TOK_NAME)
         return false;
     Lexer peek = p->lexer;
@@ -797,10 +799,10 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     }
     expect(p, ':', "expected ':' after parameter list");
     if (has_result_type(p, f)) {
-        f->result = parse_type(p);
+        f->result = parse_storage_type(p);
         if (p->token.kind == '[')
             fail(p, p->token, "array return types are not supported yet");
-        take(p);
+        expect(p, ':', "expected ':' after result type");
     }
     parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
     return f;
@@ -1191,6 +1193,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case ASSIGN: {
         Expr *target = expr->operands.left;
         resolve(p, scope, target, NULL);
+        if (expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
+            target->binding->reassigned = true;
         expr->type_source = target;
         if (expr->token.kind == '=' && target->kind == FIELD && !target->type_known) {
             PendingFieldStore *store = &allocate(p)->store;
@@ -1266,14 +1270,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
 
 /* Field and array projections use their base's storage. Pointer indexing
    and dereference designate the pointee even when the pointer was computed. */
-static bool has_storage(const Expr *expr)
+static Expr *storage_base(Expr *expr)
 {
-    while (expr->kind == FIELD || expr->kind == INDEX) {
-        if (expr->kind == INDEX && expr->operands.left->type->pointee)
-            return true;
+    while (expr->kind == FIELD || (expr->kind == INDEX && expr->operands.left->type->element))
         expr = expr->operands.left;
-    }
-    return expr->kind == NAME_REF || expr->kind == DEREFERENCE;
+    return expr;
 }
 
 static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right);
@@ -1313,7 +1314,8 @@ static void infer_type(Parser *p, Expr *expr)
             type = array_type(p, type, expr->array.length, expr->token);
         } else if (expr->kind == ADDRESS_OF) {
             Expr *target = expr->operands.right;
-            if (!has_storage(target))
+            Expr *base = storage_base(target);
+            if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
                 fail(p, expr->token, "taking the address of a temporary is not supported yet");
             if (type->element)
                 fail(p, expr->token, "pointers to whole arrays are not supported yet");
@@ -1570,6 +1572,46 @@ static void check_spread(Parser *p, const Expr *call)
         fail(p, where, "too few arguments from struct spread");
 }
 
+static void queue_pointer_source(Expr **pending, Expr *source)
+{
+    if (source && !source->return_checked) {
+        source->return_checked = true;
+        source->next_return_check = *pending;
+        *pending = source;
+    }
+}
+
+/* Check the origins visible in this function. Following fixed aliases on a
+   work list visits shared initializers once, even in long chains of locals. */
+static void check_pointer_return(Parser *p, Expr *result)
+{
+    Expr *pending = NULL;
+    queue_pointer_source(&pending, result);
+    while (pending) {
+        Expr *e = pending;
+        pending = e->next_return_check;
+        if (e->type->element)
+            fail(p, e->token, "cannot return a pointer to local array storage");
+        if (e->kind == ADDRESS_OF) {
+            Expr *base = storage_base(e->operands.right);
+            if (base->kind == NAME_REF)
+                fail(p, e->token, base->binding ? "cannot return the address of a local" :
+                                                 "cannot return the address of a value parameter");
+            /* The address designates storage reached through a pointer. */
+            queue_pointer_source(&pending, base->kind == DEREFERENCE ? base->operands.right : base->operands.left);
+        } else if (e->kind == NAME_REF && e->binding && !e->binding->reassigned) {
+            queue_pointer_source(&pending, e->binding->expr);
+        } else if (e->kind == CONDITIONAL) {
+            queue_pointer_source(&pending, alternative_value(e));
+            queue_pointer_source(&pending, body_result(&e->branch->yes));
+        } else if (e->kind == ARITHMETIC) {
+            queue_pointer_source(&pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right);
+        } else if (e->kind == ASSIGN) {
+            queue_pointer_source(&pending, e->token.kind == '=' ? e->operands.right : e->operands.left);
+        }
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -1597,7 +1639,7 @@ static bool check_files(Parser *p) {
             }
             for (Member *m = f->parameters; m; m = m->next)
                 resolve_storage_type(p, &m->type);
-            resolve_type(p, &f->result);
+            resolve_storage_type(p, &f->result);
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -1665,11 +1707,13 @@ static bool check_files(Parser *p) {
             }
         }
         for (Function *f = file->functions; f; f = f->next) {
-            f->result.resolved = body_result(&f->body)->type;
+            Expr *result = body_result(&f->body);
+            if (!f->result.resolved)
+                f->result.resolved = result->type;
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
             if (f->result.resolved->pointee)
-                fail(p, f->name, "pointer return types are not supported yet");
+                check_pointer_return(p, result);
         }
     }
     return true;

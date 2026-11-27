@@ -351,6 +351,61 @@ with TemporaryDirectory() as temp:
         d := Pair{n, set(&n)}
         42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42
     """)
+
+    # An inferred forward call preserves write access. An annotated result can drop it.
+    check("""
+        function second(p: @~I64): advance(p)
+        function advance(p: @~I64): p + 1
+        function readOnly(p: @~I64): @I64: p
+        function choose(p: @I64, present: Bool): @I64: p if present else 0
+        values: ~I64[] := [7, 40]
+        second(values)[0] += 2
+        found := choose(readOnly(second(values)), true)
+        42 if found == &values[1] and *found == 42 and choose(found, false) == 0
+    """)
+    assert "static const int64_t * at_fn_readOnly(" in (root / "main.c").read_text()
+    check("""
+        import lib
+        function select(p: @~lib.Box, n: I64): @~lib.Box:
+            if n == 0: p
+            else: select(p + 1, n - 1)
+        boxes: ~lib.Box[] := [{1}, {40}]
+        select(boxes, 1)@.n += 2
+        boxes[1].n
+    """)
+    check("""
+        function relay(p: @Bool): alias: @Bool := p; &*alias
+        function absent(): @Bool: 0
+        flag := true
+        42 if *relay(&flag) and absent() == 0
+    """)
+    check("""
+        function select(p: @I64): @I64:
+            local := 1
+            cursor: ~@I64 := &local
+            cursor = p
+            cursor
+        value := 42
+        *select(&value)
+    """)
+    local_address = "cannot return the address of a local"
+    param_address = "cannot return the address of a value parameter"
+    for source, error in [
+        ("function f(): n := 1; &n", local_address),
+        ("function f(n: ~I64): @~I64: &n", param_address),
+        ("import lib\nfunction f(b: lib.Box): &b.n", param_address),
+        ("function f(): a := [1]; p := &a[0]; 0 + p", local_address),
+        ("function f(p: @I64, yes: Bool): @I64: n := 1; p if yes else &n", local_address),
+        ("function f(): @I64: [1, 2]", "cannot return a pointer to local array storage"),
+        ("function f(): a := [1]; p: @I64 := a; p", "cannot return a pointer to local array storage"),
+        ("function f(p: @I64): @~I64: p", "requires writable storage"),
+        ("function f(p: @I64): @Bool: p", "expected pointer of type '@Bool'"),
+        ("function f(p: @~I64): @I64: p\nn: ~I64 := 1; f(&n) @= 2", "requires writable storage"),
+        ("function f(): @I64: 1", "expected pointer of type '@I64'"),
+        ("function f(): @I64 0", "expected ':' after result type"),
+    ]:
+        check(source, error)
+
     for source, error in [
         ("p: @I64 := 0; q: @Bool := 0; p == q", "pointers to the same type"),
         ("import lib\nstruct Box: n: ~I64\np: @Box := 0; q: @lib.Box := 0; p != q", "pointers to the same type"),
@@ -402,7 +457,6 @@ with TemporaryDirectory() as temp:
         ("function f(p: @I64): *p\na := [true]; f(a)", "pointer"),
         ("function f(p: @I64): *p\nf(42)", "pointer"),
         ("function f(p: @I64): *p\nfunction g(q: @Bool): f(q)", "pointer"),
-        ("function f(p: @I64): p + 1", "pointer return types"),
         ("function f(p: @I64): p + p", "cannot add two pointers"),
         ("function f(p: @I64): 1 - p", "cannot subtract a pointer from an integer"),
         ("function f(p: @I64, q: @Bool): p - q", "pointers to the same type"),

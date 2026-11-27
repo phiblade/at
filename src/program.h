@@ -71,10 +71,12 @@ typedef struct Expr {
     struct Expr *type_source; /* First dependency for type inference. */
     struct Expr *second_type_source;
     struct Expr *next_check;
+    struct Expr *next_return_check;
     Type *expected;
     bool discarded;
     bool inferring;
     bool type_known;
+    bool return_checked;
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
     struct Expr *next_argument;
@@ -103,6 +105,7 @@ typedef struct Statement {
     size_t local_id;
     bool used;
     TypeRef type;
+    bool reassigned;
     bool array_annotation;
     Expr *length;
     bool writable;

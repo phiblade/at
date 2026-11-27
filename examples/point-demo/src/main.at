@@ -28,7 +28,8 @@ written := trace.decodeNewestFirst(code, sample, sampleCount)
 expected := [25, 52, 65]
 separateBuffers := first != sample
 reverse: ~@I64 := sample + sampleCount
-matches: ~Bool := true
+last := trace.last(view)
+matches: ~Bool := last != 0 and *last == newest[0]
 for j in 0 to sampleCount:
 	reverse -= 1
 	if samples[j] != expected[j] or *reverse != samples[j]:
