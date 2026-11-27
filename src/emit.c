@@ -19,7 +19,11 @@ static void function_name(FILE *out, const Function *f) {
 
 static void emit_type(FILE *out, const Type *type)
 {
-    if (type->element) {
+    if (type->pointee) {
+        fputs("const ", out);
+        emit_type(out, type->pointee);
+        fputs(" *", out);
+    } else if (type->element) {
         fprintf(out, "struct at_array_%zu", type->array_id);
     } else if (type->record) {
         fprintf(out, "struct at_s%zu_", type->record->file->id);
@@ -57,6 +61,11 @@ static void signature(FILE *out, const Function *f)
     fputc(')', out);
 }
 
+static bool array_argument_decays(const Expr *arg)
+{
+    return arg->type->element && arg->expected && arg->expected->pointee;
+}
+
 static void emit_expr(FILE *out, const Expr *expr)
 {
     if (expr->temporary) {
@@ -78,7 +87,8 @@ static void emit_expr(FILE *out, const Expr *expr)
     case CONDITIONAL:
         abort(); /* Its branch result must already be in a temporary. */
     case LOGICAL_NOT:
-        fputs("(!", out);
+    case DEREFERENCE:
+        fputs(expr->kind == DEREFERENCE ? "(*" : "(!", out);
         emit_expr(out, expr->operands.right);
         fputc(')', out);
         break;
@@ -100,7 +110,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case ITER_ELEMENT:
     case INDEX:
         emit_expr(out, expr->operands.left);
-        fputs(".items[", out);
+        fputs(expr->operands.left->type->pointee ? "[" : ".items[", out);
         if (expr->kind == ITER_ELEMENT)
             fputs("at_cursor", out);
         else
@@ -150,6 +160,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         } else {
             for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
                 emit_expr(out, arg);
+                if (array_argument_decays(arg))
+                    fputs(".items", out);
                 if (arg->next_argument)
                     fputs(", ", out);
             }
@@ -258,7 +270,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
         /* Prepare the target first. The C assignment evaluates the lvalue once. */
         emit_inputs(w, expr->operands.left);
         emit_inputs(w, expr->operands.right);
-    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT) {
+    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
+               expr->kind == DEREFERENCE) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, expr->operands.right->contains_assignment);
         emit_temporary(w, expr->operands.right, false);
@@ -277,7 +290,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         else
             first = expr->array.items;
         for (Expr *arg = first; arg; arg = arg->next_argument)
-            emit_temporary(w, arg, expr->contains_assignment);
+            emit_temporary(w, arg, expr->contains_assignment && !array_argument_decays(arg));
     }
 }
 
@@ -402,10 +415,10 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         statement_line(w, s->expr->token);
         if (s->name.text) {
-            if (!s->writable)
-                fputs("const ", out);
             Type *type = s->type.resolved;
             emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
+            if (!s->writable)
+                fputs(" const", out);
             fputc(' ', out);
             variable_name(out, s->local_id, s->name);
             fputs(" = ", out);
@@ -464,7 +477,7 @@ void emit_program(FILE *out, Program *program) {
         }
         fputs("};\n", out);
     }
-    for (Type *t = program->arrays; t; t = t->next_array) {
+    for (Type *t = program->arrays; t; t = t->next) {
         if (unsized_array(t))
             continue;
         emit_type(out, t);

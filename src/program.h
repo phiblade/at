@@ -15,9 +15,10 @@ typedef struct Type {
     Token name;
     Structure *record;
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
+    struct Type *pointee; /* For pointers to read-only storage. */
     int64_t length;
     size_t array_id;
-    struct Type *next_array;
+    struct Type *next;
 } Type;
 
 static inline bool unsized_array(const Type *type) {
@@ -37,6 +38,7 @@ typedef struct Member {
     Token name;
     TypeRef type;
     bool writable;
+    bool pointer_parameter;
     struct Member *next;
 } Member;
 
@@ -51,7 +53,7 @@ struct Structure {
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX, ITER_ELEMENT } ExprKind;
+               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;

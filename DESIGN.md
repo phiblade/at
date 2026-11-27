@@ -637,9 +637,11 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional local arrays of `I64`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. Array parameters, returns, and array fields in structs are deferred.
+The current compiler supports positive-length, one-dimensional local arrays of `I64`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
 
 ## Pointers and cursors
+
+The compiler currently implements fixed, read-only pointer parameters (`@T`) for `I64`, `Bool`, and named structs. A callee can read through a pointer with `*p` or `p[i]` and forward it to another call. A named array argument supplies its original storage. A computed array value lives through the call. A literal `0` in pointer context supplies a null pointer.
 
 Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.
 

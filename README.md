@@ -132,6 +132,23 @@ Array indices start at zero. The compiler rejects `values[3]` here. Runtime indi
 
 One-dimensional local arrays hold `I64`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
 
+## Pass an array through a read-only pointer
+
+```text
+function sum(values: @I64, count: I64): I64:
+	total: ~I64 := 0
+	for i in 0 to count:
+		total += values[i]
+	total
+
+numbers: ~I64[3] := [10, 20, 12]
+sum(numbers, 3)
+```
+
+This returns `42`. Passing a named array to an `@T` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
+
+`*values` reads the first element. The function can forward the pointer to another `@I64` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+
 ## Use a struct by value
 
 ```text

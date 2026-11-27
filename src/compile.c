@@ -42,6 +42,7 @@ typedef struct {
     Lexer lexer;
     Token token;
     size_t next_local_id;
+    Type *pointers;
     jmp_buf failed;
 } Parser;
 
@@ -280,10 +281,10 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    if (accept(p, '+') || accept(p, '-')) {
-        if (p->token.kind == TOK_INTEGER)
+    if (accept(p, '+') || accept(p, '-') || accept(p, '*')) {
+        if (t.kind != '*' && p->token.kind == TOK_INTEGER)
             return integer(p, t.kind == '-');
-        Expr *expr = node(p, ARITHMETIC, t);
+        Expr *expr = node(p, t.kind == '*' ? DEREFERENCE : ARITHMETIC, t);
         expr->operands.right = operand(p, PREC_PRODUCT + 1, depth + 1);
         include_child(p, expr, expr->operands.right);
         return expr;
@@ -729,6 +730,11 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             *tail = &allocate(p)->member;
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
+            if (accept(p, '@')) {
+                if ((*tail)->writable || p->token.kind == '~')
+                    fail(p, p->token, "writable pointer qualifiers are not supported yet");
+                (*tail)->pointer_parameter = true;
+            }
             (*tail)->type = parse_type(p);
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
@@ -956,19 +962,33 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
 
+static Type *pointer_type(Parser *p, Type *pointee)
+{
+    for (Type *t = p->pointers; t; t = t->next)
+        if (t->pointee == pointee)
+            return t;
+    Type *t = &allocate(p)->type;
+    t->pointee = pointee;
+    t->next = p->pointers;
+    p->pointers = t;
+    return t;
+}
+
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
 {
     if (element->element)
         fail(p, where, "multidimensional arrays are not supported yet");
+    if (element->pointee)
+        fail(p, where, "arrays of pointers are not supported yet");
     Type **arrays = &p->unit->program.arrays;
-    for (Type *t = *arrays; t; t = t->next_array)
+    for (Type *t = *arrays; t; t = t->next)
         if (t->element == element && t->length == length)
             return t;
     Type *t = &allocate(p)->type;
     t->element = element;
     t->length = length;
     t->array_id = *arrays ? (*arrays)->array_id + 1 : 1;
-    t->next_array = *arrays;
+    t->next = *arrays;
     *arrays = t;
     return t;
 }
@@ -1017,6 +1037,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     bool constant = false;
     switch (expr->kind) {
     case LITERAL:
+        if (expected && expected->pointee && expr->type == &i64_type && expr->value == 0)
+            expr->type = expected;
         constant = true;
         break;
     case LOGICAL_NOT:
@@ -1036,9 +1058,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Expr *first = expr->array.items;
         if (!first)
             fail(p, expr->token, "zero-length arrays are not supported yet");
-        if (expected && !expected->element)
-            fail(p, expr->token, "expected a scalar or struct value, got an array literal");
         Type *element = expected ? expected->element : NULL;
+        if (expected && !element) {
+            element = expected->pointee;
+            if (!element)
+                fail(p, expr->token, "expected a scalar or struct value, got an array literal");
+        }
         for (Expr *item = first; item; item = item->next_argument)
             resolve(p, scope, item, element);
         if (element)
@@ -1053,6 +1078,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expr->kind == INDEX)
             resolve(p, scope, expr->operands.right, &i64_type);
         expr->type_source = expr->operands.left;
+        break;
+    case DEREFERENCE:
+        resolve(p, scope, expr->operands.right, NULL);
+        expr->type_source = expr->operands.right;
         break;
     case FIELD:
         resolve(p, scope, expr->operands.left, NULL);
@@ -1072,7 +1101,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (branch->no.first)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
         if (!expr->discarded) {
-            if (expected && !unsized_array(expected))
+            /* A computed array retains its value until it decays at the call. */
+            if (expected && !expected->pointee && !unsized_array(expected))
                 expr->type = expected;
             else {
                 /* Either arm can anchor an inferred recursive return type. */
@@ -1137,10 +1167,15 @@ static void infer_type(Parser *p, Expr *expr)
             if (!type->element)
                 fail(p, expr->token, "for iteration requires an array or an integer range");
             type = type->element;
+        } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
+            p->file = expr->file;
+            if (!type->pointee)
+                fail(p, expr->token, "dereference requires a pointer");
+            type = type->pointee;
         } else if (expr->kind == INDEX) {
             p->file = expr->file;
             if (!type->element)
-                fail(p, expr->token, "indexing requires an array");
+                fail(p, expr->token, "indexing requires an array or a pointer");
             int64_t index;
             if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
                 char message[96];
@@ -1257,6 +1292,17 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
     if (wanted == found || (wanted == &i64_type && found == &bool_type))
         return;
+    if (wanted->pointee) {
+        if (wanted->pointee == found->element)
+            return;
+        Token element = wanted->pointee->name;
+        char message[160];
+        snprintf(message, sizeof message, "incompatible argument for pointer parameter '@%.*s'",
+                 (int)(element.length < 100 ? element.length : 100), element.text);
+        fail(p, where, message);
+    }
+    if (found->pointee)
+        fail(p, where, "unexpected pointer value");
     if (wanted->element) {
         if (!found->element)
             fail(p, where, "expected an array value");
@@ -1321,8 +1367,11 @@ static bool check_files(Parser *p) {
                     first->type = (TypeRef){0};
                 }
             }
-            for (Member *m = f->parameters; m; m = m->next)
+            for (Member *m = f->parameters; m; m = m->next) {
                 resolve_type(p, &m->type);
+                if (m->pointer_parameter)
+                    m->type.resolved = pointer_type(p, m->type.resolved);
+            }
             resolve_type(p, &f->result);
         }
     }
@@ -1366,7 +1415,7 @@ static bool check_files(Parser *p) {
                 if (!e->discarded && no && no->type != body_result(&e->branch->yes)->type) {
                     if (unsized_array(e->expected))
                         fail(p, no->token, "conditional branches must supply the same array length");
-                    if (!e->expected)
+                    if (!e->expected || e->expected->pointee)
                         fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
                 }
             }
@@ -1375,6 +1424,8 @@ static bool check_files(Parser *p) {
             f->result.resolved = body_result(&f->body)->type;
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
+            if (f->result.resolved->pointee)
+                fail(p, f->name, "pointer return types are not supported yet");
         }
     }
     return true;

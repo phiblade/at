@@ -134,7 +134,50 @@ with TemporaryDirectory() as temp:
             n
         result
     """)
+    check("""
+        function sum(values: @I64, count: I64): I64:
+            total: ~I64 := 0
+            for i in 0 to count: total += values[i]
+            total
+        numbers: ~I64[3] := [10, 20, 12]
+        sum(numbers, 3) + sum(0, 0)
+    """)
+    # The second argument writes to the same storage borrowed by the first.
+    check("""
+        function pick(p: @I64, i: I64): p[i]
+        a: ~I64[] := [0, 0]
+        observed := pick(a, a[1] = 1)
+        a[1] = 41
+        observed + pick(a, 1)
+    """)
+    check("""
+        function forward(p: @Bool): saved := p; score(saved)
+        function score(flags: @Bool): 42 if *flags
+        flags := [true]
+        forward(flags)
+    """)
+    (root / "lib.at").write_text("struct Box: n: ~I64\nfunction read(p: @Box): (*p).n\n")
+    check("""
+        import lib
+        function second(boxes: @lib.Box): boxes[1].n
+        boxes: lib.Box[] := [{20}]
+        lib.read(boxes) + second([{0}, {22}])
+    """)
+    check("""
+        function second(p: @I64): p[1]
+        n: ~I64 := 0
+        part := second([n += 1, n += 1] if true else [0, 0])
+        part + n * 20
+    """)
     for source, error in [
+        ("function f(p: @I64): p[0] = 1", "assignment requires writable storage"),
+        ("struct Box: n: ~I64\nfunction f(p: @Box): p[0].n += 2", "assignment requires writable storage"),
+        ("function f(p: @I64, q: @I64): p = q", "assignment requires writable storage"),
+        ("function f(p: @I64): *p\na := [true]; f(a)", "pointer"),
+        ("function f(p: @I64): *p\nf(42)", "pointer"),
+        ("function f(p: @I64): *p\nfunction g(q: @Bool): f(q)", "pointer"),
+        ("function f(p: @I64): p + 1", "pointer"),
+        ("function f(): *42", "dereference requires a pointer"),
         ("for x in 5: 0", "for iteration requires an array or an integer range"),
         ("for x in [42]: x = 1", "assignment requires writable storage"),
         ("struct Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",
