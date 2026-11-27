@@ -23,6 +23,7 @@ with TemporaryDirectory() as temp:
             assert result.returncode == 0, result.stderr
             run = subprocess.run([root / "main"], capture_output=True, timeout=5)
             assert run.returncode == expected, (run.returncode, run.stderr, source)
+            return result.stderr
 
     check("""
         function portOrDefault(port: I64): I64:
@@ -177,6 +178,40 @@ with TemporaryDirectory() as temp:
             2
     """)
     check("n: ~I64 := 1\nwhile n: n = 0", 0)
+    check("""
+        function digits(n: ~I64): I64:
+            count: ~I64 := 0
+            do:
+                count = count + 1
+                n = n / 10
+            while n != 0
+            count
+        42 if digits(0) == 1 and digits(420) == 3
+    """)
+    # The test sees the current iteration's binding, even when it shadows an outer one.
+    warnings = check("""
+        more := 0
+        trips: ~I64 := 0
+        do:
+            remaining: ~I64 := 2
+            do: trips = trips + 1; remaining = remaining - 1
+            while remaining
+            more := trips < 4
+        # Repeat with a fresh remaining.
+        while more
+        trips * 10 + more + 2
+    """)
+    assert "unused local" not in warnings, warnings
+    check("""
+        bodies: ~I64 := 0
+        checks: ~I64 := 0
+        do:
+            bodies = bodies + 1
+            divisor := 3 - bodies
+        while (checks = checks + 1) and divisor and 42 / divisor
+        10 * bodies + checks + 9
+    """)
+    check("do: 42\nwhile false", 0)
     # Nest a loop in a branch and rebuild the generated code as strict C11.
     (root / "lib.at").write_text("function enabled(n: I64): Bool: n != 0\n")
     check("""
@@ -184,7 +219,9 @@ with TemporaryDirectory() as temp:
         n := 40
         if not n < 0 and lib.enabled(n):
             n: ~I64 := n
-            while n < 42: n = n + 1
+            while n < 42:
+                do: n = n + 1; again := n < 42
+                while again
             n
         else: 1
     """)
@@ -211,6 +248,16 @@ with TemporaryDirectory() as temp:
         ("x := while false: 42", "expected an expression"),
         ("function f():\n  while false: 42", "function must end with an expression"),
         ("v := if true: while false: 42", "conditional branch must end with a value"),
+        ("do 1\nwhile false", "expected ':' after do"),
+        ("do:\nwhile false", "expected an indented do body"),
+        ("do: 1", "expected trailing 'while' aligned with 'do'"),
+        ("do:\n    1\n  while false", "expected trailing 'while' aligned with 'do'"),
+        ("do: 1\nwhile", "expected an expression"),
+        ("do: 1\nwhile false:", "unexpected ':' after trailing while condition"),
+        ("do: local := 0\nwhile local\nlocal", "unknown name"),
+        ("do: if true: local := 0\nwhile local", "unknown name"),
+        ("struct S: n: I64\ndo: s := S{0}\nwhile s", "expected type 'I64', got 'S'"),
+        ("function f():\n  do: 42\n  while false", "function must end with an expression"),
         ("if 1:\n  2\n   3", "unexpected indentation"),
         ("if 1:\n  x := 3\n  x\nx", "unknown name"),
         ("if 1: x := 3\nelse: x\n0", "unknown name"),

@@ -399,18 +399,12 @@ static Import *find_import(SourceFile *file, Token name) {
     return NULL;
 }
 
-static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
-                        unsigned depth, const char *missing_body);
+static Loop *parse_loop(Parser *p, unsigned depth);
 
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
     Statement *s = append_statement(p, body);
-    if (p->token.kind == TOK_WHILE) {
-        Loop *loop = s->loop = &allocate(p)->loop;
-        loop->keyword = take(p);
-        loop->condition = expression(p, 1, depth + 1);
-        expect(p, ':', "expected ':' after while condition");
-        ptrdiff_t indent = (ptrdiff_t)strspn(loop->keyword.line_start, " \t");
-        parse_suite(p, &loop->body, indent, depth + 1, "expected an indented while body");
+    if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO) {
+        s->loop = parse_loop(p, depth + 1);
         return;
     }
     if (p->token.kind == TOK_NAME) {
@@ -522,11 +516,37 @@ static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
     }
 }
 
+static Loop *parse_loop(Parser *p, unsigned depth)
+{
+    Loop *loop = &allocate(p)->loop;
+    loop->keyword = take(p);
+    if (depth > MAX_DEPTH)
+        fail(p, loop->keyword, "loop is too deeply nested");
+    ptrdiff_t indent = (ptrdiff_t)strspn(loop->keyword.line_start, " \t");
+    if (loop->keyword.kind == TOK_WHILE) {
+        loop->precondition = expression(p, 1, depth);
+        expect(p, ':', "expected ':' after while condition");
+        parse_suite(p, &loop->body, indent, depth, "expected an indented while body");
+    } else {
+        expect(p, ':', "expected ':' after do");
+        parse_suite(p, &loop->body, indent, depth, "expected an indented do body");
+        newlines(p);
+        if (p->token.kind != TOK_WHILE || column(p->token) != indent)
+            fail(p, p->token, "expected trailing 'while' aligned with 'do'");
+        take(p);
+        append_statement(p, &loop->body)->expr = expression(p, 1, depth);
+        if (p->token.kind == ':')
+            fail(p, p->token, "unexpected ':' after trailing while condition");
+    }
+    return loop;
+}
+
 static void include_body(Parser *p, Expr *parent, const Body *body)
 {
     for (Statement *s = body->first; s; s = s->next) {
         if (s->loop) {
-            include_child(p, parent, s->loop->condition);
+            if (s->loop->precondition)
+                include_child(p, parent, s->loop->precondition);
             include_body(p, parent, &s->loop->body);
         } else {
             include_child(p, parent, s->expr);
@@ -985,9 +1005,10 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
         if (s->loop) {
-            resolve(p, &scope, s->loop->condition, &i64_type);
+            if (s->loop->precondition)
+                resolve(p, &scope, s->loop->precondition, &i64_type);
             Scope nested = {.parent = &scope, .function = scope.function};
-            resolve_body(p, &s->loop->body, nested, NULL, false);
+            resolve_body(p, &s->loop->body, nested, &i64_type, !s->loop->precondition);
             continue;
         }
         if (s->name.text) {

@@ -251,12 +251,16 @@ static void emit_loop(Writer *w, const Loop *loop)
     statement_line(w, loop->keyword);
     fputs("for (;;) {\n", w->out);
     ++w->indent;
-    emit_inputs(w, loop->condition);
-    statement_line(w, loop->keyword);
+    Expr *test = loop->precondition;
+    if (!test)
+        test = emit_statements(w, &loop->body, true);
+    emit_inputs(w, test);
+    statement_line(w, test->token);
     fputs("if (!(", w->out);
-    emit_expr(w->out, loop->condition);
+    emit_expr(w->out, test);
     fputs(")) break;\n", w->out);
-    emit_statements(w, &loop->body, false);
+    if (loop->precondition)
+        emit_statements(w, &loop->body, false);
     --w->indent;
     indent_line(w);
     fputs("}\n", w->out);

@@ -567,7 +567,7 @@ For domains and ranges, exhaustiveness is checked against their declared symbols
 
 ## Loops
 
-`while` checks its condition before each iteration and stops when the condition is false. Its body has a fresh local scope on each iteration. The loop is a statement and produces no value. `do` with a trailing `while` runs its body at least once.
+`while` checks its condition before each iteration. `do` checks after each iteration, so its body runs at least once. The trailing `while` aligns with `do` and can read bindings from that iteration's body. Both loops stop when the condition is false. Each iteration has a fresh local scope, and neither loop produces a value.
 
 ```text
 while condition:
@@ -826,4 +826,4 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.

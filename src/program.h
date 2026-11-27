@@ -96,7 +96,7 @@ typedef struct {
 
 typedef struct Loop {
     Token keyword;
-    Expr *condition;
+    Expr *precondition; /* For do/while, the body's final expression supplies the test. */
     Body body;
 } Loop;
 

@@ -47,7 +47,7 @@ Expressions support decimal `I64` literals, parameters, locals, calls, parenthes
 
 A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
 
-In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a `while` loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
 ## Choose a value with `if`
 
@@ -72,7 +72,7 @@ function divides(n: I64, d: I64): Bool:
 
 `divides(42, 0)` returns `false` before reaching the remainder operation. Both `and` and `or` evaluate the left operand once and return the selected operand, so `0 or 42` yields `42`. Comparisons bind more tightly than `not`, followed by `and` and then `or`. The expression `not n < 0` means `not (n < 0)` and produces a `Bool`.
 
-## Repeat with `while`
+## Repeat with `while` and `do`
 
 ```text
 function gcd(a: ~I64, b: ~I64): I64:
@@ -86,6 +86,21 @@ gcd(126, 84)
 ```
 
 This program exits with `42`. Calling `gcd(42, 0)` also returns `42`. The loop tests its condition before each iteration, so that call skips the remainder operation entirely. A binding inside the loop is local to that iteration.
+
+Use `do` when the body should run at least once. Its trailing `while` can read bindings from the body of the current iteration.
+
+```text
+function digits(n: ~I64): I64:
+	count: ~I64 := 0
+	do:
+		count = count + 1
+		n = n / 10
+		more := n != 0
+	while more
+	count
+```
+
+`digits(0)` returns `1` and `digits(420)` returns `3`. The binding `more` goes out of scope after each test.
 
 ## Use a struct by value
 
