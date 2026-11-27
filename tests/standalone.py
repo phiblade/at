@@ -75,7 +75,7 @@ with TemporaryDirectory() as temp:
     run(root, at)
     run(root, root / "main")
 
-    entry.write_text("function add(a: I64, b: I64): I64:\n"
+    entry.write_text("function add(a: I64, b: I64) => I64:\n"
                      "\ta + b\n\n"
                      "add(20, 22)\n")
     run(root, at)
@@ -83,10 +83,10 @@ with TemporaryDirectory() as temp:
 
     # All three calls precede their declarations. The inner calls must run in order.
     entry.write_text("combine(\n  left(),\n  right(), # trailing comma\n)\n"
-                     "function left(): I64: value(4)\n"
+                     "function left() => I64: value(4)\n"
                      "function right():\n  # body\n  value(2)\n"
                      "function combine(\n  a: I64, b: I64,\n): a * 10 + b\n"
-                     "function value(a: I64): I64: a\n")
+                     "function value(a: I64) => I64: a\n")
     run(root, at, "--emit-c")
     run(root, root / "main", status=42)
     main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
@@ -115,7 +115,7 @@ with TemporaryDirectory() as temp:
         ("function g(): 1\nfunction f(g: I64): g()", "2:21", "parameter cannot be called"),
         ("function f():\n42", "2:1", "expected an indented function body"),
         ("function f(x: F64): x", "1:15", "unknown type"),
-        ("function f(): F64: 1", "1:15", "unknown type"),
+        ("function f() => F64: 1", "1:17", "unknown type"),
         ("function f(): 4\nf(,)", "2:3", "expected an expression"),
     ]:
         entry.write_text(source)
@@ -133,7 +133,7 @@ with TemporaryDirectory() as temp:
     run(root, at)
     run(root, root / "main")
 
-    entry.write_text("function distanceSquared(x: I64, y: I64): I64:\n"
+    entry.write_text("function distanceSquared(x: I64, y: I64) => I64:\n"
                      "\txx := x * x\n\tyy := y * y\n\txx + yy\n\n"
                      "answer := distanceSquared(3, 4)\nanswer\n")
     run(root, at, "--emit-c")
@@ -155,14 +155,14 @@ with TemporaryDirectory() as temp:
     for source, status in [
         ("4\n2", 2),
         ("function f(): x: I64 := 5; x * x\nf()", 25),
-        ("function f(): I64: x := 5; x * x\nf()", 25),
+        ("function f() => I64: x := 5; x * x\nf()", 25),
         ("a: I64 := f(\r\n  4,\r\n); b := a + 1\r\n"
          "function f(n: I64):\r\n  a := n * n; b := a + 1\r\n"
          "  # keep the same block\r\n\r\n  b\r\nb", 18),
         ("function box(): 21\nbox := box(); box + box", 42),
-        ("function square(x: I64): I64: result := x * x; result\nsquare(5)", 25),
+        ("function square(x: I64) => I64: result := x * x; result\nsquare(5)", 25),
         ("function bump(): n: ~I64 := 40; n = n + 2\nbump()", 42),
-        ("function bump(n: ~I64): I64:\n  n = n + 2\nn := 40\nbump(n) + n", 82),
+        ("function bump(n: ~I64) => I64:\n  n = n + 2\nn := 40\nbump(n) + n", 82),
         ("n: ~I64 := 40; n = 41; n = n + 1", 42),
         ("n: ~I64 := 1; a := (n = 5); a + n", 10),
         ("n: ~I64 := 10; n + (n = 32)", 42),
@@ -195,7 +195,7 @@ with TemporaryDirectory() as temp:
         ("function f(): a := a; a", "1:20", "local used before its declaration"),
         ("function f():\n  a\n  a := 1", "2:3", "local used before its declaration"),
         ("function f(): x := 5", "1:15", "function must end with an expression that produces a value"),
-        ("function square(x: I64): I64:\n  result := x * x\n  # end\n",
+        ("function square(x: I64) => I64:\n  result := x * x\n  # end\n",
          "2:3", "function must end with an expression that produces a value"),
         ("function f(): answer: ~I64 := 1", "1:15", "function must end with an expression"),
         ("x := y := 5", "1:8", "':=' starts a declaration"),

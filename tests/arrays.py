@@ -59,7 +59,7 @@ with TemporaryDirectory() as temp:
         answer()
     """)
     check("""
-        function pick(): I64: arr := [forward(), forward()]; arr[1]
+        function pick() => I64: arr := [forward(), forward()]; arr[1]
         function forward(): p := 42; p
         pick()
     """)
@@ -180,7 +180,7 @@ with TemporaryDirectory() as temp:
         result
     """)
     check("""
-        function sum(values: @I64, count: I64): I64:
+        function sum(values: @I64, count: I64) => I64:
             total: ~I64 := 0
             for i in 0 to count: total += values[i]
             total
@@ -302,7 +302,7 @@ with TemporaryDirectory() as temp:
         old + *p
     """)
     check("""
-        function readOr(p: @I64, fallback: I64): I64: fallback if p == 0 else *p
+        function readOr(p: @I64, fallback: I64) => I64: fallback if p == 0 else *p
         a: ~I64 := 0; b: ~I64 := 0
         p: ~@~I64 := &a
         view: @I64 := p
@@ -401,8 +401,8 @@ with TemporaryDirectory() as temp:
     check("""
         function second(p: @~I64): advance(p)
         function advance(p: @~I64): p + 1
-        function readOnly(p: @~I64): @I64: p
-        function choose(p: @I64, present: Bool): @I64: p if present else 0
+        function readOnly(p: @~I64) => @I64: p
+        function choose(p: @I64, present: Bool) => @I64: p if present else 0
         values: ~I64[] := [7, 40]
         second(values)[0] += 2
         found := choose(readOnly(second(values)), true)
@@ -411,7 +411,7 @@ with TemporaryDirectory() as temp:
     assert "static const int64_t * at_fn_readOnly(" in (root / "main.c").read_text()
     check("""
         import lib
-        function select(p: @~lib.Box, n: I64): @~lib.Box:
+        function select(p: @~lib.Box, n: I64) => @~lib.Box:
             if n == 0: p
             else: select(p + 1, n - 1)
         boxes: ~lib.Box[] := [{1}, {40}]
@@ -420,12 +420,12 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         function relay(p: @Bool): alias: @Bool := p; &*alias
-        function absent(): @Bool: 0
+        function absent() => @Bool: 0
         flag := true
         42 if *relay(&flag) and absent() == 0
     """)
     check("""
-        function select(p: @I64): @I64:
+        function select(p: @I64) => @I64:
             local := 1
             cursor: ~@I64 := &local
             cursor = p
@@ -437,17 +437,17 @@ with TemporaryDirectory() as temp:
     param_address = "cannot return the address of a value parameter"
     for source, error in [
         ("function f(): n := 1; &n", local_address),
-        ("function f(n: ~I64): @~I64: &n", param_address),
+        ("function f(n: ~I64) => @~I64: &n", param_address),
         ("import lib\nfunction f(b: lib.Box): &b.n", param_address),
         ("function f(): a := [1]; p := &a[0]; 0 + p", local_address),
-        ("function f(p: @I64, yes: Bool): @I64: n := 1; p if yes else &n", local_address),
-        ("function f(): @I64: [1, 2]", "cannot return a pointer to local array storage"),
+        ("function f(p: @I64, yes: Bool) => @I64: n := 1; p if yes else &n", local_address),
+        ("function f() => @I64: [1, 2]", "cannot return a pointer to local array storage"),
         ("function f(): a := [1]; p: @I64 := a; p", "cannot return a pointer to local array storage"),
-        ("function f(p: @I64): @~I64: p", "requires writable storage"),
-        ("function f(p: @I64): @Bool: p", "expected pointer of type '@Bool'"),
-        ("function f(p: @~I64): @I64: p\nn: ~I64 := 1; f(&n) @= 2", "requires writable storage"),
-        ("function f(): @I64: 1", "expected pointer of type '@I64'"),
-        ("function f(): @I64 0", "expected ':' after result type"),
+        ("function f(p: @I64) => @~I64: p", "requires writable storage"),
+        ("function f(p: @I64) => @Bool: p", "expected pointer of type '@Bool'"),
+        ("function f(p: @~I64) => @I64: p\nn: ~I64 := 1; f(&n) @= 2", "requires writable storage"),
+        ("function f() => @I64: 1", "expected pointer of type '@I64'"),
+        ("function f() => @I64 0", "expected ':' after result type"),
     ]:
         check(source, error)
 
@@ -542,7 +542,7 @@ with TemporaryDirectory() as temp:
         ("struct S: n: I64\na := [42]; a[S{0}]", "expected type 'I64'"),
         ("function f(): [42]", "array return types"),
         ("function f(x: I64[1]): 42", "array parameters"),
-        ("function f(): I64[1]: [42]", "array return types"),
+        ("function f() => I64[1]: [42]", "array return types"),
         ("struct S: x: I64[1]", "array struct fields"),
     ]:
         check(source, error)

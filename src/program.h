@@ -56,7 +56,7 @@ struct Structure {
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF } ExprKind;
+               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -84,6 +84,7 @@ typedef struct Expr {
         int64_t value;
         struct Statement *binding; /* NULL for a parameter. */
         struct Conditional *branch;
+        struct Match *match;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct {
@@ -140,6 +141,22 @@ typedef struct Conditional {
     Body no;
 } Conditional;
 
+typedef struct MatchArm {
+    Token token;
+    Expr *labels; /* NULL for the wildcard. */
+    Expr *guard;
+    bool lambda;
+    Statement *parameter;
+    Body body;
+    struct MatchArm *next;
+} MatchArm;
+
+typedef struct Match {
+    Expr *subject;
+    MatchArm *arms;
+    Body cleanup;
+} Match;
+
 static inline bool retains_condition(const Expr *expr) {
     return expr->token.kind == TOK_AND || expr->token.kind == TOK_OR;
 }
@@ -155,7 +172,6 @@ struct Function {
     SourceFile *file;
     Member *parameters;
     TypeRef result;
-    bool ambiguous_header;
     Body body;
     struct Function *next;
 };

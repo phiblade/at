@@ -38,6 +38,9 @@ Token next_token(Lexer *lexer)
         token.kind = TOK_NEWLINE;
         lexer->line_start = s;
         ++lexer->line;
+    } else if (*s == '=' && s[1] == '>') {
+        s += 2;
+        token.kind = TOK_ARROW;
     } else if (*s == ':' && s[1] == '=') {
         s += 2;
         token.kind = TOK_BIND;
@@ -77,6 +80,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_IMPORT;
         else if (token_is(token, "if"))
             token.kind = TOK_IF;
+        else if (token_is(token, "match"))
+            token.kind = TOK_MATCH;
         else if (token_is(token, "else"))
             token.kind = TOK_ELSE;
         else if (token_is(token, "while"))

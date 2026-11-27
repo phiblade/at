@@ -24,7 +24,7 @@ The point demo is the runnable tour of implemented At syntax. When adding a lang
 Save this program as `main.at`.
 
 ```text
-function distanceSquared(x: I64, y: I64): I64:
+function distanceSquared(x: I64, y: I64) => I64:
 	xx := x * x
 	yy := y * y
 	xx + yy
@@ -43,7 +43,7 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions with positional parameters and an optional return annotation. Parameters, locals, fields, and results can hold `I64`, `Bool`, or a named struct by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold `I64`, `Bool`, or a named struct by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -56,7 +56,7 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 ## Choose a value with `if`
 
 ```text
-function portOrDefault(port: I64): I64:
+function portOrDefault(port: I64) => I64:
 	if port < 1:
 		8080
 	else:
@@ -70,16 +70,30 @@ Only the selected branch runs. Each branch has its own locals, and its final exp
 The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. When inferring a conditional's result type, this compiler supports branches of the same type. An explicit result type also permits compatible conversions in each branch.
 
 ```text
-function divides(n: I64, d: I64): Bool:
+function divides(n: I64, d: I64) => Bool:
 	d != 0 and n % d == 0
 ```
 
 `divides(42, 0)` returns `false` before reaching the remainder operation. Both `and` and `or` evaluate the left operand once and return the selected operand, so `0 or 42` yields `42`. Comparisons bind more tightly than `not`, followed by `and` and then `or`. The expression `not n < 0` means `not (n < 0)` and produces a `Bool`.
 
+## Choose a value with `match`
+
+`match` evaluates an `I64` or `Bool` subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
+
+```text
+function popDigit(number: @~I64) => I64:
+	match *number:
+		0: 0
+		_: (n) => n % 10
+		*: number[0] /= 10
+```
+
+For a number holding `42`, this returns `2` and leaves `4` in the caller’s storage. The optional final `*:` runs after the selected arm’s result has been saved. It can use enclosing locals. Ordinary arms must cover all values, including when the result is discarded.
+
 ## Repeat with `while` and `do`
 
 ```text
-function gcd(a: ~I64, b: ~I64): I64:
+function gcd(a: ~I64, b: ~I64) => I64:
 	while b != 0:
 		remainder := a % b
 		a = b
@@ -94,7 +108,7 @@ This program exits with `42`. Calling `gcd(42, 0)` also returns `42`. The loop t
 Use `do` when the body should run at least once. Its trailing `while` can read bindings from the body of the current iteration.
 
 ```text
-function digits(n: ~I64): I64:
+function digits(n: ~I64) => I64:
 	count: ~I64 := 0
 	do:
 		count = count + 1
@@ -150,7 +164,7 @@ Each iteration binds `p` to the address of the current element. Use `@T` for rea
 ## Pass an array through a read-only pointer
 
 ```text
-function sum(values: @I64, count: I64): I64:
+function sum(values: @I64, count: I64) => I64:
 	total: ~I64 := 0
 	for i in 0 to count:
 		total += values[i]
@@ -186,7 +200,7 @@ For a pointer to a struct, `p@.field` is shorthand for `(*p).field`. An `@Point`
 ## Return a pointer
 
 ```text
-function last(values: @I64, count: I64): @I64:
+function last(values: @I64, count: I64) => @I64:
 	&values[count - 1] if values != 0 and count > 0 else 0
 
 numbers := [10, 42]
@@ -213,7 +227,7 @@ The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `
 `==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
 
 ```text
-function readOr(p: @I64, fallback: I64): I64:
+function readOr(p: @I64, fallback: I64) => I64:
 	fallback if p == 0 else *p
 ```
 
@@ -239,10 +253,10 @@ struct Size:
 	width: I64
 	height: I64
 
-function makeSize(width: I64, height: I64): Size:
+function makeSize(width: I64, height: I64) => Size:
 	{width, height}
 
-function area(size: Size): I64:
+function area(size: Size) => I64:
 	size.width * size.height
 
 area(makeSize(6, 7))
@@ -253,7 +267,7 @@ This program exits with `42`. The return annotation supplies the type of the pos
 When a function takes separate parameters, `..` spreads a struct into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
 
 ```text
-function multiply(a: I64, b: I64): I64: a * b
+function multiply(a: I64, b: I64) => I64: a * b
 multiply(..makeSize(6, 7))
 ```
 

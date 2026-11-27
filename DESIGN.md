@@ -46,7 +46,7 @@ A block of `#` comments immediately above a declaration can document it. The pro
 ```text
 # @param x The value to increment.
 # @compiletime Supports compile-time inputs.
-function increment(x: I64): I64:
+function increment(x: I64) => I64:
 	x + 1
 ```
 
@@ -291,10 +291,10 @@ foo(..g)  # Same arguments as foo(g.a, g.b).
 
 ## Functions and callable values
 
-Named function declarations start with `function`. A colon introduces the body, which can be inline or indented on the next line.
+Named function declarations start with `function`. An optional `=> Type` declares the result. A colon introduces the body, which can be inline or indented on the next line.
 
 ```text
-function add(a: I64, b: I64): I64:
+function add(a: I64, b: I64) => I64:
 	a + b
 ```
 
@@ -304,7 +304,7 @@ Lambda expressions use `=>` before an inline or indented body. A binding can sto
 square := (x: I64): I64 => x * x
 ```
 
-Both forms use a parenthesized parameter list. Use `()` for zero parameters. An optional `: Type` after the list specifies the return type. Otherwise the return type is inferred.
+Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can specify its result with `: Type` before its body arrow. Omit the result annotation on either form to infer it.
 
 The final statement of a named function or lambda must produce a value, whether its result type is explicit or inferred. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
@@ -344,15 +344,17 @@ type CachedReader = (I64): I64 throws ReadError, BrokenCache!
 | Call | Behavior |
 | --- | --- |
 | `read()?` | Propagate checked exceptions. The callable's contract must exclude panics. |
-| `read()?:` | Handle listed checked exceptions and propagate unmatched ones. The same panic-free requirement applies. |
+| `read() ?:` | Handle listed checked exceptions and propagate unmatched ones. The same panic-free requirement applies. |
 | `read()!` | Propagate checked exceptions and panics. |
-| `read()!:` | Handle listed failures of either kind and propagate unmatched ones. |
+| `read() !:` | Handle listed failures of either kind and propagate unmatched ones. |
+
+By convention, attach a propagation suffix to the call (`read()?`, `read()!`) and put a space before a handler block (`read() ?:`, `read() !:`).
 
 Handler arms match the payload's struct type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
 
 ```text
 file := openFile(path)?
-readPort(file)?:
+readPort(file) ?:
 	InvalidPort: 8080
 	*: close(file)?
 ```
@@ -543,18 +545,20 @@ result := 5 if condition else 10
 
 An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Zero initialization of variants remains open.
 
-`match` supports symbols, variant types, and integer, character, and Boolean constants. `_` denotes the fallback arm.
+`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler currently accepts integer and Boolean patterns. The design also includes symbols, variant types, and character constants.
 
 ```text
-message := match httpCode:
-	200: "success"
-	404: "missing"
-	_: "error"
+digit := match *number:
+	0: () => 0
+	_: (n) => n % 10
+	*: number[0] /= 10
 ```
 
-Multiple comma-separated cases can share an arm. Guards are allowed. Guarded cases do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
+Multiple comma-separated labels can share an arm. An optional `if` guard runs only after a label matches. The wildcard `_` matches any subject. Guarded arms do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
 
-Every possible case must be covered or a fallback supplied. Different arm result types infer a variant.
+Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
+
+Different arm result types infer a variant in the full design. Until variants are implemented, a value-producing match needs a common result type.
 
 A `match` subject with a known domain or range type supplies the type for shorthand member labels. For example, `$Ok` stands for `HttpStatus$Ok` when the subject has type `HttpStatus`.
 

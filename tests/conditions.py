@@ -26,7 +26,7 @@ with TemporaryDirectory() as temp:
             return result.stderr
 
     check("""
-        function portOrDefault(port: I64): I64:
+        function portOrDefault(port: I64) => I64:
             if port < 1:
                 8080
             else:
@@ -71,9 +71,9 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Port: number: I64
-        function port(n: I64): Port:
+        function port(n: I64) => Port:
             if n != 0: {n}
-        function fallback(n: I64): Port:
+        function fallback(n: I64) => Port:
             {42} if n == 0 else {n}
         port(0).number + fallback(0).number
     """)
@@ -116,7 +116,7 @@ with TemporaryDirectory() as temp:
         find(2).value
     """)
     check("""
-        function divides(n: I64, d: I64): Bool:
+        function divides(n: I64, d: I64) => Bool:
             d != 0 and n % d == 0
         42 if not divides(42, 0) and divides(42, 7) else 0
     """)
@@ -142,7 +142,7 @@ with TemporaryDirectory() as temp:
     """)
     check("x: I64 := false or 42; x")
     check("""
-        function gcd(a: ~I64, b: ~I64): I64:
+        function gcd(a: ~I64, b: ~I64) => I64:
             while b != 0:
                 remainder := a % b
                 a = b
@@ -152,7 +152,7 @@ with TemporaryDirectory() as temp:
     """)
     # Include the final failed test in the count. Its RHS would divide by zero.
     check("""
-        function underThree(n: I64): Bool: n < 3
+        function underThree(n: I64) => Bool: n < 3
         checks: ~I64 := 0
         hits: ~I64 := 0
         while underThree((checks = checks + 1)) and 42 / (3 - checks):
@@ -180,7 +180,7 @@ with TemporaryDirectory() as temp:
     """)
     check("n: ~I64 := 1\nwhile n: n = 0", 0)
     check("""
-        function digits(n: ~I64): I64:
+        function digits(n: ~I64) => I64:
             count: ~I64 := 0
             do:
                 count = count + 1
@@ -213,8 +213,105 @@ with TemporaryDirectory() as temp:
         10 * bodies + checks + 9
     """)
     check("do: 42\nwhile false", 0)
+    # The subject, eligible guards, selected arm, and cleanup each run once, in order.
+    check("""
+        function mark(trail: @~I64, n: I64): trail[0] = trail[0] * 10 + n
+        trail: ~I64 := 0
+        value := match mark(&trail, 1):
+            2 if mark(&trail, 9): 0
+            1 if mark(&trail, 2) == 0: 0
+            -1,
+            +1 if mark(&trail, 3):
+                mark(&trail, 4)
+                trail
+            _ if mark(&trail, 9): 0
+            _: 0
+            *: mark(&trail, 5)
+        42 if trail == 12345 and value == 1234
+    """)
+    # A guard may mutate the original variable. Later patterns and the lambda see the snapshot.
+    check("""
+        x: ~I64 := 40
+        answer := match x:
+            40 if (x = 2) == 0: 0
+            40:
+                (x: I64) => x
+            _: () => 0
+        answer + x
+    """)
+    check("""
+        function choose(flag: Bool) => I64:
+            match flag:
+                false: true
+                true: (flag) => 41 if flag
+        choose(false) + choose(true)
+    """)
+    check("""
+        struct Pair: x: I64; y: I64
+        function pair(n: I64) => Pair:
+            match n:
+                0: {1, 2}
+                _: (v) => {v, 2}
+        function choose(p: @~I64, flag: Bool) => @I64:
+            match flag:
+                true: p
+                false: 0
+        n: ~I64 := 40
+        pair(*choose(&n, true)).x + pair(0).y
+    """)
+    check("""
+        function recursive(n: I64):
+            match n:
+                0: () => 0
+                _: (v) => 1 + recursive(v - 1)
+        function choose(n: I64):
+            match n:
+                -9223372036854775808, 0: (2)
+                _: match true:
+                    true: recursive(40)
+                    false: 0
+        choose(-9223372036854775808) + choose(5)
+    """)
+    check("""
+        n: ~I64 := 1
+        match n:
+            0: unused := 1
+            _: n *= 40
+            *:
+                delta := 2
+                n += delta
+        n
+    """)
+    check("""
+        function bump(p: @~I64): p[0] += 2
+        function add(a: I64, b: I64): a + b
+        n: ~I64 := 40
+        sum := add(n, match bump(&n): _: 2)
+        42 if sum == 42 and n == 42
+    """)
+    for source, error in [
+        ("match 1: *: 42", "ordinary arm before cleanup"),
+        ("match 1:\n  0: 0\n  *: 1", "cover all possible values"),
+        ("match false:\n  true: 0\n  false if true: 1", "cover all possible values"),
+        ("match 1:\n  _: 0\n  1: 1", "follows an unconditional wildcard"),
+        ("match 1:\n  _: 0\n  *: 1\n  *: 2", "cleanup must be the final arm"),
+        ("match 1:\n  1: 0\n  *: 1\n  _: 2", "cleanup must be the final arm"),
+        ("match 1:\n  true: 1\n  _: 0", "pattern must have the subject's type"),
+        ("match true:\n  1: 1\n  _: 0", "pattern must have the subject's type"),
+        ("struct S: n: I64\nmatch S{42}: _: 0", "requires an I64 or Bool subject"),
+        ("match 1: _: (a, b) => 0", "zero or one parameter"),
+        ("match 1: _: (b: Bool) => b", "expected type 'Bool'"),
+        ("x := 10\nmatch 1: _: () => x", "unknown name"),
+        ("match true: _: (a) => a = false", "requires writable storage"),
+        ("match false: _: x := 2", "match arm must end with a value"),
+        ("match 1:\n  _: v := 2; v\n  *: v", "unknown name"),
+        ("p := match 2: _: (v) => &v\n*p", "address of a local"),
+        ("x := match true:\n  true: 42\n  false: false", "different result types"),
+        ("function f() => @I64:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
+    ]:
+        check(source, error=error)
     # Nest a loop in a branch and rebuild the generated code as strict C11.
-    (root / "lib.at").write_text("function enabled(n: I64): Bool: n != 0\n")
+    (root / "lib.at").write_text("function enabled(n: I64) => Bool: n != 0\n")
     check("""
         import lib
         n := 40
@@ -269,6 +366,6 @@ with TemporaryDirectory() as temp:
         ("struct S: a: I64\nx := 1 if 1 else S{2}", "conditional branches with different types"),
         ("b: Bool := 42", "expected type 'Bool', got 'I64'"),
         ("struct Bool: b: I64", "struct name already in use"),
-        ("function pick(): Bool: b := 1; b", "expected type 'Bool', got 'I64'"),
+        ("function pick() => Bool: b := 1; b", "expected type 'Bool', got 'I64'"),
     ]:
         check(source, error=error)

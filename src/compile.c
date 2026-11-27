@@ -37,6 +37,8 @@ typedef union {
     Type type;
     Expr expr;
     Conditional branch;
+    Match match;
+    MatchArm arm;
     Loop loop;
     ForLoop iteration;
     Statement statement;
@@ -187,6 +189,7 @@ static Expr *integer(Parser *p, bool negative)
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
+static Expr *block_match(Parser *p, Token header, unsigned depth);
 
 static Expr *conditional(Parser *p, Token header)
 {
@@ -252,6 +255,8 @@ static Expr *primary(Parser *p, unsigned depth)
     }
     if (accept(p, TOK_IF))
         return block_if(p, t, depth);
+    if (accept(p, TOK_MATCH))
+        return block_match(p, t, depth);
     if (t.kind == TOK_ELSE)
         fail(p, t, "unexpected else");
     if (accept(p, '[')) {
@@ -718,58 +723,119 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
     return expr;
 }
 
-static Token after_dimensions(Lexer *peek, Token next)
+static Expr *match_label(Parser *p)
 {
-    while (next.kind == '[') {
-        unsigned brackets = 1;
-        while (brackets) {
-            next = next_token(peek);
-            if (next.kind == TOK_END)
-                return next;
-            if (next.kind == '[')
-                ++brackets;
-            if (next.kind == ']')
-                --brackets;
-        }
-        next = next_token(peek);
+    Token label = p->token;
+    if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
+        Expr *value = node(p, LITERAL, label);
+        value->type = &bool_type;
+        value->value = label.kind == TOK_TRUE;
+        return value;
     }
-    return next;
+    bool negative = accept(p, '-');
+    if (!negative)
+        accept(p, '+');
+    if (p->token.kind != TOK_INTEGER)
+        fail(p, p->token, "expected an integer, Boolean, or '_' match pattern");
+    return integer(p, negative);
 }
 
-/* Distinguish a result annotation from an inline typed local declaration. */
-static bool has_result_type(Parser *p, Function *f)
+/* An opening parenthesis can also start an ordinary arm expression. */
+static bool starts_arm_lambda(const Parser *p)
 {
-    if (p->token.kind == '@')
-        return true;
-    if (p->token.kind != TOK_NAME)
-        return false;
     Lexer peek = p->lexer;
-    Token next = next_token(&peek);
-    if (next.kind == '.') {
-        if (next_token(&peek).kind != TOK_NAME)
-            return false;
-        return after_dimensions(&peek, next_token(&peek)).kind == ':';
-    }
-    next = after_dimensions(&peek, next);
-    if (next.kind != ':')
+    Token first = p->token;
+    while (first.kind == TOK_NEWLINE)
+        first = next_token(&peek);
+    if (first.kind != '(')
         return false;
-    next = next_token(&peek);
-    if (next.kind == '~' || next.kind == '@')
-        return false;
-    if (next.kind != TOK_NAME)
-        return true;
-    next = next_token(&peek);
-    if (next.kind == '.') {
-        if (next_token(&peek).kind != TOK_NAME)
-            return true;
-        return after_dimensions(&peek, next_token(&peek)).kind != TOK_BIND;
+    Token t = next_token(&peek);
+    while (t.kind == TOK_NAME || t.kind == ':' || t.kind == '@' || t.kind == '~' ||
+           t.kind == '.' || t.kind == ',' || t.kind == TOK_NEWLINE)
+        t = next_token(&peek);
+    return t.kind == ')' && next_token(&peek).kind == TOK_ARROW;
+}
+
+static Expr *block_match(Parser *p, Token header, unsigned depth)
+{
+    Expr *expr = node(p, MATCH, header);
+    Match *match = expr->match = &allocate(p)->match;
+    match->subject = expression(p, 1, depth + 1);
+    include_child(p, expr, match->subject);
+    expect(p, ':', "expected ':' after match subject");
+    ptrdiff_t header_indent = (ptrdiff_t)strspn(header.line_start, " \t");
+    bool indented = p->token.kind == TOK_NEWLINE;
+    newlines(p);
+    ptrdiff_t indent = column(p->token);
+    if (p->token.kind == TOK_END || (indented && indent <= header_indent))
+        fail(p, p->token, "expected a match arm");
+    MatchArm **tail = &match->arms;
+    bool fallback = false;
+    for (;;) {
+        Token label = p->token;
+        if (match->cleanup.first)
+            fail(p, label, "match cleanup must be the final arm");
+        if (accept(p, '*')) {
+            expect(p, ':', "expected ':' after '*'");
+            parse_suite(p, &match->cleanup, indent, depth + 1, "expected a cleanup body");
+            include_body(p, expr, &match->cleanup);
+        } else {
+            if (fallback)
+                fail(p, label, "match arm follows an unconditional wildcard");
+            MatchArm *arm = *tail = &allocate(p)->arm;
+            tail = &arm->next;
+            arm->token = label;
+            if (!accept_word(p, "_")) {
+                Expr **pattern = &arm->labels;
+                for (;;) {
+                    *pattern = match_label(p);
+                    pattern = &(*pattern)->next_argument;
+                    if (!accept(p, ','))
+                        break;
+                    newlines(p);
+                }
+            }
+            if (accept(p, TOK_IF)) {
+                arm->guard = expression(p, 1, depth + 1);
+                include_child(p, expr, arm->guard);
+            }
+            fallback = !arm->labels && !arm->guard;
+            expect(p, ':', "expected ':' after match pattern");
+            ptrdiff_t body_header = indent;
+            if (starts_arm_lambda(p)) {
+                arm->lambda = true;
+                if (p->token.kind == TOK_NEWLINE) {
+                    newlines(p);
+                    body_header = column(p->token);
+                    if (body_header <= indent)
+                        fail(p, p->token, "expected an indented match arm body");
+                }
+                take(p);
+                newlines(p);
+                if (p->token.kind == TOK_NAME) {
+                    arm->parameter = &allocate(p)->statement;
+                    arm->parameter->name = take(p);
+                    if (accept(p, ':'))
+                        arm->parameter->type = parse_storage_type(p);
+                    accept(p, ',');
+                }
+                newlines(p);
+                expect(p, ')', "match arm lambda accepts zero or one parameter");
+                take(p); /* => */
+            }
+            parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
+            include_body(p, expr, &arm->body);
+        }
+        Token next = after_newlines(p);
+        if (!indented || p->token.kind != TOK_NEWLINE || next.kind == TOK_END || column(next) < indent)
+            break;
+        if (column(next) > indent)
+            fail(p, next, "unexpected indentation in match");
+        newlines(p);
     }
-    if (next.kind == '[')
-        return after_dimensions(&peek, next).kind != TOK_BIND;
-    /* 'A: b := ...' can declare local A of type b, or return A and bind b.
-       Start with the local interpretation until file declarations are known. */
-    f->ambiguous_header = next.kind == TOK_BIND;
-    return !f->ambiguous_header;
+    if (!match->arms)
+        fail(p, header, "match requires an ordinary arm before cleanup");
+    return expr;
 }
 
 static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
@@ -804,12 +870,13 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             tail = &(*tail)->next;
         } while (more_items(p, ')'));
     }
-    expect(p, ':', "expected ':' after parameter list");
-    if (has_result_type(p, f)) {
+    if (accept(p, TOK_ARROW)) {
         f->result = parse_storage_type(p);
         if (p->token.kind == '[')
             fail(p, p->token, "array return types are not supported yet");
         expect(p, ':', "expected ':' after result type");
+    } else {
+        expect(p, ':', "expected ':' or '=>' after parameter list");
     }
     parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
     return f;
@@ -1243,6 +1310,36 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         }
         break;
     }
+    case MATCH: {
+        Match *match = expr->match;
+        resolve(p, scope, match->subject, NULL);
+        Scope nested = {.parent = scope, .function = scope->function};
+        for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+            if (arm->guard)
+                resolve(p, scope, arm->guard, &i64_type);
+            Scope arm_scope = arm->lambda ? (Scope){0} : nested;
+            if (arm->parameter) {
+                Statement *param = arm->parameter;
+                resolve_storage_type(p, &param->type);
+                param->expr = match->subject;
+                param->local_id = ++p->next_local_id;
+                arm_scope.locals = param;
+            }
+            bool needs_value = arm->lambda || !expr->discarded;
+            Expr *value = body_result(&arm->body);
+            if (needs_value && !value)
+                fail(p, arm->token, "match arm must end with a value");
+            resolve_body(p, &arm->body, arm_scope, expected, needs_value);
+            if (!expr->discarded) {
+                if (expected && !expected->pointee && !unsized_array(expected))
+                    expr->type = expected;
+                else if (!expr->type_source || (!expr->type_source->type_known && value->type_known))
+                    expr->type_source = value;
+            }
+        }
+        resolve_body(p, &match->cleanup, nested, NULL, false);
+        break;
+    }
     case CONSTRUCT:
         resolve_constructor(p, scope, expr);
         break;
@@ -1340,7 +1437,8 @@ static void infer_type(Parser *p, Expr *expr)
                 fail(p, expr->token, "dereference requires a pointer");
             expr->writable = type->pointer_access == WRITE_POINTER;
             type = type->pointee;
-        } else if (expr->kind == CONDITIONAL && type->pointee && expr->expected && expr->expected->pointee) {
+        } else if ((expr->kind == CONDITIONAL || expr->kind == MATCH) && type->pointee &&
+                   expr->expected && expr->expected->pointee) {
             /* The expected pointer type can drop write access in either branch. */
             type = expr->expected;
         } else if (expr->kind == INDEX) {
@@ -1615,12 +1713,50 @@ static void check_pointer_return(Parser *p, Expr *result)
         } else if (e->kind == CONDITIONAL) {
             queue_pointer_source(&pending, alternative_value(e));
             queue_pointer_source(&pending, body_result(&e->branch->yes));
+        } else if (e->kind == MATCH) {
+            for (MatchArm *arm = e->match->arms; arm; arm = arm->next)
+                queue_pointer_source(&pending, body_result(&arm->body));
         } else if (e->kind == ARITHMETIC) {
             queue_pointer_source(&pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right);
         } else if (e->kind == ASSIGN) {
             queue_pointer_source(&pending, e->token.kind == '=' ? e->operands.right : e->operands.left);
         }
     }
+}
+
+static void check_match(Parser *p, Expr *expr)
+{
+    Match *match = expr->match;
+    Type *subject = match->subject->type;
+    if (subject != &i64_type && subject != &bool_type)
+        fail(p, match->subject->token, "match currently requires an I64 or Bool subject");
+    bool wildcard = false, covers_true = false, covers_false = false;
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        if (!arm->labels && !arm->guard)
+            wildcard = true;
+        for (Expr *label = arm->labels; label; label = label->next_argument) {
+            if (label->type != subject)
+                fail(p, label->token, "match pattern must have the subject's type");
+            if (!arm->guard && subject == &bool_type) {
+                if (label->value)
+                    covers_true = true;
+                else
+                    covers_false = true;
+            }
+        }
+        if (arm->parameter && arm->parameter->type.resolved)
+            check_type(p, arm->parameter->name, arm->parameter->type.resolved, subject);
+        Expr *value = body_result(&arm->body);
+        if (arm->lambda && value->type->pointee)
+            check_pointer_return(p, value);
+        /* Context can widen scalars and weaken pointers. Array temporaries still
+           need one concrete storage type across all arms before any decay. */
+        if (!expr->discarded && value->type != expr->type &&
+            (!expr->expected || value->type->element || expr->type->element))
+            fail(p, value->token, "match arms with different result types need a common result annotation or variant support");
+    }
+    if (!wildcard && !(covers_true && covers_false))
+        fail(p, expr->token, "match must cover all possible values or provide an '_' arm");
 }
 
 static bool check_files(Parser *p) {
@@ -1640,14 +1776,6 @@ static bool check_files(Parser *p) {
             tail = resolve_layout(p, s, tail);
         p->file = file;
         for (Function *f = file->functions; f; f = f->next) {
-            if (f->ambiguous_header) {
-                Statement *first = f->body.first;
-                if (builtin_type(first->name) || find_structure(file, first->name)) {
-                    f->result.name = first->name;
-                    first->name = first->type.name;
-                    first->type = (TypeRef){0};
-                }
-            }
             for (Member *m = f->parameters; m; m = m->next)
                 resolve_storage_type(p, &m->type);
             resolve_storage_type(p, &f->result);
@@ -1685,6 +1813,8 @@ static bool check_files(Parser *p) {
                 common_scalar_type(p, e->token, e->operands.left, e->operands.right);
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
+            if (e->kind == MATCH)
+                check_match(p, e);
             if (e->kind == ASSIGN) {
                 if (e->type->record || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");

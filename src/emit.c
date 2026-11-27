@@ -88,6 +88,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
         break;
     case CONDITIONAL:
+    case MATCH:
         abort(); /* Its branch result must already be in a temporary. */
     case ADDRESS_OF:
         fputs("(&", out);
@@ -228,9 +229,8 @@ static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
     expr->temporary = id;
 }
 
-static void emit_arm(Writer *w, const Body *arm, size_t result)
+static void emit_body_result(Writer *w, const Body *arm, size_t result)
 {
-    ++w->indent;
     Expr *value = emit_statements(w, arm, result != 0);
     if (value) {
         emit_inputs(w, value);
@@ -239,9 +239,80 @@ static void emit_arm(Writer *w, const Body *arm, size_t result)
         emit_expr(w->out, value);
         fputs(";\n", w->out);
     }
+}
+
+static void emit_arm(Writer *w, const Body *arm, size_t result)
+{
+    ++w->indent;
+    emit_body_result(w, arm, result);
     --w->indent;
     indent_line(w);
     fputc('}', w->out);
+}
+
+static void emit_match(Writer *w, Expr *expr)
+{
+    FILE *out = w->out;
+    Match *match = expr->match;
+    emit_temporary(w, match->subject, true);
+    if (!expr->discarded) {
+        expr->temporary = ++w->counter;
+        statement_line(w, expr->token);
+        emit_type(out, expr->type);
+        fprintf(out, " at_tmp_%zu;\n", expr->temporary);
+    }
+    statement_line(w, expr->token);
+    fputs("do {\n", out);
+    ++w->indent;
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        statement_line(w, arm->token);
+        if (arm->labels) {
+            fputs("if (", out);
+            for (Expr *label = arm->labels; label; label = label->next_argument) {
+                emit_expr(out, match->subject);
+                fputs(" == ", out);
+                emit_expr(out, label);
+                if (label->next_argument)
+                    fputs(" || ", out);
+            }
+            fputs(") ", out);
+        }
+        fputs("{\n", out);
+        ++w->indent;
+        if (arm->guard) {
+            emit_inputs(w, arm->guard);
+            statement_line(w, arm->guard->token);
+            fputs("if (", out);
+            emit_expr(out, arm->guard);
+            fputs(") {\n", out);
+            ++w->indent;
+        }
+        if (arm->parameter && arm->parameter->used) {
+            Statement *param = arm->parameter;
+            indent_line(w);
+            emit_type(out, param->type.resolved ? param->type.resolved : match->subject->type);
+            fputs(" const ", out);
+            variable_name(out, param->local_id, param->name);
+            fputs(" = ", out);
+            emit_expr(out, match->subject);
+            fputs(";\n", out);
+        }
+        emit_body_result(w, &arm->body, expr->temporary);
+        indent_line(w);
+        fputs("break;\n", out);
+        if (arm->guard) {
+            --w->indent;
+            indent_line(w);
+            fputs("}\n", out);
+        }
+        --w->indent;
+        indent_line(w);
+        fputs("}\n", out);
+    }
+    --w->indent;
+    indent_line(w);
+    fputs("} while (0);\n", out);
+    emit_statements(w, &match->cleanup, false);
 }
 
 static void emit_conditional(Writer *w, Expr *expr)
@@ -313,7 +384,9 @@ static bool may_write(const Expr *expr)
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
-    if (expr->kind == CONDITIONAL) {
+    if (expr->kind == MATCH) {
+        emit_match(w, expr);
+    } else if (expr->kind == CONDITIONAL) {
         emit_conditional(w, expr);
     } else if (expr->kind == ASSIGN) {
         /* Prepare the target before any RHS side effects. */
@@ -473,7 +546,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         }
         emit_inputs(w, s->expr);
-        if (s->expr->kind == CONDITIONAL && s->expr->discarded)
+        if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH) && s->expr->discarded)
             continue;
         statement_line(w, s->expr->token);
         if (s->name.text) {

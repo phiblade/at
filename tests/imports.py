@@ -29,7 +29,7 @@ with TemporaryDirectory() as temp:
         return result.stderr
 
     entry.write_text("import geometry\ngeometry.distanceSquared(3, 4)\n")
-    geo.write_text("function distanceSquared(x: I64, y: I64): I64:\n  x*x + y*y\n")
+    geo.write_text("function distanceSquared(x: I64, y: I64) => I64:\n  x*x + y*y\n")
     (root / "geometry.at").write_text("invalid working-directory decoy\n")
     build("--emit-c")
     assert subprocess.run([native]).returncode == 25
@@ -44,7 +44,7 @@ with TemporaryDirectory() as temp:
     entry.write_text("import geometry\ngeometry.distanceSquare(3, 4)\n")
     build(error="src/main.at:2:10: error: unknown function in imported file")
     entry.write_text("import geometry\ngeometry.distanceSquared(3, 4)\n")
-    geo.write_text("function distanceSquared(x: I64, y: I64): I64:\n  typo + y\n")
+    geo.write_text("function distanceSquared(x: I64, y: I64) => I64:\n  typo + y\n")
     build(error="src/geometry.at:2:3: error: unknown name")
     assert subprocess.run([native]).returncode == 25
 

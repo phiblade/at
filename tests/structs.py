@@ -25,8 +25,8 @@ with TemporaryDirectory() as temp:
         return result.stderr
 
     size = "struct Size:\n\twidth: I64\n\theight: I64\n"
-    build(size + "function makeSize(width: I64, height: I64): Size:\n\t{width, height}\n"
-          "function area(size: Size): I64:\n\tsize.width * size.height\n"
+    build(size + "function makeSize(width: I64, height: I64) => Size:\n\t{width, height}\n"
+          "function area(size: Size) => I64:\n\tsize.width * size.height\n"
           "area(makeSize(6, 7))\n")
     subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
                     root / "main.c", "-o", root / "from-c"], check=True)
@@ -34,10 +34,10 @@ with TemporaryDirectory() as temp:
 
     # Forward types, nested layouts, qualified annotations, and inferred returns.
     (root / "shapes.at").write_text(
-        "function box(w: I64, h: I64): Box: dims := Size{w, h}; {dims}\n"
+        "function box(w: I64, h: I64) => Box: dims := Size{w, h}; {dims}\n"
         "struct Box: size: Size\n" + size)
     build("import shapes as s\nfunction forward(b: s.Box): b\n"
-          "function make(): s.Box: saved: s.Box := s.box(6, 7); forward(saved)\n"
+          "function make() => s.Box: saved: s.Box := s.box(6, 7); forward(saved)\n"
           "make().size.width * make().size.height\n")
     build("import shapes as s\nfunction area(b: s.Box): b.size.width * b.size.height\n"
           "area({{height = 7, width = 6}})\n")
@@ -55,8 +55,8 @@ with TemporaryDirectory() as temp:
     build(size + "a := Size{width = 42}; b: Size := {}; a.width + a.height + b.width")
     build(size + "function choose(p: Size): first := p; first\n"
           "function forward(p: Size): choose(p)\nforward({42, 0}).width")
-    build(size + "function make(): Size: n := 42; {n, 0}\nmake().width")
-    build("function make(): Size: n := 42; {n, 0}\nmake().width\n" + size)
+    build(size + "function make() => Size: n := 42; {n, 0}\nmake().width")
+    build("function make() => Size: n := 42; {n, 0}\nmake().width\n" + size)
     build(size + "function make(): v: Size := {42, 0}; v\nmake().width")
 
     build("struct P: x: ~I64\nfunction bump(p: ~P): p.x = p.x + 2\n"
@@ -224,7 +224,7 @@ with TemporaryDirectory() as temp:
         ("Size{6, 7}.depth", "unknown struct field"),
         ("1 .width", "field access requires a struct"),
         ("Size{1, 2} + 1", "expected type"),
-        ("function f(): Size: 42", "expected type"),
+        ("function f() => Size: 42", "expected type"),
         ("function f(s: Size): s.width\nf(0)", "expected type"),
         ("function f(s: Size): s.width\nf(Other{6, 7})\nstruct Other: width: I64; height: I64",
          "expected type"),
