@@ -139,13 +139,52 @@ with TemporaryDirectory() as temp:
         42 if flag.value else 0
     """)
     check("x: I64 := false or 42; x")
-    # Booleans and branch-scoped locals must also survive a strict C11 rebuild.
+    check("""
+        function gcd(a: ~I64, b: ~I64): I64:
+            while b != 0:
+                remainder := a % b
+                a = b
+                b = remainder
+            a
+        42 if gcd(126, 84) == 42 and gcd(42, 0) == 42
+    """)
+    # Include the final failed test in the count. Its RHS would divide by zero.
+    check("""
+        function underThree(n: I64): Bool: n < 3
+        checks: ~I64 := 0
+        hits: ~I64 := 0
+        while underThree((checks = checks + 1)) and 42 / (3 - checks):
+            hits = hits + 1
+        10 * checks + hits + 10
+    """)
+    check("""
+        outer: ~I64 := 2
+        total: ~I64 := 0
+        while outer:
+            inner: ~I64 := 2
+            while inner:
+                outer := 10
+                total = total + outer
+                inner = inner - 1
+            outer = outer - 1
+        total + 2
+    """)
+    # Read the left operand before a loop in the right operand mutates it.
+    check("""
+        n: ~I64 := 40
+        n + if true:
+            while n < 42: n = n + 1
+            2
+    """)
+    check("n: ~I64 := 1\nwhile n: n = 0", 0)
+    # Nest a loop in a branch and rebuild the generated code as strict C11.
     (root / "lib.at").write_text("function enabled(n: I64): Bool: n != 0\n")
     check("""
         import lib
         n := 40
         if not n < 0 and lib.enabled(n):
-            n := n + 2
+            n: ~I64 := n
+            while n < 42: n = n + 1
             n
         else: 1
     """)
@@ -164,6 +203,14 @@ with TemporaryDirectory() as temp:
         ("if 1\n  2", "expected ':' after if"),
         ("if 1:\n42", "expected an indented if body"),
         ("if 1: 3\nelse:\n42", "expected an indented else body"),
+        ("while 1\n  2", "expected ':' after while condition"),
+        ("while 1:\n42", "expected an indented while body"),
+        ("while 0: inner := 42\ninner", "unknown name"),
+        ("n := 1\nwhile n: n = 0", "assignment requires writable storage"),
+        ("struct S: n: I64\nwhile S{1}: 42", "expected type 'I64', got 'S'"),
+        ("x := while false: 42", "expected an expression"),
+        ("function f():\n  while false: 42", "function must end with an expression"),
+        ("v := if true: while false: 42", "conditional branch must end with a value"),
         ("if 1:\n  2\n   3", "unexpected indentation"),
         ("if 1:\n  x := 3\n  x\nx", "unknown name"),
         ("if 1: x := 3\nelse: x\n0", "unknown name"),

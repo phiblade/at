@@ -78,8 +78,9 @@ typedef struct Expr {
 } Expr;
 
 typedef struct Statement {
-    Token name; /* Empty for an expression statement. */
-    Expr *expr;
+    Token name; /* Present for a local declaration. */
+    Expr *expr; /* Expression or initializer. NULL for a loop. */
+    struct Loop *loop;
     struct Statement *next;
     struct Statement *previous_binding;
     size_t local_id;
@@ -92,6 +93,12 @@ typedef struct {
     Statement *first;
     Statement *last;
 } Body;
+
+typedef struct Loop {
+    Token keyword;
+    Expr *condition;
+    Body body;
+} Loop;
 
 typedef struct Conditional {
     Expr *condition;

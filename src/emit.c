@@ -246,12 +246,32 @@ static void emit_inputs(Writer *w, Expr *expr) {
     }
 }
 
+static void emit_loop(Writer *w, const Loop *loop)
+{
+    statement_line(w, loop->keyword);
+    fputs("for (;;) {\n", w->out);
+    ++w->indent;
+    emit_inputs(w, loop->condition);
+    statement_line(w, loop->keyword);
+    fputs("if (!(", w->out);
+    emit_expr(w->out, loop->condition);
+    fputs(")) break;\n", w->out);
+    emit_statements(w, &loop->body, false);
+    --w->indent;
+    indent_line(w);
+    fputs("}\n", w->out);
+}
+
 /* The caller consumes the final expression when this body supplies a value. */
 static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
     FILE *out = w->out;
     Expr *result = use_result ? body_result(body) : NULL;
     Statement *stop = result ? body->last : NULL;
     for (Statement *s = body->first; s != stop; s = s->next) {
+        if (s->loop) {
+            emit_loop(w, s->loop);
+            continue;
+        }
         emit_inputs(w, s->expr);
         if (s->expr->kind == CONDITIONAL && s->expr->discarded)
             continue;

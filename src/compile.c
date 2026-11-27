@@ -15,6 +15,7 @@ Type bool_type = {.name = {.text = "Bool", .length = 4}};
 typedef union {
     Expr expr;
     Conditional branch;
+    Loop loop;
     Statement statement;
     Function function;
     Member member;
@@ -398,8 +399,20 @@ static Import *find_import(SourceFile *file, Token name) {
     return NULL;
 }
 
+static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
+                        unsigned depth, const char *missing_body);
+
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
     Statement *s = append_statement(p, body);
+    if (p->token.kind == TOK_WHILE) {
+        Loop *loop = s->loop = &allocate(p)->loop;
+        loop->keyword = take(p);
+        loop->condition = expression(p, 1, depth + 1);
+        expect(p, ':', "expected ':' after while condition");
+        ptrdiff_t indent = (ptrdiff_t)strspn(loop->keyword.line_start, " \t");
+        parse_suite(p, &loop->body, indent, depth + 1, "expected an indented while body");
+        return;
+    }
     if (p->token.kind == TOK_NAME) {
         Lexer lookahead = p->lexer;
         int next = next_token(&lookahead).kind;
@@ -509,6 +522,18 @@ static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
     }
 }
 
+static void include_body(Parser *p, Expr *parent, const Body *body)
+{
+    for (Statement *s = body->first; s; s = s->next) {
+        if (s->loop) {
+            include_child(p, parent, s->loop->condition);
+            include_body(p, parent, &s->loop->body);
+        } else {
+            include_child(p, parent, s->expr);
+        }
+    }
+}
+
 static Expr *block_if(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = conditional(p, header);
@@ -525,10 +550,8 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
         expect(p, ':', "expected ':' after else");
         parse_suite(p, &branch->no, indent, depth + 1, "expected an indented else body");
     }
-    for (Statement *s = branch->yes.first; s; s = s->next)
-        include_child(p, expr, s->expr);
-    for (Statement *s = branch->no.first; s; s = s->next)
-        include_child(p, expr, s->expr);
+    include_body(p, expr, &branch->yes);
+    include_body(p, expr, &branch->no);
     return expr;
 }
 
@@ -961,6 +984,12 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     bool runtime_result = false;
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
+        if (s->loop) {
+            resolve(p, &scope, s->loop->condition, &i64_type);
+            Scope nested = {.parent = &scope, .function = scope.function};
+            resolve_body(p, &s->loop->body, nested, NULL, false);
+            continue;
+        }
         if (s->name.text) {
             if (find_own_local(&scope, s->name) ||
                 (!scope.parent && scope.function && find_member(scope.function->parameters, s->name)))
@@ -978,9 +1007,11 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             scope.locals = s;
         }
     }
-    if (use_result && !result && (scope.parent || scope.function))
-        fail(p, body->last->name, scope.parent ? "conditional branch must end with a value" :
+    if (use_result && !result && (scope.parent || scope.function)) {
+        Token where = body->last->loop ? body->last->loop->keyword : body->last->name;
+        fail(p, where, scope.parent ? "conditional branch must end with a value" :
              "function must end with an expression that produces a value");
+    }
     for (Statement *s = body->first; s; s = s->next)
         if (s->name.text && !s->used)
             source_warning(p->file->path, s->name, "unused local");
