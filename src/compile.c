@@ -629,10 +629,17 @@ static Loop *parse_loop(Parser *p, unsigned depth)
     if (loop->keyword.kind == TOK_FOR) {
         ForLoop *iteration = loop->iteration = &allocate(p)->iteration;
         iteration->variable.name = expect(p, TOK_NAME, "expected a loop variable after 'for'");
+        if (accept(p, ':')) {
+            if (p->token.kind != '@')
+                fail(p, p->token, "expected '@T' or '@~T' for a reference loop variable");
+            iteration->variable.type = parse_storage_type(p);
+        }
         if (!accept_word(p, "in"))
             fail(p, p->token, "expected 'in' after loop variable");
         Expr *source = expression(p, 1, depth);
         if (accept_word(p, "to")) {
+            if (iteration->variable.type.pointer_access)
+                fail(p, iteration->variable.name, "reference iteration requires an array");
             iteration->variable.expr = source;
             iteration->stop = expression(p, 1, depth);
             if (accept_word(p, "by"))
@@ -1176,7 +1183,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case ITER_ELEMENT:
     case INDEX:
-        resolve(p, scope, expr->operands.left, NULL);
+        /* A reference loop borrows the array with the same permissions as a pointer argument. */
+        resolve(p, scope, expr->operands.left, expr->kind == ITER_ELEMENT ? expected : NULL);
         if (expr->kind == INDEX)
             resolve(p, scope, expr->operands.right, &i64_type);
         expr->type_source = expr->operands.left;
@@ -1324,8 +1332,9 @@ static void infer_type(Parser *p, Expr *expr)
             type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
         } else if (expr->kind == ITER_ELEMENT) {
             if (!type->element)
-                fail(p, expr->token, "for iteration requires an array or an integer range");
-            type = type->element;
+                fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
+                                                      "for iteration requires an array or an integer range");
+            type = expr->expected ? expr->expected : type->element;
         } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
             if (!type->pointee)
                 fail(p, expr->token, "dereference requires a pointer");
@@ -1401,8 +1410,10 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
     if (iteration) {
         if (iteration->stop)
             resolve_range(p, scope, iteration);
-        else
-            resolve(p, scope, iteration->variable.expr, NULL);
+        else {
+            resolve_storage_type(p, &iteration->variable.type);
+            resolve(p, scope, iteration->variable.expr, iteration->variable.type.resolved);
+        }
         iteration->variable.local_id = ++p->next_local_id;
         nested.locals = &iteration->variable;
     } else if (loop->precondition) {

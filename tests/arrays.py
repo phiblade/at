@@ -73,6 +73,51 @@ with TemporaryDirectory() as temp:
     """)
     (root / "lib.at").write_text("struct Box: n: ~I64\n")
     check("""
+        import lib as item
+        boxes: ~item.Box[] := [{10}, {20}]
+        start := &boxes[0]
+        for box: @~item.Box in boxes:
+            box@.n += 5 if box == start else 7
+        boxes[0].n + boxes[1].n
+    """)
+    check("""
+        items: ~I64[] := [1, 2]
+        saved: ~@I64 := 0
+        for item: @I64 in items:
+            if item == &items[0]: saved = item
+        items[0] = 42
+        *saved
+    """)
+    check("""
+        flags: ~Bool[] := [false, true]
+        for flags: @~Bool in flags: flags @= not *flags
+        42 if flags[0] and not flags[1]
+    """)
+    check("""
+        import lib
+        n: ~I64 := 0
+        total: ~I64 := 0
+        for box: @lib.Box in [{n += 1}, make(n += 1)]:
+            total += box@.n
+        42 if total == 3 and n == 2
+        function make(n: I64): lib.Box{n}
+    """)
+    for source, error in [
+        ("a := [1]; for p: @~I64 in a: 0", "writable pointer requires writable storage"),
+        ("for p: @~I64 in [1]: 0", "writable pointer requires writable storage"),
+        ("a: ~I64[] := [1]; for p: @~I64 in (a if true else a): 0", "requires writable storage"),
+        ("a: ~I64[] := [1]; for p: @I64 in a: p @= 0", "assignment requires writable storage"),
+        ("a: ~I64[] := [1]; for p: @~I64 in a: p = 0", "assignment requires writable storage"),
+        ("struct S: x: I64\na: ~S[] := [{1}]; for p: @~S in a: p@.x = 0", "requires writable storage"),
+        ("a := [true]; for p: @I64 in a: 0", "expected pointer of type '@I64'"),
+        ("import lib\nstruct Box: n: ~I64\na := [Box{1}]; for p: @lib.Box in a: 0", "expected pointer"),
+        ("a := [1]; p: @I64 := a; for q: @I64 in p: 0", "reference iteration requires an array"),
+        ("for p: @I64 in 0 to 2: 0", "reference iteration requires an array"),
+        ("for p: ~@I64 in [42]: 0", "expected '@T' or '@~T'"),
+        ("for p: @Missing in [42]: 0", "unknown type"),
+    ]:
+        check(source, error)
+    check("""
         import lib
         function get(): boxes: lib.Box[2] := [lib.Box{1}, {20}]; boxes[1].n
         boxes: ~lib.Box[] := [{1}, {20}]

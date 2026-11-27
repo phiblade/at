@@ -120,6 +120,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case ITER_ELEMENT:
     case INDEX:
+        if (expr->kind == ITER_ELEMENT && expr->type->pointee)
+            fputc('&', out);
         emit_expr(out, expr->operands.left);
         fputs(expr->operands.left->type->pointee ? "[" : ".items[", out);
         if (expr->kind == ITER_ELEMENT)
@@ -415,9 +417,8 @@ static void emit_for(Writer *w, const Loop *loop)
     ++w->indent;
     if (variable->used) {
         indent_line(w);
-        fputs("const ", out);
         emit_type(out, iteration->stop ? &i64_type : variable->expr->type);
-        fputc(' ', out);
+        fputs(" const ", out);
         variable_name(out, variable->local_id, variable->name);
         fputs(" = ", out);
         if (iteration->stop)

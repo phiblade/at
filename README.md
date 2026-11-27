@@ -136,6 +136,17 @@ Array indices start at zero. The compiler rejects `values[3]` here. Runtime indi
 
 One-dimensional local arrays hold `I64`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
 
+To work on the elements in place, bind a pointer in the loop header.
+
+```text
+values: ~I64[] := [19, 21]
+for p: @~I64 in values:
+	p @= *p + 1
+values[0] + values[1]  # 42
+```
+
+Each iteration binds `p` to the address of the current element. Use `@T` for read-only access, including to elements of a computed array. Use `@~T` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `point@.x += 1`.
+
 ## Pass an array through a read-only pointer
 
 ```text

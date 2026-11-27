@@ -5,7 +5,7 @@ import geometry.point as geo,
 origin: geo.Point := {}
 position: ~geo.Point := {y = 4, x = 3}
 start := position
-steps: geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
+steps: ~geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
 
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
 stepCount := 2
@@ -30,14 +30,17 @@ separateBuffers := first != sample
 reverse: ~@I64 := sample + sampleCount
 last := trace.last(view)
 matches: ~Bool := last != 0 and *last == newest[0]
-for j in 0 to sampleCount:
+for reading: @I64 in samples:
 	reverse -= 1
-	if samples[j] != expected[j] or *reverse != samples[j]:
+	if *reading != expected[reading - first] or *reverse != *reading:
 		matches = false
 
+# Turn each step around in place, then take the steps in reverse order.
+for step: @~geo.Offset in steps:
+	step@.dx = -step@.dx
+	step@.dy = -step@.dy
 for j in stepCount - 1 to -1 by -1:
-	position.x -= steps[j].dx
-	position.y -= steps[j].dy
+	geo.translate(&position, steps[j])
 
 home := distance.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == 255265 and trace.checkDigit(code) == 5

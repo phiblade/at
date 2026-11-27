@@ -3,7 +3,7 @@ struct Point:
 	x: ~I64
 	y: ~I64
 
-struct Offset: dx: I64; dy: I64
+struct Offset: dx: ~I64; dy: ~I64
 
 function translate(point: @~Point, step: Offset):
 	shift(&point@.x, step.dx)

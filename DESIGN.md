@@ -594,17 +594,14 @@ for i in 10 to 0 by -1:
 
 `for item in values` visits array elements in index order. The source expression evaluates once in the enclosing scope. A named array is read in place. A computed array supplies a value for the duration of the loop. Each iteration copies its element into a fresh read-only binding. Writes to later elements of a named array are visible when their turn comes.
 
-The design also allows an explicitly writable local copy or a reference to the element. Both forms are planned.
+With a pointer annotation, the loop binds a fixed pointer to each element. `@T` permits reads and `@~T` requires writable array storage. A pointer into a named array has that array's lifetime. A computed array supplies read-only storage for the duration of the loop.
 
 ```text
-for item: ~I64 in values:
-	item *= 2  # Changes the local copy.
-
 for item: @~I64 in writableValues:
 	item @= *item * 2  # Changes the array element.
 ```
 
-Iteration protocols for library containers remain open.
+A writable local copy (`for item: ~I64 in values`) is planned. Iteration protocols for library containers remain open.
 
 ## Arrays
 
@@ -840,6 +837,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
