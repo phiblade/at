@@ -25,6 +25,7 @@ code := trace.encode(samples, sampleCount)
 newest: ~I64[] := samples
 written := trace.decodeNewestFirst(code, &newest[0], sampleCount)
 expected := [25, 52, 65]
+separateBuffers := &samples[0] != &newest[0]
 matches: ~Bool := true
 for j in 0 to sampleCount:
 	if samples[j] != expected[j] or newest[sampleCount - 1 - j] != samples[j]:
@@ -35,6 +36,7 @@ for j in stepCount - 1 to -1 by -1:
 	position.y -= steps[j].dy
 
 home := distance.distanceSquared(&position, &start) == 0
-traceOK := written == sampleCount and code == 255265 and trace.checkDigit(code) == 5
-emptyRejected := trace.encode(0, 0) == -1  # With zero samples, a null pointer is sufficient.
-not (home and matches and traceOK and emptyRejected)  # false gives exit status 0.
+traceOK := separateBuffers and written == sampleCount and code == 255265 and trace.checkDigit(code) == 5
+emptyRejected := trace.encode(samples, 0) == -1
+nullRejected := trace.encode(0, 1) == -1
+not (home and matches and traceOK and emptyRejected and nullRejected)  # false gives exit status 0.

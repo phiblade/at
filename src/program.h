@@ -130,6 +130,7 @@ typedef struct Loop {
 
 typedef struct Conditional {
     Expr *condition;
+    bool equality_operand; /* Its result arms share the numeric or pointer comparison type. */
     /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
     Body yes;
     Body no;

@@ -184,6 +184,13 @@ p @= 22
 
 The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `@` lets `p @= 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
 
+`==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
+
+```text
+function readOr(p: @I64, fallback: I64): I64:
+	fallback if p == 0 else *p
+```
+
 ## Use a struct by value
 
 ```text

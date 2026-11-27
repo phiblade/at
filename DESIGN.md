@@ -657,7 +657,7 @@ Ordinary pointer arithmetic follows C: increments are measured in pointed-to ele
 p[2] = 42
 ```
 
-Null is written 0 when a pointer type is expected.
+Null is written `0` when a pointer type is expected. Pointer `==` and `!=` compare addresses and produce a `Bool`. Both pointers must have the same pointee type, and their write permissions may differ. Either operand can be the integer literal `0` for a null check.
 
 Explicit pointer casts use type-conversion syntax, preserve the address, and do not copy or convert the pointed-to object:
 

@@ -102,6 +102,7 @@ with TemporaryDirectory() as temp:
     check("10 if 0", 0)
     check("if -2: 42")
     check("(1 + 3 * 2 >= 7) == true", 1)
+    check("42 if (42 if true else false) == (false or 42)")
     check("1 + 2 < 3", 0)
     check("""
         function choose(x: I64): x if x else 42

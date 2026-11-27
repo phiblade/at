@@ -19,7 +19,7 @@ Meson builds and runs these same sources with `meson test -C build 'point demo'`
 | What to try | Source |
 | --- | --- |
 | Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
-| Record distances through a typed pointer. `sample = &samples[i]` selects the next slot and `sample @=` writes its reading. Walk indices with `to` and `by`, then compare independent array copies. | [main.at](src/main.at) |
+| Record distances through a typed pointer. `sample = &samples[i]` selects the next slot and `sample @=` writes its reading. Compare the two arrays’ starting addresses, then walk their indices with `to` and `by`. | [main.at](src/main.at) |
 | Translate a point in place. `shift(&point@.x, step.dx)` updates the original coordinate through `*axis` and `@=`. The second coordinate uses `point@.y += step.dy`. | [point.at](src/geometry/point.at) |
 | Read points through `@Point`, pass and return structs by value, and spread a computed displacement into positional arguments with `..`. Both helpers are declared after their first calls. | [distance.at](src/geometry/distance.at) |
-| Pack and unpack with pre-test and post-test loops, integer arithmetic, and block and inline conditionals. `takeNewest(&code)` edits a value parameter's local copy. The recursive check digit uses the zero supplied by an omitted `else`. | [trace.at](src/trace.at) |
+| Pack and unpack with pre-test and post-test loops, integer arithmetic, and block and inline conditionals. `samples == 0` guards the first read. `takeNewest(&code)` edits a value parameter's local copy. The recursive check digit uses the zero supplied by an omitted `else`. | [trace.at](src/trace.at) |

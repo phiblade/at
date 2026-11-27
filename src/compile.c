@@ -1035,6 +1035,25 @@ static Expr *alternative_value(const Expr *expr)
     return retains_condition(expr) ? expr->branch->condition : body_result(&expr->branch->no);
 }
 
+static bool is_equality(int op)
+{
+    return op == TOK_EQ || op == TOK_NE;
+}
+
+static void mark_equality_operand(Expr *expr)
+{
+    if (!expr || expr->kind != CONDITIONAL)
+        return;
+    expr->branch->equality_operand = true;
+    mark_equality_operand(body_result(&expr->branch->yes));
+    mark_equality_operand(alternative_value(expr));
+}
+
+static bool is_zero_literal(const Expr *expr)
+{
+    return expr->kind == LITERAL && expr->type == &i64_type && expr->value == 0;
+}
+
 static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
 {
     TypeRef *type = &expr->construct.type;
@@ -1074,7 +1093,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     bool constant = false;
     switch (expr->kind) {
     case LITERAL:
-        if (expected && expected->pointee && expr->type == &i64_type && expr->value == 0)
+        if (expected && expected->pointee && is_zero_literal(expr))
             expr->type = expected;
         constant = true;
         break;
@@ -1083,8 +1102,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = &bool_type;
         /* fall through */
     case ARITHMETIC: {
-        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left, &i64_type);
-        bool right = resolve(p, scope, expr->operands.right, &i64_type);
+        Type *operand_type = &i64_type;
+        if (is_equality(expr->token.kind)) {
+            operand_type = NULL;
+            mark_equality_operand(expr->operands.left);
+            mark_equality_operand(expr->operands.right);
+        }
+        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left, operand_type);
+        bool right = resolve(p, scope, expr->operands.right, operand_type);
         constant = left && right;
         break;
     }
@@ -1411,6 +1436,23 @@ static void check_expected_type(Parser *p, const Expr *expr)
     check_type(p, expr->token, wanted, expr->type);
 }
 
+/* Called after both operands have their inferred types. */
+static Type *equality_type(Parser *p, Token op, const Expr *left, const Expr *right)
+{
+    if (left->type->pointee || right->type->pointee) {
+        if (is_zero_literal(left))
+            return right->type;
+        if (is_zero_literal(right))
+            return left->type;
+        if (left->type->pointee != right->type->pointee)
+            fail(p, op, "pointer equality requires pointers to the same type or the literal 0");
+        return left->type->pointer_access == READ_POINTER ? left->type : right->type;
+    }
+    check_type(p, left->token, &i64_type, left->type);
+    check_type(p, right->token, &i64_type, right->type);
+    return &i64_type;
+}
+
 static void check_spread(Parser *p, const Expr *call)
 {
     Token where = call->call.spread;
@@ -1474,6 +1516,8 @@ static bool check_files(Parser *p) {
             p->file = file;
             if (e->expected)
                 check_expected_type(p, e);
+            if (e->kind == COMPARE && is_equality(e->token.kind))
+                equality_type(p, e->token, e->operands.left, e->operands.right);
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
             if (e->kind == ASSIGN) {
@@ -1496,7 +1540,9 @@ static bool check_files(Parser *p) {
                     check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
                 Expr *no = alternative_value(e);
                 Expr *yes = body_result(&e->branch->yes);
-                if (!e->discarded && no && no->type != yes->type) {
+                if (e->branch->equality_operand && no)
+                    e->type = equality_type(p, e->token, yes, no);
+                else if (!e->discarded && no && no->type != yes->type) {
                     if (unsized_array(e->expected))
                         fail(p, no->token, "conditional branches must supply the same array length");
                     bool both_pointers = yes->type->pointee && no->type->pointee;

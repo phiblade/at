@@ -257,6 +257,28 @@ with TemporaryDirectory() as temp:
         old + *p
     """)
     check("""
+        function readOr(p: @I64, fallback: I64): I64: fallback if p == 0 else *p
+        a: ~I64 := 0; b: ~I64 := 0
+        p: ~@~I64 := &a
+        view: @I64 := p
+        same: Bool := p == view and view == p
+        moved := p != (p = &b)
+        p = 0
+        nulls := 0 == p and 0 != view and view != 0
+        reads := readOr(p, 1) == 1 and readOr(view, 1) == 0
+        42 if same and moved and p != view and nulls and reads
+    """)
+    check("""
+        import lib
+        function index(calls: @~I64): calls[0] += 1
+        boxes: ~lib.Box[] := [{1}, {1}]
+        calls: ~I64 := -1
+        distinct := &boxes[index(&calls)] != &boxes[index(&calls)]
+        p: @lib.Box := boxes
+        selected := (&boxes[0] if distinct else 0) == (p if distinct else &boxes[1])
+        42 if selected and calls == 1
+    """)
+    check("""
         function set(p: @~Bool): p @= true
         function change(flag: ~Bool): set(&flag); flag
         function read(p: @Bool): *p
@@ -298,6 +320,14 @@ with TemporaryDirectory() as temp:
         42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42
     """)
     for source, error in [
+        ("p: @I64 := 0; q: @Bool := 0; p == q", "pointers to the same type"),
+        ("import lib\nstruct Box: n: ~I64\np: @Box := 0; q: @lib.Box := 0; p != q", "pointers to the same type"),
+        ("p: @Bool := 0; false == p", "literal 0"),
+        ("p: @I64 := 0; p != 1", "literal 0"),
+        ("p: @I64 := 0; zero := 0; zero == p", "literal 0"),
+        ("p: @I64 := 0; p == (1 - 1)", "literal 0"),
+        ("p: @I64 := 0; values := [1]; p == values", "pointers to the same type"),
+        ("p: @I64 := 0; p < 0", "unexpected pointer value"),
         ("a: ~I64 := 1; p: @~I64 := &a; p = &a; 0", "assignment requires writable storage"),
         ("a: ~I64 := 1; p: ~@I64 := &a; p @= 2", "assignment requires writable storage"),
         ("a := 1; p: @~I64 := &a", "requires writable storage"),
