@@ -41,6 +41,9 @@ Token next_token(Lexer *lexer)
     } else if (*s == ':' && s[1] == '=') {
         s += 2;
         token.kind = TOK_BIND;
+    } else if (*s == '.' && s[1] == '.') {
+        s += 2;
+        token.kind = TOK_SPREAD;
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;

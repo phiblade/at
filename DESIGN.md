@@ -275,7 +275,7 @@ A call encloses its arguments in parentheses. `f()` supplies zero arguments, and
 
 An argument list is wholly positional or wholly labeled. Positional arguments match parameters in declaration order. Labeled arguments use `name = value` and match parameters by name, independent of order. Labels must be unique and name parameters of the callable.
 
-The provisional `foo(..g)` syntax passes the fields of the struct `g` as the entire positional argument list. The struct expression is evaluated once, and its fields supply one argument each in field declaration order.
+`foo(..g)` passes the fields of the struct `g` as the entire positional argument list. The struct expression is evaluated once. Each field supplies one argument in field declaration order, using the same arity and type checks as an ordinary positional call.
 
 ```text
 function foo(a: I64, b: I64):
@@ -826,4 +826,4 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, named structs with by-value fields, field access, positional calls, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Argument spreading and exception handling are planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.

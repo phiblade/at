@@ -67,6 +67,15 @@ area(makeSize(6, 7))
 
 This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields, which currently initialize to zero. A write to an integer field requires `~` on the containing storage and the field.
 
+When a function takes separate parameters, `..` spreads a struct into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
+
+```text
+function multiply(a: I64, b: I64): I64: a * b
+multiply(..makeSize(6, 7))
+```
+
+`makeSize` runs once. Its `width` field supplies `a` and its `height` field supplies `b`.
+
 ## Import a file
 
 Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.

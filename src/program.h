@@ -58,6 +58,7 @@ typedef struct Expr {
         struct { TypeRef type; struct Expr *items; } construct;
         struct {
             Token qualifier;
+            Token spread; /* When present, arguments holds the one struct operand. */
             Function *target;
             struct Expr *arguments;
         } call;

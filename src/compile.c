@@ -145,6 +145,12 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
     newlines(p);
     if (!accept(p, close)) {
         do {
+            if (parent->kind == CALL) {
+                if (first && (parent->call.spread.kind || p->token.kind == TOK_SPREAD))
+                    fail(p, p->token, "spread must supply the entire argument list");
+                if (p->token.kind == TOK_SPREAD)
+                    parent->call.spread = take(p);
+            }
             Token label = {0};
             Lexer lookahead = p->lexer;
             if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=') {
@@ -722,6 +728,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, const TypeRef *ex
             expr->type = f->result.structure;
         else
             expr->type_source = body_result(&f->body);
+        if (expr->call.spread.kind) {
+            resolve(p, scope, expr->call.arguments, NULL);
+            break;
+        }
         Member *param = f->parameters;
         for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
             if (!param)
@@ -806,18 +816,37 @@ static bool resolve_body(Parser *p, Body *body, Function *function) {
     return runtime_result;
 }
 
-static _Noreturn void type_mismatch(Parser *p, const Expr *expr)
+static void check_type(Parser *p, Token where, Structure *wanted, Structure *found)
 {
+    if (wanted == found)
+        return;
     Token integer = {.text = "I64", .length = 3};
-    Token actual = expr->type ? expr->type->name : integer;
-    Token expected = expr->expected ? expr->expected->name : integer;
+    Token actual = found ? found->name : integer;
+    Token expected = wanted ? wanted->name : integer;
     if (same_name(actual, expected))
-        fail(p, expr->token, "expected type and actual type come from different struct declarations");
+        fail(p, where, "expected type and actual type come from different struct declarations");
     char message[256];
     snprintf(message, sizeof message, "expected type '%.*s', got '%.*s'",
              (int)(expected.length < 100 ? expected.length : 100), expected.text,
              (int)(actual.length < 100 ? actual.length : 100), actual.text);
-    fail(p, expr->token, message);
+    fail(p, where, message);
+}
+
+static void check_spread(Parser *p, const Expr *call)
+{
+    Token where = call->call.spread;
+    Structure *source = call->call.arguments->type;
+    if (!source)
+        fail(p, where, "argument spread requires a struct");
+    Member *param = call->call.target->parameters;
+    for (Member *field = source->fields; field; field = field->next) {
+        if (!param)
+            fail(p, where, "too many arguments from struct spread");
+        check_type(p, where, param->type.structure, field->type.structure);
+        param = param->next;
+    }
+    if (param)
+        fail(p, where, "too few arguments from struct spread");
 }
 
 static bool check_files(Parser *p) {
@@ -864,8 +893,10 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
-            if (e->has_expected && e->type != e->expected)
-                type_mismatch(p, e);
+            if (e->has_expected)
+                check_type(p, e->token, e->expected, e->type);
+            if (e->kind == CALL && e->call.spread.kind)
+                check_spread(p, e);
             if (e->kind == ASSIGN && !e->operands.left->writable)
                 fail(p, e->operands.left->token, "assignment requires writable storage");
         }

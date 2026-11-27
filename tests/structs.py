@@ -59,6 +59,36 @@ with TemporaryDirectory() as temp:
     build("import shapes, other\nfunction area(s: shapes.Size): s.width * s.height\n"
           "p: other.Size := {6, 7}; area(p)", "different struct declarations")
 
+    pair = "struct Pair: first: I64; second: I64\n"
+    pack = "function pack(tens: I64, ones: I64): tens * 10 + ones\n"
+    build(pair + pack + "p := Pair{second = 2, first = 4}; pack(..p)")
+    build("import shapes as s\n" + pack +
+          "pack(\n  ..s.box(..s.Size{4, 2}).size, # trailing comma\n)")
+    build(pair + "struct Args: digits: Pair; offset: I64\n" + pack +
+          "function add(p: Pair, n: I64): pack(..p) + n\nadd(..Args{{3, 9}, 3})")
+
+    # A forward call with inferred result must run once, along with its inputs.
+    build(pair + pack + "n: ~I64 := 2; packed := pack(..makePair((n = n + 1)))\n"
+          "packed + n\nfunction makePair(tens: I64): Pair{tens, 9}")
+    main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
+    assert main_c.count("at_fn_makePair(") == 1, main_c
+    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+                    root / "main.c", "-o", root / "from-c"], check=True)
+    assert subprocess.run([root / "from-c"]).returncode == 42
+
+    for call, error in [
+        ("pack(..42)", "main.at:4:6: error: argument spread requires a struct"),
+        ("pack(..One{4})", "too few arguments from struct spread"),
+        ("none(..Pair{4, 2})", "too many arguments from struct spread"),
+        ("pack(..Nested{4, {2}})", "main.at:4:6: error: expected type 'I64', got 'One'"),
+        ("pack(..p, 2)", "spread must supply the entire argument list"),
+        ("pack(4, ..p)", "spread must supply the entire argument list"),
+        ("pack(..p, ..p)", "spread must supply the entire argument list"),
+        ("pack(. .p)", "expected an expression"),
+    ]:
+        build(pair + pack + "p := Pair{4, 2}\n" + call +
+              "\nstruct One: digit: I64\nstruct Nested: a: I64; b: One\nfunction none(): 0", error)
+
     for source, error in [
         ("struct A: a: A", "no finite by-value layout"),
         ("struct A: b: B\nstruct B: a: A", "no finite by-value layout"),

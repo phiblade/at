@@ -96,10 +96,21 @@ static void emit_expr(FILE *out, const Expr *expr)
     case CALL:
         function_name(out, expr->call.target);
         fputc('(', out);
-        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
-            emit_expr(out, arg);
-            if (arg->next_argument)
-                fputs(", ", out);
+        if (expr->call.spread.kind) {
+            Expr *source = expr->call.arguments;
+            /* emit_inputs has already captured any computed operand. */
+            for (Member *field = source->type->fields; field; field = field->next) {
+                emit_expr(out, source);
+                name(out, ".at_field_", field->name);
+                if (field->next)
+                    fputs(", ", out);
+            }
+        } else {
+            for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
+                emit_expr(out, arg);
+                if (arg->next_argument)
+                    fputs(", ", out);
+            }
         }
         fputc(')', out);
         break;
