@@ -10,12 +10,15 @@ steps: geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
 stepCount := 2
 sampleCount := stepCount + 1
-samples: ~I64[sampleCount] := [distance.distanceSquared(&origin, &position), 0, 0]
+samples: ~I64[sampleCount] := [0, 0, 0]
+sample: ~@~I64 := samples
+sample @= distance.distanceSquared(&origin, &position)
 i: ~I64 := 0
 for step in steps:
 	geo.translate(&position, step)
 	i += 1
-	samples[i] = distance.distanceSquared(&origin, &position)
+	sample = &samples[i]
+	sample @= distance.distanceSquared(&origin, &position)
 
 # Read the saved trace in reverse and retrace the route.
 code := trace.encode(samples, sampleCount)

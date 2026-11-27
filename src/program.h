@@ -34,6 +34,7 @@ extern Type bool_type;
 typedef struct {
     Token name;
     Token qualifier;
+    PointerAccess pointer_access;
     Type *resolved;
 } TypeRef;
 
@@ -41,7 +42,6 @@ typedef struct Member {
     Token name;
     TypeRef type;
     bool writable;
-    PointerAccess pointer_access;
     struct Member *next;
 } Member;
 

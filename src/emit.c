@@ -62,10 +62,12 @@ static void signature(FILE *out, const Function *f)
     fputc(')', out);
 }
 
-static bool array_argument_decays(const Expr *arg)
+static bool array_decays(const Expr *expr)
 {
-    return arg->type->element && arg->expected && arg->expected->pointee;
+    return expr->type->element && expr->expected && expr->expected->pointee;
 }
+
+static void emit_value(FILE *out, const Expr *expr);
 
 static void emit_expr(FILE *out, const Expr *expr)
 {
@@ -109,7 +111,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         else
             name(out, " ", expr->token);
         fputc(' ', out);
-        emit_expr(out, expr->operands.right);
+        emit_value(out, expr->operands.right);
         fputc(')', out);
         break;
     case FIELD:
@@ -168,9 +170,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             }
         } else {
             for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
-                emit_expr(out, arg);
-                if (array_argument_decays(arg))
-                    fputs(".items", out);
+                emit_value(out, arg);
                 if (arg->next_argument)
                     fputs(", ", out);
             }
@@ -178,6 +178,14 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc(')', out);
         break;
     }
+}
+
+/* Apply array decay where a binding, assignment, or argument consumes the value. */
+static void emit_value(FILE *out, const Expr *expr)
+{
+    emit_expr(out, expr);
+    if (array_decays(expr))
+        fputs(".items", out);
 }
 
 typedef struct {
@@ -322,7 +330,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
         emit_inputs(w, expr->operands.left);
     } else if (expr->kind == INDEX) {
         /* Keep a named array in place so an element store reaches its original storage. */
-        emit_temporary(w, expr->operands.left, false);
+        Expr *base = expr->operands.left;
+        emit_temporary(w, base, base->type->pointee && may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, true);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
         Expr *first;
@@ -339,7 +348,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         for (Expr *arg = first; arg; arg = arg->next_argument) {
             if (arg == last_write)
                 last_write = NULL;
-            emit_temporary(w, arg, last_write && !array_argument_decays(arg));
+            emit_temporary(w, arg, last_write && !array_decays(arg));
         }
     }
 }
@@ -475,7 +484,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
         } else {
             fputs("(void)", out);
         }
-        emit_expr(out, s->expr);
+        emit_value(out, s->expr);
         fputs(";\n", out);
     }
     return result;

@@ -170,6 +170,20 @@ count  # 42
 
 For a pointer to a struct, `p@.field` is shorthand for `(*p).field`. An `@Point` can read `p@.x`. An `@~Point` can also update it if `x` is writable. Use `&p@.x` to pass the address of that field.
 
+## Reassign a pointer local
+
+```text
+a: ~I64 := 20
+b: ~I64 := 0
+p: ~@~I64 := &a
+original: @I64 := p
+p = &b
+p @= 22
+*original + b  # 42
+```
+
+The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `@` lets `p @= 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
+
 ## Use a struct by value
 
 ```text

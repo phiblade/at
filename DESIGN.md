@@ -643,6 +643,8 @@ The current compiler supports positive-length, one-dimensional local arrays of `
 
 The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. For a struct pointer, `p@.field` means `(*p).field`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
 
+Local annotations support all four combinations of pointer and pointee permissions. A local of type `~@T` or `~@~T` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
+
 `&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `@~T` and read-only storage produces `@T`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
 
 A named array argument supplies its original storage. Passing writable storage to `@T` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.

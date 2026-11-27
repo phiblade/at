@@ -217,6 +217,46 @@ with TemporaryDirectory() as temp:
         count
     """)
     check("""
+        a: ~I64 := 20
+        b: ~I64 := 0
+        p: ~@~I64 := &a
+        original: @I64 := p
+        selected := p = &b
+        selected @= 1
+        p @= b + 21
+        *original + b
+    """)
+    check("""
+        import lib
+        function read(box: @lib.Box): view: @lib.Box := box; view@.n
+        boxes: ~lib.Box[] := [{0}, {21}]
+        cursor: ~@~lib.Box := 0
+        cursor = boxes
+        cursor@.n = 21
+        view: ~@lib.Box := cursor
+        view = &boxes[1] if true else 0
+        read(view) + boxes[0].n
+    """)
+    check("""
+        flag: ~Bool := false
+        fixed: @~Bool := &flag
+        fixed @= true
+        p: ~@I64 := [1, 2]
+        first := p[0] + p[1]
+        p = [0, 39] if flag else [0, 0]
+        result := first + p[1]
+        p = 0
+        result
+    """)
+    # Read the base pointer before the index expression rebinds it.
+    check("""
+        function zero(p: @I64): *p - *p
+        a := 20; b := 22
+        p: ~@I64 := &a
+        old := p[zero((p = &b))]
+        old + *p
+    """)
+    check("""
         function set(p: @~Bool): p @= true
         function change(flag: ~Bool): set(&flag); flag
         function read(p: @Bool): *p
@@ -258,6 +298,14 @@ with TemporaryDirectory() as temp:
         42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42
     """)
     for source, error in [
+        ("a: ~I64 := 1; p: @~I64 := &a; p = &a; 0", "assignment requires writable storage"),
+        ("a: ~I64 := 1; p: ~@I64 := &a; p @= 2", "assignment requires writable storage"),
+        ("a := 1; p: @~I64 := &a", "requires writable storage"),
+        ("a := [1]; p: ~@~I64 := 0; p = a; 0", "requires writable storage"),
+        ("a: ~I64 := 1; p: ~@I64 := &a; q: @~I64 := (p = &a)", "requires writable storage"),
+        ("b: ~Bool := true; p: ~@~I64 := 0; p = &b; 0", "expected pointer of type '@~I64'"),
+        ("p: @I64 := 1", "expected pointer of type '@I64'"),
+        ("p: ~@I64 := 0; p = 42; 0", "expected pointer of type '@I64'"),
         ("function f(p: @~I64): p @= 1\nn := 0; f(&n)", "requires writable storage"),
         ("function f(p: @~I64): *p\nfunction g(n: I64): f(&n)", "requires writable storage"),
         ("function f(p: @~I64): *p\na := [0]; f(&a[0])", "requires writable storage"),
@@ -282,7 +330,7 @@ with TemporaryDirectory() as temp:
         ("function f(p: @~I64): (p @= 1) @= 2", "assignments cannot be nested"),
         ("function f(p: @~Bool): p @= 42", "expected type 'Bool'"),
         ("function f(p: @~Bool): p[0] += 1", "expected type 'Bool'"),
-        ("function f(p: @~I64): *p\na: ~Bool[] := [true]; f(a)", "pointer parameter '@~I64'"),
+        ("function f(p: @~I64): *p\na: ~Bool[] := [true]; f(a)", "expected pointer of type '@~I64'"),
         ("function f(): 5 @= 1", "dereference requires a pointer"),
         ("struct S: n: I64\nfunction f(p: @~S): p[0].n = 2", "assignment requires writable storage"),
         ("struct S: n: ~I64\nfunction f(p: @~S): p @= S{0}", "assignment requires a scalar target"),

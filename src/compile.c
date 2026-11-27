@@ -413,6 +413,17 @@ static TypeRef parse_type(Parser *p)
     return type;
 }
 
+/* Locals and parameters accept one pointer layer around a named type. */
+static TypeRef parse_storage_type(Parser *p)
+{
+    PointerAccess access = NO_POINTER;
+    if (accept(p, '@'))
+        access = accept(p, '~') ? WRITE_POINTER : READ_POINTER;
+    TypeRef type = parse_type(p);
+    type.pointer_access = access;
+    return type;
+}
+
 static Type *builtin_type(Token name)
 {
     if (same_name(name, i64_type.name))
@@ -468,7 +479,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
             s->name = take(p);
             if (accept(p, ':')) {
                 s->writable = accept(p, '~');
-                s->type = parse_type(p);
+                s->type = parse_storage_type(p);
                 if (accept(p, '[')) {
                     s->array_annotation = true;
                     newlines(p);
@@ -709,7 +720,7 @@ static bool has_result_type(Parser *p, Function *f)
     if (next.kind != ':')
         return false;
     next = next_token(&peek);
-    if (next.kind == '~')
+    if (next.kind == '~' || next.kind == '@')
         return false;
     if (next.kind != TOK_NAME)
         return true;
@@ -751,12 +762,9 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             *tail = &allocate(p)->member;
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
-            if (accept(p, '@')) {
-                if ((*tail)->writable)
-                    fail(p, param, "rebinding pointer parameters is not supported yet");
-                (*tail)->pointer_access = accept(p, '~') ? WRITE_POINTER : READ_POINTER;
-            }
-            (*tail)->type = parse_type(p);
+            (*tail)->type = parse_storage_type(p);
+            if ((*tail)->writable && (*tail)->type.pointer_access)
+                fail(p, param, "rebinding pointer parameters is not supported yet");
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
             tail = &(*tail)->next;
@@ -996,6 +1004,13 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
     return t;
 }
 
+static void resolve_storage_type(Parser *p, TypeRef *type)
+{
+    resolve_type(p, type);
+    if (type->pointer_access)
+        type->resolved = pointer_type(p, type->resolved, type->pointer_access);
+}
+
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
 {
     if (element->element)
@@ -1110,11 +1125,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve(p, scope, expr->operands.left, NULL);
         expr->type_source = expr->operands.left;
         break;
-    case ASSIGN:
-        resolve(p, scope, expr->operands.left, NULL);
-        resolve(p, scope, expr->operands.right, expr->token.kind == TOK_COMPOUND_ASSIGN ? &i64_type : NULL);
-        expr->type_source = expr->operands.left;
+    case ASSIGN: {
+        Expr *target = expr->operands.left;
+        resolve(p, scope, target, NULL);
+        Type *context = NULL;
+        if (expr->token.kind == TOK_COMPOUND_ASSIGN)
+            context = &i64_type;
+        else if (target->type && target->type->pointee)
+            context = target->type;
+        resolve(p, scope, expr->operands.right, context);
+        expr->type_source = target;
         break;
+    }
     case CONDITIONAL: {
         Conditional *branch = expr->branch;
         Scope nested = {.parent = scope, .function = scope->function};
@@ -1124,7 +1146,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (branch->no.first)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
         if (!expr->discarded) {
-            /* A computed array retains its value until it decays at the call. */
+            /* A computed array retains its value until the pointer conversion. */
             if (expected && !expected->pointee && !unsized_array(expected))
                 expr->type = expected;
             else {
@@ -1219,7 +1241,7 @@ static void infer_type(Parser *p, Expr *expr)
             expr->writable = type->pointer_access == WRITE_POINTER;
             type = type->pointee;
         } else if (expr->kind == CONDITIONAL && type->pointee && expr->expected && expr->expected->pointee) {
-            /* The call's pointer type can drop write access in either branch. */
+            /* The expected pointer type can drop write access in either branch. */
             type = expr->expected;
         } else if (expr->kind == INDEX) {
             p->file = expr->file;
@@ -1302,7 +1324,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
         }
-        resolve_type(p, &s->type);
+        resolve_storage_type(p, &s->type);
         if (s->array_annotation) {
             int64_t length = 0;
             if (s->length) {
@@ -1344,12 +1366,12 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     if (wanted->pointee) {
         if (wanted->pointee == found->pointee) {
             if (wanted->pointer_access == WRITE_POINTER)
-                fail(p, where, "writable pointer parameter requires writable storage");
+                fail(p, where, "writable pointer requires writable storage");
             return;
         }
         Token element = wanted->pointee->name;
         char message[160];
-        snprintf(message, sizeof message, "incompatible argument for pointer parameter '@%s%.*s'",
+        snprintf(message, sizeof message, "expected pointer of type '@%s%.*s'",
                  wanted->pointer_access == WRITE_POINTER ? "~" : "",
                  (int)(element.length < 100 ? element.length : 100), element.text);
         fail(p, where, message);
@@ -1383,7 +1405,7 @@ static void check_expected_type(Parser *p, const Expr *expr)
     Type *wanted = expr->expected;
     if (wanted->pointee && wanted->pointee == expr->type->element) {
         if (wanted->pointer_access == WRITE_POINTER && !expr->writable)
-            fail(p, expr->token, "writable pointer parameter requires writable storage");
+            fail(p, expr->token, "writable pointer requires writable storage");
         return;
     }
     check_type(p, expr->token, wanted, expr->type);
@@ -1431,11 +1453,8 @@ static bool check_files(Parser *p) {
                     first->type = (TypeRef){0};
                 }
             }
-            for (Member *m = f->parameters; m; m = m->next) {
-                resolve_type(p, &m->type);
-                if (m->pointer_access)
-                    m->type.resolved = pointer_type(p, m->type.resolved, m->pointer_access);
-            }
+            for (Member *m = f->parameters; m; m = m->next)
+                resolve_storage_type(p, &m->type);
             resolve_type(p, &f->result);
         }
     }
@@ -1464,7 +1483,7 @@ static bool check_files(Parser *p) {
                     fail(p, e->operands.left->token, "assignment requires writable storage");
                 if (e->token.kind == TOK_COMPOUND_ASSIGN)
                     check_type(p, e->token, e->type, &i64_type);
-                else
+                else if (!e->operands.right->expected)
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
             if (e->kind == ARRAY_LITERAL && !e->expected) {
