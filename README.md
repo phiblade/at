@@ -2,6 +2,8 @@
 
 `at` is a statically typed language with explicit memory management. Its compiler is written in C and translates `.at` source to C11. See the [language design](DESIGN.md).
 
+Syntax highlighting is available for VS Code and Visual Studio. [Editor setup](editors/vscode/README.md)
+
 ## Build the compiler
 
 On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3.
