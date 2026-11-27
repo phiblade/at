@@ -245,16 +245,24 @@ static Expr *primary(Parser *p, unsigned depth)
     fail(p, t, "expected an expression");
 }
 
-static Expr *operand(Parser *p, unsigned depth)
+enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT };
+
+static Expr *operand(Parser *p, int minimum, unsigned depth)
 {
     Token t = p->token;
     if (depth > MAX_DEPTH)
         fail(p, t, "expression is too deeply nested");
+    if (minimum <= PREC_NOT && accept(p, TOK_NOT)) {
+        Expr *expr = node(p, LOGICAL_NOT, t);
+        expr->operands.right = expression(p, PREC_NOT, depth + 1);
+        include_child(p, expr, expr->operands.right);
+        return expr;
+    }
     if (accept(p, '+') || accept(p, '-')) {
         if (p->token.kind == TOK_INTEGER)
             return integer(p, t.kind == '-');
         Expr *expr = node(p, ARITHMETIC, t);
-        expr->operands.right = operand(p, depth + 1);
+        expr->operands.right = operand(p, PREC_PRODUCT + 1, depth + 1);
         include_child(p, expr, expr->operands.right);
         return expr;
     }
@@ -269,13 +277,13 @@ static Expr *operand(Parser *p, unsigned depth)
     return base;
 }
 
-enum { PREC_ASSIGN = 1, PREC_IF, PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT };
-
 static int precedence(int op)
 {
     switch (op) {
     case '=': return PREC_ASSIGN;
     case TOK_IF: return PREC_IF;
+    case TOK_OR: return PREC_OR;
+    case TOK_AND: return PREC_AND;
     case TOK_EQ: case TOK_NE: return PREC_EQUALITY;
     case '<': case '>': case TOK_LE: case TOK_GE: return PREC_RELATION;
     case '+': case '-': return PREC_SUM;
@@ -286,7 +294,7 @@ static int precedence(int op)
 
 static Expr *expression(Parser *p, int minimum, unsigned depth)
 {
-    Expr *left = operand(p, depth);
+    Expr *left = operand(p, minimum, depth);
     for (;;) {
         if (p->token.kind == TOK_BIND)
             fail(p, p->token, "':=' starts a declaration and cannot be used in an expression");
@@ -309,6 +317,15 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
             continue;
         }
         Expr *right = expression(p, level + 1, depth + 1);
+        if (op.kind == TOK_AND || op.kind == TOK_OR) {
+            Expr *expr = conditional(p, op);
+            expr->branch->condition = left;
+            append_statement(p, &expr->branch->yes)->expr = right;
+            include_child(p, expr, left);
+            include_child(p, expr, right);
+            left = expr;
+            continue;
+        }
         ExprKind kind = ARITHMETIC;
         if (level == PREC_EQUALITY || level == PREC_RELATION) {
             if ((left->kind == COMPARE && !left->grouped) || (right->kind == COMPARE && !right->grouped))
@@ -787,6 +804,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
 
+static Expr *alternative_value(const Expr *expr)
+{
+    return retains_condition(expr) ? expr->branch->condition : body_result(&expr->branch->no);
+}
+
 static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
 {
     TypeRef *type = &expr->construct.type;
@@ -828,6 +850,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case LITERAL:
         constant = true;
         break;
+    case LOGICAL_NOT:
     case COMPARE:
         expr->type = &bool_type;
         /* fall through */
@@ -852,7 +875,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case CONDITIONAL: {
         Conditional *branch = expr->branch;
         Scope nested = {.parent = scope, .function = scope->function};
-        resolve(p, scope, branch->condition, &i64_type);
+        Type *condition_context = retains_condition(expr) && !expr->discarded ? expected : &i64_type;
+        resolve(p, scope, branch->condition, condition_context);
         resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
         if (branch->no.first)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
@@ -861,7 +885,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 expr->type = expected;
             else {
                 /* Either arm can anchor an inferred recursive return type. */
-                Expr *no = body_result(&branch->no);
+                Expr *no = alternative_value(expr);
                 expr->type_source = no && no->type_known ? no : body_result(&branch->yes);
             }
         }
@@ -1050,9 +1074,11 @@ static bool check_files(Parser *p) {
                     fail(p, e->operands.left->token, "assignment requires writable storage");
                 check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
-            if (e->kind == CONDITIONAL && !e->discarded && !e->expected && e->branch->no.first) {
-                Expr *no = body_result(&e->branch->no);
-                if (no->type != body_result(&e->branch->yes)->type)
+            if (e->kind == CONDITIONAL) {
+                if (retains_condition(e))
+                    check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
+                Expr *no = alternative_value(e);
+                if (!e->discarded && !e->expected && no && no->type != body_result(&e->branch->yes)->type)
                     fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
             }
         }

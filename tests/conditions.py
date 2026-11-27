@@ -113,12 +113,38 @@ with TemporaryDirectory() as temp:
             else: Answer{42}
         find(2).value
     """)
+    check("""
+        function divides(n: I64, d: I64): Bool:
+            d != 0 and n % d == 0
+        42 if not divides(42, 0) and divides(42, 7) else 0
+    """)
+    check("0 or 42")
+    check("-7 and 42")
+    check("(4294967296 or 0) - 4294967254")
+    check("42 or 3 and 4")
+    check("40 + (not 2 == 1) + (not not 42)")
+    check("1 or 5 if false else 42")
+    check("42 if true or false and false else 0")
+    check("""
+        n: ~I64 := 1
+        skipped := (n = n + 1) or (n = 99)
+        0 and (n = 98)
+        taken := (n = n - 2) or (n = n + 40)
+        taken + skipped
+    """)
+    check("""
+        function either(a: Bool, b: Bool): a or b
+        struct Flag: value: Bool
+        flag := Flag{either(false, not 0)}
+        42 if flag.value else 0
+    """)
+    check("x: I64 := false or 42; x")
     # Booleans and branch-scoped locals must also survive a strict C11 rebuild.
     (root / "lib.at").write_text("function enabled(n: I64): Bool: n != 0\n")
     check("""
         import lib
         n := 40
-        if lib.enabled(n):
+        if not n < 0 and lib.enabled(n):
             n := n + 2
             n
         else: 1
@@ -130,6 +156,11 @@ with TemporaryDirectory() as temp:
     for source, error in [
         ("else: 4", "unexpected else"),
         ("3 < 2 < 1", "chained comparisons"),
+        ("1 == not 0", "expected an expression"),
+        ("struct S: x: I64\nnot S{0}", "expected type 'I64', got 'S'"),
+        ("struct S: x: I64\na := S{0} or S{1}", "expected type 'I64', got 'S'"),
+        ("0 and unknownName", "unknown name"),
+        ("x := 0 or false", "different types"),
         ("if 1\n  2", "expected ':' after if"),
         ("if 1:\n42", "expected an indented if body"),
         ("if 1: 3\nelse:\n42", "expected an indented else body"),

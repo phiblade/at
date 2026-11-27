@@ -255,7 +255,7 @@ Operands, arguments, and initializer entries evaluate left to right in source or
 
 Conditions use C-style truthiness. Zero and null are false, and nonzero values are true.
 
-and and or short-circuit and return the selected operand, as in Python. not produces Bool. Different possible operand-result types can form a tagged variant.
+`and` and `or` short-circuit and return the selected operand, as in Python. `not` produces `Bool`. Different possible operand-result types can form a tagged variant.
 
 C arithmetic and bitwise precedence and Python-style logical precedence are the baseline for the operator table.
 
@@ -826,4 +826,4 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, block and inline conditional expressions, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.

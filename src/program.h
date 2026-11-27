@@ -42,7 +42,7 @@ struct Structure {
     Structure *next_layout;
 };
 
-typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL } ExprKind;
+typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -95,9 +95,14 @@ typedef struct {
 
 typedef struct Conditional {
     Expr *condition;
+    /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
     Body yes;
     Body no;
 } Conditional;
+
+static inline bool retains_condition(const Expr *expr) {
+    return expr->token.kind == TOK_AND || expr->token.kind == TOK_OR;
+}
 
 /* A declaration's expression is its initializer. Only an expression statement has a value. */
 static inline Expr *body_result(const Body *body) {

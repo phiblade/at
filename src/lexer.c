@@ -78,6 +78,12 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_TRUE;
         else if (token_is(token, "false"))
             token.kind = TOK_FALSE;
+        else if (token_is(token, "and"))
+            token.kind = TOK_AND;
+        else if (token_is(token, "or"))
+            token.kind = TOK_OR;
+        else if (token_is(token, "not"))
+            token.kind = TOK_NOT;
         else if (token_is(token, "as"))
             token.kind = TOK_AS;
     }

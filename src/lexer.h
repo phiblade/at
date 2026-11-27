@@ -6,7 +6,7 @@
 
 /* Punctuation tokens use their ASCII character as their kind. */
 enum { TOK_END = 256, TOK_NEWLINE, TOK_INTEGER, TOK_NAME, TOK_FUNCTION, TOK_STRUCT, TOK_BIND, TOK_IMPORT, TOK_AS, TOK_SPREAD,
-       TOK_IF, TOK_ELSE, TOK_TRUE, TOK_FALSE, TOK_EQ, TOK_NE, TOK_LE, TOK_GE };
+       TOK_IF, TOK_ELSE, TOK_TRUE, TOK_FALSE, TOK_EQ, TOK_NE, TOK_LE, TOK_GE, TOK_AND, TOK_OR, TOK_NOT };
 
 typedef struct {
     int kind;

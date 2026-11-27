@@ -65,6 +65,13 @@ Only the selected branch runs. Each branch has its own locals, and its final exp
 
 The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. When inferring a conditional's result type, this compiler supports branches of the same type. An explicit result type also permits compatible conversions in each branch.
 
+```text
+function divides(n: I64, d: I64): Bool:
+	d != 0 and n % d == 0
+```
+
+`divides(42, 0)` returns `false` before reaching the remainder operation. Both `and` and `or` evaluate the left operand once and return the selected operand, so `0 or 42` yields `42`. Comparisons bind more tightly than `not`, followed by `and` and then `or`. The expression `not n < 0` means `not (n < 0)` and produces a `Bool`.
+
 ## Use a struct by value
 
 ```text

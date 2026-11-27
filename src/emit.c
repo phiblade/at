@@ -75,6 +75,11 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case CONDITIONAL:
         abort(); /* Its branch result must already be in a temporary. */
+    case LOGICAL_NOT:
+        fputs("(!", out);
+        emit_expr(out, expr->operands.right);
+        fputc(')', out);
+        break;
     case ASSIGN:
     case COMPARE:
     case ARITHMETIC:
@@ -189,17 +194,29 @@ static void emit_conditional(Writer *w, Expr *expr)
 {
     Conditional *branch = expr->branch;
     FILE *out = w->out;
+    bool keep_left = retains_condition(expr) && !expr->discarded;
     emit_inputs(w, branch->condition);
     if (!expr->discarded) {
         expr->temporary = ++w->counter;
         statement_line(w, expr->token);
         emit_type(out, expr->type);
         fprintf(out, " at_tmp_%zu", expr->temporary);
-        fputs(branch->no.first ? ";\n" : " = {0};\n", out);
+        if (keep_left) {
+            fputs(" = ", out);
+            emit_expr(out, branch->condition);
+        } else if (!branch->no.first) {
+            fputs(" = {0}", out);
+        }
+        fputs(";\n", out);
     }
     statement_line(w, expr->token);
     fputs("if (", out);
-    emit_expr(out, branch->condition);
+    if (expr->token.kind == TOK_OR)
+        fputc('!', out);
+    if (keep_left)
+        fprintf(out, "at_tmp_%zu", expr->temporary);
+    else
+        emit_expr(out, branch->condition);
     fputs(") {\n", out);
     emit_arm(w, &branch->yes, expr->temporary);
     if (branch->no.first) {
@@ -216,7 +233,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         emit_conditional(w, expr);
     } else if (expr->kind == ASSIGN) {
         emit_inputs(w, expr->operands.right);
-    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE) {
+    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, expr->operands.right->contains_assignment);
         emit_temporary(w, expr->operands.right, false);
