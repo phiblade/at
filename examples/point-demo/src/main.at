@@ -12,23 +12,25 @@ stepCount := 2
 sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~@~I64 := samples
+first: @I64 := sample
 sample @= distance.distanceSquared(&origin, &position)
-i: ~I64 := 0
 for step in steps:
 	geo.translate(&position, step)
-	i += 1
-	sample = &samples[i]
+	sample += 1
 	sample @= distance.distanceSquared(&origin, &position)
 
 # Read the saved trace in reverse and retrace the route.
-code := trace.encode(samples, sampleCount)
+code := trace.encode(first, sample - first + 1)
 newest: ~I64[] := samples
-written := trace.decodeNewestFirst(code, &newest[0], sampleCount)
+sample = &newest[0]
+written := trace.decodeNewestFirst(code, sample, sampleCount)
 expected := [25, 52, 65]
-separateBuffers := &samples[0] != &newest[0]
+separateBuffers := first != sample
+reverse: ~@I64 := sample + sampleCount
 matches: ~Bool := true
 for j in 0 to sampleCount:
-	if samples[j] != expected[j] or newest[sampleCount - 1 - j] != samples[j]:
+	reverse -= 1
+	if samples[j] != expected[j] or *reverse != samples[j]:
 		matches = false
 
 for j in stepCount - 1 to -1 by -1:

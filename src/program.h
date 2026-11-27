@@ -68,7 +68,8 @@ typedef struct Expr {
     size_t temporary;
     SourceFile *file;
     Type *type;
-    struct Expr *type_source; /* The value whose type determines this expression. */
+    struct Expr *type_source; /* First dependency for type inference. */
+    struct Expr *second_type_source;
     struct Expr *next_check;
     Type *expected;
     bool discarded;
@@ -130,7 +131,7 @@ typedef struct Loop {
 
 typedef struct Conditional {
     Expr *condition;
-    bool equality_operand; /* Its result arms share the numeric or pointer comparison type. */
+    bool scalar_operand; /* An operator expects a numeric or pointer value from either arm. */
     /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
     Body yes;
     Body no;

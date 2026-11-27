@@ -950,7 +950,8 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         local->used = true;
         expr->writable = local->writable;
         expr->binding = local;
-        expr->type = local->type.resolved;
+        if (local->type.resolved)
+            expr->type = local->type.resolved;
         if (!local->type.name.text || unsized_array(local->type.resolved))
             expr->type_source = local->expr;
         return;
@@ -1040,13 +1041,13 @@ static bool is_equality(int op)
     return op == TOK_EQ || op == TOK_NE;
 }
 
-static void mark_equality_operand(Expr *expr)
+static void mark_scalar_operand(Expr *expr)
 {
     if (!expr || expr->kind != CONDITIONAL)
         return;
-    expr->branch->equality_operand = true;
-    mark_equality_operand(body_result(&expr->branch->yes));
-    mark_equality_operand(alternative_value(expr));
+    expr->branch->scalar_operand = true;
+    mark_scalar_operand(body_result(&expr->branch->yes));
+    mark_scalar_operand(alternative_value(expr));
 }
 
 static bool is_zero_literal(const Expr *expr)
@@ -1103,13 +1104,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         /* fall through */
     case ARITHMETIC: {
         Type *operand_type = &i64_type;
-        if (is_equality(expr->token.kind)) {
+        bool additive = expr->operands.left && (expr->token.kind == '+' || expr->token.kind == '-');
+        if (additive || is_equality(expr->token.kind)) {
             operand_type = NULL;
-            mark_equality_operand(expr->operands.left);
-            mark_equality_operand(expr->operands.right);
+            mark_scalar_operand(expr->operands.left);
+            mark_scalar_operand(expr->operands.right);
         }
         bool left = !expr->operands.left || resolve(p, scope, expr->operands.left, operand_type);
         bool right = resolve(p, scope, expr->operands.right, operand_type);
+        if (additive) {
+            expr->type_source = expr->operands.left;
+            expr->second_type_source = expr->operands.right;
+        }
         constant = left && right;
         break;
     }
@@ -1172,7 +1178,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
         if (!expr->discarded) {
             /* A computed array retains its value until the pointer conversion. */
-            if (expected && !expected->pointee && !unsized_array(expected))
+            if (branch->scalar_operand) {
+                expr->type_source = body_result(&branch->yes);
+                expr->second_type_source = alternative_value(expr);
+            } else if (expected && !expected->pointee && !unsized_array(expected))
                 expr->type = expected;
             else {
                 /* Either arm can anchor an inferred recursive return type. */
@@ -1224,28 +1233,42 @@ static bool has_storage(const Expr *expr)
     return expr->kind == NAME_REF || expr->kind == DEREFERENCE;
 }
 
+static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right);
+static Type *additive_type(Parser *p, const Expr *expr);
+
 /* Follow type dependencies, then fill them in backwards. Keeping the pending
    chain on the nodes avoids C stack growth for long runs of locals or calls.
    A recursive return cycle with no type information keeps the original I64 default. */
 static void infer_type(Parser *p, Expr *expr)
 {
     Expr *pending = NULL;
-    while (!expr->type_known && !expr->inferring) {
-        Expr *source = expr->type_source;
-        expr->inferring = true;
-        expr->type_source = pending;
-        pending = expr;
-        expr = source;
-    }
-    Type *type = expr->type ? expr->type : &i64_type;
-    while (pending) {
+    for (;;) {
+        while (!expr->type_known && !expr->inferring) {
+            Expr *source = expr->type_source;
+            expr->inferring = true;
+            expr->type_source = pending;
+            pending = expr;
+            expr = source;
+        }
+        if (!pending)
+            return;
+        /* Binary results need both input types before the parent can finish. */
+        if (pending->second_type_source) {
+            expr = pending->second_type_source;
+            pending->second_type_source = NULL;
+            continue;
+        }
+        Type *type = expr->type ? expr->type : &i64_type;
         expr = pending;
         pending = expr->type_source;
-        if (expr->kind == ARRAY_LITERAL) {
-            p->file = expr->file;
+        p->file = expr->file;
+        if (expr->kind == ARITHMETIC) {
+            type = additive_type(p, expr);
+        } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
+            type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
+        } else if (expr->kind == ARRAY_LITERAL) {
             type = array_type(p, type, expr->array.length, expr->token);
         } else if (expr->kind == ADDRESS_OF) {
-            p->file = expr->file;
             Expr *target = expr->operands.right;
             if (!has_storage(target))
                 fail(p, expr->token, "taking the address of a temporary is not supported yet");
@@ -1255,12 +1278,10 @@ static void infer_type(Parser *p, Expr *expr)
                 fail(p, expr->token, "pointers to pointers are not supported yet");
             type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
         } else if (expr->kind == ITER_ELEMENT) {
-            p->file = expr->file;
             if (!type->element)
                 fail(p, expr->token, "for iteration requires an array or an integer range");
             type = type->element;
         } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
-            p->file = expr->file;
             if (!type->pointee)
                 fail(p, expr->token, "dereference requires a pointer");
             expr->writable = type->pointer_access == WRITE_POINTER;
@@ -1269,7 +1290,6 @@ static void infer_type(Parser *p, Expr *expr)
             /* The expected pointer type can drop write access in either branch. */
             type = expr->expected;
         } else if (expr->kind == INDEX) {
-            p->file = expr->file;
             if (!type->element)
                 fail(p, expr->token, "indexing requires an array or a pointer");
             int64_t index;
@@ -1282,7 +1302,6 @@ static void infer_type(Parser *p, Expr *expr)
             expr->writable = expr->operands.left->writable;
             type = type->element;
         } else if (expr->kind == FIELD) {
-            p->file = expr->file;
             if (!type->record)
                 fail(p, expr->token, "field access requires a struct");
             Member *field = find_member(type->record->fields, expr->token);
@@ -1437,7 +1456,7 @@ static void check_expected_type(Parser *p, const Expr *expr)
 }
 
 /* Called after both operands have their inferred types. */
-static Type *equality_type(Parser *p, Token op, const Expr *left, const Expr *right)
+static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right)
 {
     if (left->type->pointee || right->type->pointee) {
         if (is_zero_literal(left))
@@ -1445,12 +1464,34 @@ static Type *equality_type(Parser *p, Token op, const Expr *left, const Expr *ri
         if (is_zero_literal(right))
             return left->type;
         if (left->type->pointee != right->type->pointee)
-            fail(p, op, "pointer equality requires pointers to the same type or the literal 0");
+            fail(p, op, "expected pointers to the same type or the literal 0");
         return left->type->pointer_access == READ_POINTER ? left->type : right->type;
     }
     check_type(p, left->token, &i64_type, left->type);
     check_type(p, right->token, &i64_type, right->type);
     return &i64_type;
+}
+
+static Type *additive_type(Parser *p, const Expr *expr)
+{
+    const Expr *left = expr->operands.left;
+    const Expr *right = expr->operands.right;
+    if (left->type->pointee && right->type->pointee) {
+        if (expr->token.kind == '+')
+            fail(p, expr->token, "cannot add two pointers");
+        if (left->type->pointee != right->type->pointee)
+            fail(p, expr->token, "pointer subtraction requires pointers to the same type");
+        return &i64_type;
+    }
+    if (right->type->pointee && expr->token.kind == '-')
+        fail(p, expr->token, "cannot subtract a pointer from an integer");
+    if (!left->type->pointee)
+        check_type(p, left->token, &i64_type, left->type);
+    if (!right->type->pointee)
+        check_type(p, right->token, &i64_type, right->type);
+    if (left->type->pointee)
+        return left->type;
+    return right->type->pointee ? right->type : &i64_type;
 }
 
 static void check_spread(Parser *p, const Expr *call)
@@ -1517,7 +1558,7 @@ static bool check_files(Parser *p) {
             if (e->expected)
                 check_expected_type(p, e);
             if (e->kind == COMPARE && is_equality(e->token.kind))
-                equality_type(p, e->token, e->operands.left, e->operands.right);
+                common_scalar_type(p, e->token, e->operands.left, e->operands.right);
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
             if (e->kind == ASSIGN) {
@@ -1525,9 +1566,12 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, "assignment requires a scalar target");
                 if (!e->operands.left->writable)
                     fail(p, e->operands.left->token, "assignment requires writable storage");
-                if (e->token.kind == TOK_COMPOUND_ASSIGN)
-                    check_type(p, e->token, e->type, &i64_type);
-                else if (!e->operands.right->expected)
+                if (e->token.kind == TOK_COMPOUND_ASSIGN) {
+                    if (!e->type->pointee)
+                        check_type(p, e->token, e->type, &i64_type);
+                    else if (*e->token.text != '+' && *e->token.text != '-')
+                        fail(p, e->token, "pointer compound assignment requires '+=' or '-='");
+                } else if (!e->operands.right->expected)
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
             if (e->kind == ARRAY_LITERAL && !e->expected) {
@@ -1540,9 +1584,7 @@ static bool check_files(Parser *p) {
                     check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
                 Expr *no = alternative_value(e);
                 Expr *yes = body_result(&e->branch->yes);
-                if (e->branch->equality_operand && no)
-                    e->type = equality_type(p, e->token, yes, no);
-                else if (!e->discarded && no && no->type != yes->type) {
+                if (!e->branch->scalar_operand && !e->discarded && no && no->type != yes->type) {
                     if (unsized_array(e->expected))
                         fail(p, no->token, "conditional branches must supply the same array length");
                     bool both_pointers = yes->type->pointee && no->type->pointee;

@@ -284,11 +284,13 @@ static void emit_compound_store(Writer *w, Expr *expr)
     FILE *out = w->out;
     size_t id = ++w->counter;
     statement_line(w, expr->token);
-    fprintf(out, "int64_t *const at_dest_%zu = &(", id);
+    emit_type(out, expr->type);
+    fprintf(out, " *const at_dest_%zu = &(", id);
     emit_expr(out, expr->operands.left);
     fputs(");\n", out);
     indent_line(w);
-    fprintf(out, "int64_t at_tmp_%zu = *at_dest_%zu;\n", id, id);
+    emit_type(out, expr->type);
+    fprintf(out, " at_tmp_%zu = *at_dest_%zu;\n", id, id);
     emit_inputs(w, expr->operands.right);
     statement_line(w, expr->token);
     fprintf(out, "at_tmp_%zu ", id);

@@ -191,6 +191,21 @@ function readOr(p: @I64, fallback: I64): I64:
 	fallback if p == 0 else *p
 ```
 
+## Walk an array with a pointer
+
+```text
+values := [10, 20, 12]
+p: ~@I64 := values
+end := p + 3
+total: ~I64 := 0
+while p != end:
+	total += *p
+	p += 1
+total  # 42
+```
+
+`p + n`, `n + p`, and `p - n` move by elements and preserve pointee permissions. A reassignable pointer also accepts `+=` and `-=`. Subtracting two pointers to the same element type gives their signed distance as an `I64`. Both pointers must belong to the same array, including its one-past position. That position is valid as a loop boundary. Dereferencing requires a pointer to an element.
+
 ## Use a struct by value
 
 ```text

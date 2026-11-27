@@ -649,7 +649,7 @@ Local annotations support all four combinations of pointer and pointee permissio
 
 A named array argument supplies its original storage. Passing writable storage to `@T` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
 
-Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.
+Pointer arithmetic follows C. `p + n`, `n + p`, and `p - n` offset the address by elements and preserve its pointee permissions. A reassignable pointer accepts `+= n` and `-= n`. Subtracting pointers to the same element type yields a signed `I64` distance regardless of write permissions. Positions must lie within the same array or one past its end. Only element positions may be dereferenced. These operations are unchecked.
 
 `p[i]` reads the same element as `*(p + i)` and can be an assignment target.
 

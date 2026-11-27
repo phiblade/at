@@ -279,6 +279,38 @@ with TemporaryDirectory() as temp:
         42 if selected and calls == 1
     """)
     check("""
+        struct Pair: x: I64; y: ~I64
+        function step(calls: @~I64): calls[0] += 1; 1
+        pairs: ~Pair[] := [{1, 10}, {2, 20}, {3, 12}]
+        p: ~@~Pair := pairs
+        start: @Pair := p
+        calls: ~I64 := 0
+        second := p += step(&calls)
+        second@.y += 1
+        end := 2 + second
+        delta: I64 := start - end
+        back := p -= step(&calls)
+        forward := (end - 1)@.y
+        ok := delta == -3 and end - start == 3 and back == start and p == start and calls == 2
+        42 if ok and pairs[1].y == 21 and forward == 12
+    """)
+    # A later operand can redirect p after the left operand captured its address.
+    check("""
+        function offset(view: @I64): *view - 20
+        values := [10, 21, 42]
+        p: ~@I64 := values
+        chosen := p + offset((p = &values[1]))
+        42 if chosen == p and *chosen == 21 and *(p + -1) == 10
+    """)
+    check("""
+        function span(p: @I64, q: @I64): advanced := p + stride(); advanced - q
+        function stride(): amount := 2; amount
+        values := [10, 20, 42]
+        p: @I64 := values
+        fromEnd := (0 if false else p) + (true if false else 2)
+        42 if *fromEnd == 42 and span(p, &values[1]) == 1
+    """)
+    check("""
         function set(p: @~Bool): p @= true
         function change(flag: ~Bool): set(&flag); flag
         function read(p: @Bool): *p
@@ -370,7 +402,17 @@ with TemporaryDirectory() as temp:
         ("function f(p: @I64): *p\na := [true]; f(a)", "pointer"),
         ("function f(p: @I64): *p\nf(42)", "pointer"),
         ("function f(p: @I64): *p\nfunction g(q: @Bool): f(q)", "pointer"),
-        ("function f(p: @I64): p + 1", "pointer"),
+        ("function f(p: @I64): p + 1", "pointer return types"),
+        ("function f(p: @I64): p + p", "cannot add two pointers"),
+        ("function f(p: @I64): 1 - p", "cannot subtract a pointer from an integer"),
+        ("function f(p: @I64, q: @Bool): p - q", "pointers to the same type"),
+        ("p: ~@I64 := 0; p *= 2; 0", "pointer compound assignment"),
+        ("p: ~@I64 := 0; p += p; 0", "unexpected pointer value"),
+        ("p: @I64 := 0; p -= 1; 0", "assignment requires writable storage"),
+        ("function f(p: @I64): (p + 1) @= 5", "requires writable storage"),
+        ("function f(p: @I64, q: @~I64): ((p if false else q) + 1) @= 5", "requires writable storage"),
+        ("struct S: x: I64\nfunction f(p: @I64): p + S{1}", "expected type 'I64'"),
+        ("function f(p: @I64): -p", "unexpected pointer value"),
         ("function f(): *42", "dereference requires a pointer"),
         ("for x in 5: 0", "for iteration requires an array or an integer range"),
         ("for x in [42]: x = 1", "assignment requires writable storage"),
