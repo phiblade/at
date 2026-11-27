@@ -39,15 +39,31 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions with positional parameters and an optional return annotation. Parameters, locals, fields, and results can hold `I64` or a named struct by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters and an optional return annotation. Parameters, locals, fields, and results can hold `I64`, `Bool`, or a named struct by value. Calls can appear before function declarations.
 
-Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be declared `~I64`. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
+Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
 Expressions support decimal `I64` literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
 A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
 
 In `main.at`, the final executable expression supplies the exit status. Ending the file's execution with a declaration or an empty body gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+
+## Choose a value with `if`
+
+```text
+function portOrDefault(port: I64): I64:
+	if port < 1:
+		8080
+	else:
+		port
+
+portOrDefault(42)
+```
+
+Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value.
+
+The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. When inferring a conditional's result type, this compiler supports branches of the same type. An explicit result type also permits compatible conversions in each branch.
 
 ## Use a struct by value
 

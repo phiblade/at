@@ -1,6 +1,7 @@
 #include "program.h"
 
 #include <inttypes.h>
+#include <stdlib.h>
 
 static void name(FILE *out, const char *prefix, Token token)
 {
@@ -16,29 +17,38 @@ static void function_name(FILE *out, const Function *f) {
     fwrite(f->name.text, 1, f->name.length, out);
 }
 
-static void emit_type(FILE *out, const Structure *s)
+static void emit_type(FILE *out, const Type *type)
 {
-    if (s) {
-        fprintf(out, "struct at_s%zu_", s->file->id);
-        name(out, "", s->name);
+    if (type->record) {
+        fprintf(out, "struct at_s%zu_", type->record->file->id);
+        name(out, "", type->name);
     } else {
-        fputs("int64_t", out);
+        fputs(type == &bool_type ? "_Bool" : "int64_t", out);
     }
+}
+
+static void variable_name(FILE *out, size_t id, Token token)
+{
+    if (id)
+        fprintf(out, "at_local_%zu_", id);
+    else
+        fputs("at_var_", out);
+    name(out, "", token);
 }
 
 static void signature(FILE *out, const Function *f)
 {
     fputs("static ", out);
-    emit_type(out, f->result.structure);
+    emit_type(out, f->result.resolved);
     fputc(' ', out);
     function_name(out, f);
     fputc('(', out);
     if (!f->parameters)
         fputs("void", out);
     for (Member *p = f->parameters; p; p = p->next) {
-        emit_type(out, p->type.structure);
+        emit_type(out, p->type.resolved);
         fputc(' ', out);
-        name(out, "at_var_", p->name);
+        variable_name(out, 0, p->name);
         if (p->next)
             fputs(", ", out);
     }
@@ -61,14 +71,18 @@ static void emit_expr(FILE *out, const Expr *expr)
             fprintf(out, "INT64_C(%" PRId64 ")", expr->value);
         break;
     case NAME_REF:
-        name(out, "at_var_", expr->token);
+        variable_name(out, expr->local_id, expr->token);
         break;
+    case CONDITIONAL:
+        abort(); /* Its branch result must already be in a temporary. */
     case ASSIGN:
+    case COMPARE:
     case ARITHMETIC:
         fputc('(', out);
         if (expr->operands.left)
             emit_expr(out, expr->operands.left);
-        fprintf(out, " %c ", expr->token.kind);
+        name(out, " ", expr->token);
+        fputc(' ', out);
         emit_expr(out, expr->operands.right);
         fputc(')', out);
         break;
@@ -99,7 +113,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         if (expr->call.spread.kind) {
             Expr *source = expr->call.arguments;
             /* emit_inputs has already captured any computed operand. */
-            for (Member *field = source->type->fields; field; field = field->next) {
+            for (Member *field = source->type->record->fields; field; field = field->next) {
                 emit_expr(out, source);
                 name(out, ".at_field_", field->name);
                 if (field->next)
@@ -117,54 +131,123 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 }
 
-static void emit_inputs(FILE *out, Expr *expr, size_t *counter);
+typedef struct {
+    FILE *out;
+    size_t counter;
+    unsigned indent;
+} Writer;
 
-static void emit_temporary(FILE *out, Expr *expr, size_t *counter, bool capture_names) {
+static void indent_line(Writer *w)
+{
+    for (unsigned i = 0; i < w->indent; ++i)
+        fputs("    ", w->out);
+}
+
+static void statement_line(Writer *w, Token token)
+{
+    fprintf(w->out, "#line %zu\n", token.line);
+    indent_line(w);
+}
+
+static void emit_inputs(Writer *w, Expr *expr);
+static Expr *emit_statements(Writer *w, const Body *body, bool use_result);
+
+static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
+{
     if (expr->kind == LITERAL || (expr->kind == NAME_REF && !capture_names))
         return;
-    emit_inputs(out, expr, counter);
-    size_t id = ++*counter;
-    fprintf(out, "#line %zu\n    ", expr->token.line);
-    emit_type(out, expr->type);
-    fprintf(out, " at_tmp_%zu = ", id);
+    emit_inputs(w, expr);
+    if (expr->kind == CONDITIONAL)
+        return;
+    size_t id = ++w->counter;
+    statement_line(w, expr->token);
+    emit_type(w->out, expr->type);
+    fprintf(w->out, " at_tmp_%zu = ", id);
     expr->temporary = 0;
-    emit_expr(out, expr);
-    fputs(";\n", out);
+    emit_expr(w->out, expr);
+    fputs(";\n", w->out);
     expr->temporary = id;
 }
 
-/* Evaluate nested operations once in source order before emitting the root. */
-static void emit_inputs(FILE *out, Expr *expr, size_t *counter) {
-    if (expr->kind == ASSIGN) {
-        emit_inputs(out, expr->operands.right, counter);
-    } else if (expr->kind == ARITHMETIC) {
+static void emit_arm(Writer *w, const Body *arm, size_t result)
+{
+    ++w->indent;
+    Expr *value = emit_statements(w, arm, result != 0);
+    if (value) {
+        emit_inputs(w, value);
+        statement_line(w, value->token);
+        fprintf(w->out, "at_tmp_%zu = ", result);
+        emit_expr(w->out, value);
+        fputs(";\n", w->out);
+    }
+    --w->indent;
+    indent_line(w);
+    fputc('}', w->out);
+}
+
+static void emit_conditional(Writer *w, Expr *expr)
+{
+    Conditional *branch = expr->branch;
+    FILE *out = w->out;
+    emit_inputs(w, branch->condition);
+    if (!expr->discarded) {
+        expr->temporary = ++w->counter;
+        statement_line(w, expr->token);
+        emit_type(out, expr->type);
+        fprintf(out, " at_tmp_%zu", expr->temporary);
+        fputs(branch->no.first ? ";\n" : " = {0};\n", out);
+    }
+    statement_line(w, expr->token);
+    fputs("if (", out);
+    emit_expr(out, branch->condition);
+    fputs(") {\n", out);
+    emit_arm(w, &branch->yes, expr->temporary);
+    if (branch->no.first) {
+        fputs(" else {\n", out);
+        emit_arm(w, &branch->no, expr->temporary);
+    }
+    fputc('\n', out);
+}
+
+/* Evaluate nested operations once in source order before emitting the root.
+   Conditional arms emit their own inputs inside their respective C blocks. */
+static void emit_inputs(Writer *w, Expr *expr) {
+    if (expr->kind == CONDITIONAL) {
+        emit_conditional(w, expr);
+    } else if (expr->kind == ASSIGN) {
+        emit_inputs(w, expr->operands.right);
+    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE) {
         if (expr->operands.left)
-            emit_temporary(out, expr->operands.left, counter,
-                           expr->operands.right->contains_assignment);
-        emit_temporary(out, expr->operands.right, counter, false);
+            emit_temporary(w, expr->operands.left, expr->operands.right->contains_assignment);
+        emit_temporary(w, expr->operands.right, false);
     } else if (expr->kind == FIELD) {
-        emit_inputs(out, expr->operands.left, counter);
+        emit_inputs(w, expr->operands.left);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT) {
         Expr *first = expr->kind == CALL ? expr->call.arguments : expr->construct.items;
         for (Expr *arg = first; arg; arg = arg->next_argument)
-            emit_temporary(out, arg, counter, expr->contains_assignment);
+            emit_temporary(w, arg, expr->contains_assignment);
     }
 }
 
-/* Leave the final expression for the caller's return or exit-status conversion. */
-static Expr *emit_statements(FILE *out, const Body *body, size_t *counter) {
-    Expr *result = body_result(body);
+/* The caller consumes the final expression when this body supplies a value. */
+static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
+    FILE *out = w->out;
+    Expr *result = use_result ? body_result(body) : NULL;
     Statement *stop = result ? body->last : NULL;
     for (Statement *s = body->first; s != stop; s = s->next) {
-        emit_inputs(out, s->expr, counter);
+        emit_inputs(w, s->expr);
+        if (s->expr->kind == CONDITIONAL && s->expr->discarded)
+            continue;
+        statement_line(w, s->expr->token);
         if (s->name.text) {
-            fprintf(out, "#line %zu\n    %s", s->name.line, s->writable ? "" : "const ");
-            emit_type(out, s->expr->type);
+            if (!s->writable)
+                fputs("const ", out);
+            emit_type(out, s->type.resolved ? s->type.resolved : s->expr->type);
             fputc(' ', out);
-            name(out, "at_var_", s->name);
+            variable_name(out, s->local_id, s->name);
             fputs(" = ", out);
         } else {
-            fprintf(out, "#line %zu\n    (void)", s->expr->token.line);
+            fputs("(void)", out);
         }
         emit_expr(out, s->expr);
         fputs(";\n", out);
@@ -188,9 +271,9 @@ static void emit_function(FILE *out, Function *f) {
     fprintf(out, "\n#line %zu\n", f->name.line);
     signature(out, f);
     fputs("\n{\n", out);
-    size_t counter = 0;
-    Expr *result = emit_statements(out, &f->body, &counter);
-    emit_inputs(out, result, &counter);
+    Writer w = {.out = out, .indent = 1};
+    Expr *result = emit_statements(&w, &f->body, true);
+    emit_inputs(&w, result);
     fprintf(out, "#line %zu\n    return ", result->token.line);
     emit_expr(out, result);
     fputs(";\n}\n", out);
@@ -203,12 +286,12 @@ void emit_program(FILE *out, Program *program) {
     fputc('\n', out);
     for (Structure *s = program->layouts; s; s = s->next_layout) {
         source_file(out, s->file->path);
-        fprintf(out, "#line %zu\n", s->name.line);
-        emit_type(out, s);
+        fprintf(out, "#line %zu\n", s->type.name.line);
+        emit_type(out, &s->type);
         fputs(" {\n", out);
         for (Member *m = s->fields; m; m = m->next) {
             fputs("    ", out);
-            emit_type(out, m->type.structure);
+            emit_type(out, m->type.resolved);
             name(out, " at_field_", m->name);
             fputs(";\n", out);
         }
@@ -230,12 +313,12 @@ void emit_program(FILE *out, Program *program) {
 
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
-    size_t counter = 0;
-    Expr *entry = emit_statements(out, &program->entry, &counter);
+    Writer w = {.out = out, .indent = 1};
+    Expr *entry = emit_statements(&w, &program->entry, true);
     if (!entry) {
         fputs("    return 0;\n", out);
     } else if (program->runtime_exit_check) {
-        emit_inputs(out, entry, &counter);
+        emit_inputs(&w, entry);
         fprintf(out, "#line %zu\n    int64_t result = ", entry->token.line);
         emit_expr(out, entry);
         fputs(";\n    if (result < INT_MIN || result > INT_MAX) {\n"

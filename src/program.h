@@ -13,8 +13,16 @@ typedef struct Function Function;
 typedef struct Structure Structure;
 typedef struct {
     Token name;
+    Structure *record;
+} Type;
+
+extern Type i64_type;
+extern Type bool_type;
+
+typedef struct {
+    Token name;
     Token qualifier;
-    Structure *structure; /* NULL denotes I64 after resolution. */
+    Type *resolved;
 } TypeRef;
 
 typedef struct Member {
@@ -25,7 +33,7 @@ typedef struct Member {
 } Member;
 
 struct Structure {
-    Token name;
+    Type type;
     SourceFile *file;
     Member *fields;
     bool visiting;
@@ -34,20 +42,21 @@ struct Structure {
     Structure *next_layout;
 };
 
-typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, ASSIGN, CONSTRUCT, FIELD } ExprKind;
+typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
     Token token;
     unsigned height;
     bool contains_assignment;
+    bool grouped;
     size_t temporary;
     SourceFile *file;
-    Structure *type;
+    Type *type;
     struct Expr *type_source; /* The value whose type determines this expression. */
     struct Expr *next_check;
-    Structure *expected;
-    bool has_expected;
+    Type *expected;
+    bool discarded;
     bool inferring;
     bool type_known;
     bool writable;
@@ -55,6 +64,8 @@ typedef struct Expr {
     struct Expr *next_argument;
     union {
         int64_t value;
+        size_t local_id;
+        struct Conditional *branch;
         struct { TypeRef type; struct Expr *items; } construct;
         struct {
             Token qualifier;
@@ -71,6 +82,7 @@ typedef struct Statement {
     Expr *expr;
     struct Statement *next;
     struct Statement *previous_binding;
+    size_t local_id;
     bool used;
     TypeRef type;
     bool writable;
@@ -80,6 +92,12 @@ typedef struct {
     Statement *first;
     Statement *last;
 } Body;
+
+typedef struct Conditional {
+    Expr *condition;
+    Body yes;
+    Body no;
+} Conditional;
 
 /* A declaration's expression is its initializer. Only an expression statement has a value. */
 static inline Expr *body_result(const Body *body) {

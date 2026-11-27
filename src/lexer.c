@@ -44,6 +44,14 @@ Token next_token(Lexer *lexer)
     } else if (*s == '.' && s[1] == '.') {
         s += 2;
         token.kind = TOK_SPREAD;
+    } else if (strchr("=!<>", *s) && s[1] == '=') {
+        switch (*s) {
+        case '=': token.kind = TOK_EQ; break;
+        case '!': token.kind = TOK_NE; break;
+        case '<': token.kind = TOK_LE; break;
+        case '>': token.kind = TOK_GE; break;
+        }
+        s += 2;
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;
@@ -62,6 +70,14 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_STRUCT;
         else if (token_is(token, "import"))
             token.kind = TOK_IMPORT;
+        else if (token_is(token, "if"))
+            token.kind = TOK_IF;
+        else if (token_is(token, "else"))
+            token.kind = TOK_ELSE;
+        else if (token_is(token, "true"))
+            token.kind = TOK_TRUE;
+        else if (token_is(token, "false"))
+            token.kind = TOK_FALSE;
         else if (token_is(token, "as"))
             token.kind = TOK_AS;
     }

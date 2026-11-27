@@ -1,0 +1,148 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from textwrap import dedent
+
+at = Path(sys.argv[1]).resolve()
+
+with TemporaryDirectory() as temp:
+    root = Path(temp)
+
+    def check(source, expected=42, error=None):
+        (root / "main.at").write_text(dedent(source).strip() + "\n")
+        env = os.environ.copy()
+        if error:
+            env["CC"] = str(root / "absent-cc")
+        result = subprocess.run([at, "--emit-c"], cwd=root, env=env,
+                                capture_output=True, text=True)
+        if error:
+            assert result.returncode == 1 and error in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+            run = subprocess.run([root / "main"], capture_output=True, timeout=5)
+            assert run.returncode == expected, (run.returncode, run.stderr, source)
+
+    check("""
+        function portOrDefault(port: I64): I64:
+            if port < 1:
+                8080
+            else:
+                port
+        portOrDefault(0) - 8080 + portOrDefault(42)
+    """)
+    # The condition runs once. Skipped operands include both a call and a mutation.
+    check("""
+        function divide(x: I64): 1 / x
+        n: ~I64 := 40
+        answer := if (n = n + 1) >= 41:
+            n + 1
+        else:
+            n = 3
+            divide(0)
+        answer + n - 41
+    """)
+    check("""
+        function sum(n: I64):
+            if n <= 0: 0
+            else: n + sum(n - 1)
+        sum(9) - 3
+    """)
+    check("""
+        function choose(value: I64):
+            if value:
+                value := value + 2
+                if value == 42:
+                    value
+                else:
+                    0
+            else:
+                5
+        choose(40)
+    """)
+    check("""
+        x: ~I64 := 40
+        if true: x = x + 1; x = x + 1
+        if false:
+            x = 0
+        x
+    """)
+    check("""
+        struct Port: number: I64
+        function port(n: I64): Port:
+            if n != 0: {n}
+        function fallback(n: I64): Port:
+            {42} if n == 0 else {n}
+        port(0).number + fallback(0).number
+    """)
+    check("""
+        function choose(x: Bool, y: Bool):
+            1 if x else 42 if y else 0
+        cmp: Bool := 2 + 3 * 4 == 14
+        choose(3 > 4, cmp)
+    """)
+    check("""
+        struct Flags: active: ~Bool
+        flags: ~Flags := {false}
+        flags.active = 6 * 7 <= 42
+        42 if flags.active
+    """)
+    check("""
+        function combine(a: I64, b: I64): a * 10 + b
+        n: ~I64 := 4
+        combine(n, (n = 2) if true else (n = 0))
+    """)
+    check("""
+        n: ~I64 := 4
+        before := n == (n = 2)
+        0 if before else 40 + n
+    """)
+    check("10 if 0", 0)
+    check("if -2: 42")
+    check("(1 + 3 * 2 >= 7) == true", 1)
+    check("1 + 2 < 3", 0)
+    check("""
+        function choose(x: I64): x if x else 42
+        choose(0)
+    """)
+    check("""
+        struct Answer: value: I64
+        function find(n: I64):
+            if n > 0: find(n - 1)
+            else: Answer{42}
+        find(2).value
+    """)
+    # Booleans and branch-scoped locals must also survive a strict C11 rebuild.
+    (root / "lib.at").write_text("function enabled(n: I64): Bool: n != 0\n")
+    check("""
+        import lib
+        n := 40
+        if lib.enabled(n):
+            n := n + 2
+            n
+        else: 1
+    """)
+    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+                    root / "main.c", "-o", root / "strict"], check=True)
+    assert subprocess.run([root / "strict"]).returncode == 42
+
+    for source, error in [
+        ("else: 4", "unexpected else"),
+        ("3 < 2 < 1", "chained comparisons"),
+        ("if 1\n  2", "expected ':' after if"),
+        ("if 1:\n42", "expected an indented if body"),
+        ("if 1: 3\nelse:\n42", "expected an indented else body"),
+        ("if 1:\n  2\n   3", "unexpected indentation"),
+        ("if 1:\n  x := 3\n  x\nx", "unknown name"),
+        ("if 1: x := 3\nelse: x\n0", "unknown name"),
+        ("if 1: x := 2; x := 3\n0", "duplicate local name"),
+        ("function f():\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
+        ("struct S: a: I64\nif S{1}: 42", "expected type 'I64', got 'S'"),
+        ("struct S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
+        ("struct S: a: I64\nx := 1 if 1 else S{2}", "conditional branches with different types"),
+        ("b: Bool := 42", "expected type 'Bool', got 'I64'"),
+        ("struct Bool: b: I64", "struct name already in use"),
+        ("function pick(): Bool: b := 1; b", "expected type 'Bool', got 'I64'"),
+    ]:
+        check(source, error=error)
