@@ -149,6 +149,21 @@ This returns `42`. Passing a named array to an `@T` parameter passes the address
 
 `*values` reads the first element. The function can forward the pointer to another `@I64` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
 
+## Write through a pointer
+
+```text
+function bumpFirst(p: @~I64):
+	p @= *p + 1
+
+numbers: ~I64[] := [41]
+bumpFirst(numbers)
+numbers[0]  # 42
+```
+
+`@~I64` keeps the pointer fixed and grants write access to its elements. `p @= value` stores into the first element and yields the stored value. Use `p[i] = value` or `p[i] += amount` to update an indexed element. A compound update evaluates the target and reads its old value before evaluating the right operand.
+
+A writable pointer can be passed to a function expecting `@I64`. Passing a read-only pointer or array to `bumpFirst` is a compile error.
+
 ## Use a struct by value
 
 ```text

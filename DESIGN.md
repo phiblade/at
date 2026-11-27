@@ -641,7 +641,9 @@ The current compiler supports positive-length, one-dimensional local arrays of `
 
 ## Pointers and cursors
 
-The compiler currently implements fixed, read-only pointer parameters (`@T`) for `I64`, `Bool`, and named structs. A callee can read through a pointer with `*p` or `p[i]` and forward it to another call. A named array argument supplies its original storage. A computed array value lives through the call. A literal `0` in pointer context supplies a null pointer.
+The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
+
+A named array argument supplies its original storage. Passing writable storage to `@T` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
 
 Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.
 

@@ -20,7 +20,8 @@ static void function_name(FILE *out, const Function *f) {
 static void emit_type(FILE *out, const Type *type)
 {
     if (type->pointee) {
-        fputs("const ", out);
+        if (type->pointer_access == READ_POINTER)
+            fputs("const ", out);
         emit_type(out, type->pointee);
         fputs(" *", out);
     } else if (type->element) {
@@ -98,7 +99,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc('(', out);
         if (expr->operands.left)
             emit_expr(out, expr->operands.left);
-        name(out, " ", expr->token);
+        if (expr->token.kind == TOK_POINTER_STORE)
+            fputs(" =", out);
+        else
+            name(out, " ", expr->token);
         fputc(' ', out);
         emit_expr(out, expr->operands.right);
         fputc(')', out);
@@ -196,14 +200,14 @@ static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
     if (expr->kind == LITERAL || (expr->kind == NAME_REF && !capture_names))
         return;
+    expr->temporary = 0;
     emit_inputs(w, expr);
-    if (expr->kind == CONDITIONAL)
+    if (expr->temporary)
         return;
     size_t id = ++w->counter;
     statement_line(w, expr->token);
     emit_type(w->out, expr->type);
     fprintf(w->out, " at_tmp_%zu = ", id);
-    expr->temporary = 0;
     emit_expr(w->out, expr);
     fputs(";\n", w->out);
     expr->temporary = id;
@@ -261,15 +265,41 @@ static void emit_conditional(Writer *w, Expr *expr)
     fputc('\n', out);
 }
 
+/* The RHS may call a function that writes through an alias of the target. */
+static void emit_compound_store(Writer *w, Expr *expr)
+{
+    FILE *out = w->out;
+    size_t id = ++w->counter;
+    statement_line(w, expr->token);
+    fprintf(out, "int64_t *const at_dest_%zu = &(", id);
+    emit_expr(out, expr->operands.left);
+    fputs(");\n", out);
+    indent_line(w);
+    fprintf(out, "int64_t at_tmp_%zu = *at_dest_%zu;\n", id, id);
+    emit_inputs(w, expr->operands.right);
+    statement_line(w, expr->token);
+    fprintf(out, "at_tmp_%zu ", id);
+    name(out, "", expr->token);
+    fputc(' ', out);
+    emit_expr(out, expr->operands.right);
+    fputs(";\n", out);
+    indent_line(w);
+    fprintf(out, "*at_dest_%zu = at_tmp_%zu;\n", id, id);
+    expr->temporary = id;
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
     if (expr->kind == CONDITIONAL) {
         emit_conditional(w, expr);
     } else if (expr->kind == ASSIGN) {
-        /* Prepare the target first. The C assignment evaluates the lvalue once. */
+        /* Prepare the target before any RHS side effects. */
         emit_inputs(w, expr->operands.left);
-        emit_inputs(w, expr->operands.right);
+        if (expr->token.kind == TOK_COMPOUND_ASSIGN && expr->operands.right->contains_call)
+            emit_compound_store(w, expr);
+        else
+            emit_inputs(w, expr->operands.right);
     } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
                expr->kind == DEREFERENCE) {
         if (expr->operands.left)

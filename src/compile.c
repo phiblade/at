@@ -125,12 +125,14 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
+    expr->contains_call = kind == CALL;
     return expr;
 }
 
 static void include_child(Parser *p, Expr *parent, const Expr *child)
 {
     parent->contains_assignment |= child->contains_assignment;
+    parent->contains_call |= child->contains_call;
     if (child->height >= MAX_DEPTH)
         fail(p, parent->token, "expression is too deeply nested");
     if (parent->height <= child->height)
@@ -314,7 +316,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
 static int precedence(int op)
 {
     switch (op) {
-    case '=': case TOK_COMPOUND_ASSIGN: return PREC_ASSIGN;
+    case '=': case TOK_COMPOUND_ASSIGN: case TOK_POINTER_STORE: return PREC_ASSIGN;
     case TOK_IF: return PREC_IF;
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
@@ -369,8 +371,14 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         if (level == PREC_ASSIGN) {
             if (left->contains_assignment || right->contains_assignment)
                 fail(p, op, "assignments cannot be nested");
-            if (left->kind != NAME_REF && left->kind != FIELD && left->kind != INDEX)
+            if (op.kind == TOK_POINTER_STORE) {
+                Expr *target = node(p, DEREFERENCE, op);
+                target->operands.right = left;
+                include_child(p, target, left);
+                left = target;
+            } else if (left->kind != NAME_REF && left->kind != FIELD && left->kind != INDEX) {
                 fail(p, op, "expected a writable name, field, or array element on the left of an assignment");
+            }
             kind = ASSIGN;
         }
         Expr *expr = node(p, kind, op);
@@ -731,9 +739,9 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
             if (accept(p, '@')) {
-                if ((*tail)->writable || p->token.kind == '~')
-                    fail(p, p->token, "writable pointer qualifiers are not supported yet");
-                (*tail)->pointer_parameter = true;
+                if ((*tail)->writable)
+                    fail(p, param, "rebinding pointer parameters is not supported yet");
+                (*tail)->pointer_access = accept(p, '~') ? WRITE_POINTER : READ_POINTER;
             }
             (*tail)->type = parse_type(p);
             if (p->token.kind == '[')
@@ -962,13 +970,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
 
-static Type *pointer_type(Parser *p, Type *pointee)
+static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
 {
     for (Type *t = p->pointers; t; t = t->next)
-        if (t->pointee == pointee)
+        if (t->pointee == pointee && t->pointer_access == access)
             return t;
     Type *t = &allocate(p)->type;
     t->pointee = pointee;
+    t->pointer_access = access;
     t->next = p->pointers;
     p->pointers = t;
     return t;
@@ -1171,7 +1180,11 @@ static void infer_type(Parser *p, Expr *expr)
             p->file = expr->file;
             if (!type->pointee)
                 fail(p, expr->token, "dereference requires a pointer");
+            expr->writable = type->pointer_access == WRITE_POINTER;
             type = type->pointee;
+        } else if (expr->kind == CONDITIONAL && type->pointee && expr->expected && expr->expected->pointee) {
+            /* The call's pointer type can drop write access in either branch. */
+            type = expr->expected;
         } else if (expr->kind == INDEX) {
             p->file = expr->file;
             if (!type->element)
@@ -1293,11 +1306,15 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     if (wanted == found || (wanted == &i64_type && found == &bool_type))
         return;
     if (wanted->pointee) {
-        if (wanted->pointee == found->element)
+        if (wanted->pointee == found->pointee) {
+            if (wanted->pointer_access == WRITE_POINTER)
+                fail(p, where, "writable pointer parameter requires writable storage");
             return;
+        }
         Token element = wanted->pointee->name;
         char message[160];
-        snprintf(message, sizeof message, "incompatible argument for pointer parameter '@%.*s'",
+        snprintf(message, sizeof message, "incompatible argument for pointer parameter '@%s%.*s'",
+                 wanted->pointer_access == WRITE_POINTER ? "~" : "",
                  (int)(element.length < 100 ? element.length : 100), element.text);
         fail(p, where, message);
     }
@@ -1323,6 +1340,17 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
              (int)(expected.length < 100 ? expected.length : 100), expected.text,
              (int)(actual.length < 100 ? actual.length : 100), actual.text);
     fail(p, where, message);
+}
+
+static void check_expected_type(Parser *p, const Expr *expr)
+{
+    Type *wanted = expr->expected;
+    if (wanted->pointee && wanted->pointee == expr->type->element) {
+        if (wanted->pointer_access == WRITE_POINTER && !expr->writable)
+            fail(p, expr->token, "writable pointer parameter requires writable storage");
+        return;
+    }
+    check_type(p, expr->token, wanted, expr->type);
 }
 
 static void check_spread(Parser *p, const Expr *call)
@@ -1369,8 +1397,8 @@ static bool check_files(Parser *p) {
             }
             for (Member *m = f->parameters; m; m = m->next) {
                 resolve_type(p, &m->type);
-                if (m->pointer_parameter)
-                    m->type.resolved = pointer_type(p, m->type.resolved);
+                if (m->pointer_access)
+                    m->type.resolved = pointer_type(p, m->type.resolved, m->pointer_access);
             }
             resolve_type(p, &f->result);
         }
@@ -1390,7 +1418,7 @@ static bool check_files(Parser *p) {
             infer_type(p, e);
             p->file = file;
             if (e->expected)
-                check_type(p, e->token, e->expected, e->type);
+                check_expected_type(p, e);
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
             if (e->kind == ASSIGN) {
@@ -1412,10 +1440,12 @@ static bool check_files(Parser *p) {
                 if (retains_condition(e))
                     check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
                 Expr *no = alternative_value(e);
-                if (!e->discarded && no && no->type != body_result(&e->branch->yes)->type) {
+                Expr *yes = body_result(&e->branch->yes);
+                if (!e->discarded && no && no->type != yes->type) {
                     if (unsized_array(e->expected))
                         fail(p, no->token, "conditional branches must supply the same array length");
-                    if (!e->expected || e->expected->pointee)
+                    bool both_pointers = yes->type->pointee && no->type->pointee;
+                    if (!e->expected || (e->expected->pointee && !both_pointers))
                         fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
                 }
             }

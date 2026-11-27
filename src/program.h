@@ -11,11 +11,14 @@ typedef struct SourceFile SourceFile;
 typedef struct Function Function;
 
 typedef struct Structure Structure;
+typedef enum { NO_POINTER, READ_POINTER, WRITE_POINTER } PointerAccess;
+
 typedef struct Type {
     Token name;
     Structure *record;
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
-    struct Type *pointee; /* For pointers to read-only storage. */
+    struct Type *pointee;
+    PointerAccess pointer_access;
     int64_t length;
     size_t array_id;
     struct Type *next;
@@ -38,7 +41,7 @@ typedef struct Member {
     Token name;
     TypeRef type;
     bool writable;
-    bool pointer_parameter;
+    PointerAccess pointer_access;
     struct Member *next;
 } Member;
 
@@ -60,6 +63,7 @@ typedef struct Expr {
     Token token;
     unsigned height;
     bool contains_assignment;
+    bool contains_call;
     bool grouped;
     size_t temporary;
     SourceFile *file;

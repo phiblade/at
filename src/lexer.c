@@ -44,12 +44,13 @@ Token next_token(Lexer *lexer)
     } else if (*s == '.' && s[1] == '.') {
         s += 2;
         token.kind = TOK_SPREAD;
-    } else if (s[1] == '=' && strchr("=!<>+-*/%", *s)) {
+    } else if (s[1] == '=' && strchr("=!<>+-*/%@", *s)) {
         switch (*s) {
         case '=': token.kind = TOK_EQ; break;
         case '!': token.kind = TOK_NE; break;
         case '<': token.kind = TOK_LE; break;
         case '>': token.kind = TOK_GE; break;
+        case '@': token.kind = TOK_POINTER_STORE; break;
         default: token.kind = TOK_COMPOUND_ASSIGN; break;
         }
         s += 2;

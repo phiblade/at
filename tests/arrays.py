@@ -169,7 +169,62 @@ with TemporaryDirectory() as temp:
         part := second([n += 1, n += 1] if true else [0, 0])
         part + n * 20
     """)
+    check("""
+        function bumpFirst(p: @~I64): p @= *p + 1
+        numbers: ~I64[] := [41]
+        bumpFirst(numbers)
+        numbers[0]
+    """)
+    check("""
+        function read(p: @I64): *p
+        function update(p: @~I64, q: @I64):
+            alias := p
+            stored := alias @= read(p) + 1
+            p[1] += stored
+            read(p if false else q) + p[1]
+        a: ~I64[] := [19, 2]
+        update(a, a)
+    """)
+    check("""
+        import lib
+        function update(p: @~lib.Box):
+            p[1].n += p[0].n
+            lib.read(p)
+        boxes: ~lib.Box[] := [{10}, {22}]
+        update(boxes) + boxes[1].n
+    """)
+    check("""
+        function set(flag: @~Bool): flag @= true
+        flags: ~Bool[] := [false]
+        42 if set(flags) and flags[0]
+    """)
+    # The target index runs once, before the RHS overwrites that same element.
+    check("""
+        function index(calls: @~I64): calls[0] += 1
+        function replace(p: @~I64): p[1] = 99; 2
+        function update(p: @~I64, calls: @~I64): p[index(calls)] += replace(p)
+        values: ~I64[] := [0, 18]
+        calls: ~I64[] := [0]
+        stored := update(values, calls)
+        stored + values[1] + calls[0] * 2
+    """)
     for source, error in [
+        ("function f(p: @~I64): p @= 1\na := [0]; f(a)", "requires writable storage"),
+        ("function f(p: @~I64): p[0] += 1\nf([0])", "requires writable storage"),
+        ("function f(p: @~I64): p @= 1\nfunction g(q: @I64): f(q)", "requires writable storage"),
+        ("function f(p: @~I64): p @= 1\nfunction g(p: @~I64, q: @I64): f(p if true else q)",
+         "requires writable storage"),
+        ("function f(p: @I64): p @= 1", "assignment requires writable storage"),
+        ("function f(p: @~I64, q: @~I64): p = q", "assignment requires writable storage"),
+        ("function f(p: @~I64): *p = 3", "expected a writable name"),
+        ("function f(p: @~I64): p @= (p[0] += 1)", "assignments cannot be nested"),
+        ("function f(p: @~I64): (p @= 1) @= 2", "assignments cannot be nested"),
+        ("function f(p: @~Bool): p @= 42", "expected type 'Bool'"),
+        ("function f(p: @~Bool): p[0] += 1", "expected type 'Bool'"),
+        ("function f(p: @~I64): *p\na: ~Bool[] := [true]; f(a)", "pointer parameter '@~I64'"),
+        ("function f(): 5 @= 1", "dereference requires a pointer"),
+        ("struct S: n: I64\nfunction f(p: @~S): p[0].n = 2", "assignment requires writable storage"),
+        ("struct S: n: ~I64\nfunction f(p: @~S): p @= S{0}", "assignment requires a scalar target"),
         ("function f(p: @I64): p[0] = 1", "assignment requires writable storage"),
         ("struct Box: n: ~I64\nfunction f(p: @Box): p[0].n += 2", "assignment requires writable storage"),
         ("function f(p: @I64, q: @I64): p = q", "assignment requires writable storage"),
