@@ -330,6 +330,35 @@ Callable values, including callable fields, use ordinary call syntax.
 
 The compiler specializes unannotated parameters for the argument types used and checks the operations in each specialization. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
+## Exceptions and panics
+
+An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
+
+A function can declare its contract with `throws`. When omitted, the compiler infers the checked exceptions and panics that escape the body. Propagated failures contribute to the caller's contract. A callable type spells out its allowed failures, with a trailing `!` on each type that can escape as a panic. Assignment checks this contract along with the parameter and result types.
+
+```text
+type Reader = (I64): I64 throws ReadError
+type CachedReader = (I64): I64 throws ReadError, BrokenCache!
+```
+
+| Call | Behavior |
+| --- | --- |
+| `read()?` | Propagate checked exceptions. The callable's contract must exclude panics. |
+| `read()?:` | Handle listed checked exceptions and propagate unmatched ones. The same panic-free requirement applies. |
+| `read()!` | Propagate checked exceptions and panics. |
+| `read()!:` | Handle listed failures of either kind and propagate unmatched ones. |
+
+Handler arms match the payload's struct type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
+
+```text
+file := openFile(path)?
+readPort(file)?:
+	InvalidPort: 8080
+	*: close(file)?
+```
+
+The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. A failed `openFile` in this example never enters the protected call. If cleanup alone fails, its error propagates. If a failure is already escaping, it remains primary and the cleanup error is attached. The representation of an attached error remains open.
+
 ## Default arguments and overloads
 
 Leave an empty slot in a positional call or omit a label in a labeled call to request a parameter's default.
@@ -774,7 +803,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - Foreign function declarations and opaque types.
-- Exceptions. Current errors use ordinary return values.
 - Closures and captures are deferred. Current lambdas are plain function pointers.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
@@ -798,5 +826,4 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and directly imported function files into one C11 translation unit. It supports decimal integer arithmetic, named `I64` functions, positional calls, local bindings, assignment to writable integers, and statement sequences. Direct file imports support qualified calls, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) is the next integration target for directory barrels, structs, and pointers.
-
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, named structs with by-value fields, field access, positional calls, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Argument spreading and exception handling are planned.

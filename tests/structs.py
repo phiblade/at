@@ -1,0 +1,88 @@
+from pathlib import Path
+import os
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+at = Path(sys.argv[1]).resolve()
+
+with TemporaryDirectory() as temp:
+    root = Path(temp)
+    entry = root / "main.at"
+
+    def build(source, error=None):
+        entry.write_text(source)
+        env = os.environ.copy()
+        if error:
+            env["CC"] = str(root / "absent-cc")
+        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True, text=True, env=env)
+        if error:
+            assert result.returncode == 1 and error in result.stderr, result.stderr
+        else:
+            assert result.returncode == 0, result.stderr
+            assert subprocess.run([root / "main"]).returncode == 42
+
+    size = "struct Size:\n\twidth: I64\n\theight: I64\n"
+    build(size + "function makeSize(width: I64, height: I64): Size:\n\t{width, height}\n"
+          "function area(size: Size): I64:\n\tsize.width * size.height\n"
+          "area(makeSize(6, 7))\n")
+    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+                    root / "main.c", "-o", root / "from-c"], check=True)
+    assert subprocess.run([root / "from-c"]).returncode == 42
+
+    # Forward types, nested layouts, qualified annotations, and inferred returns.
+    (root / "shapes.at").write_text(
+        "function box(w: I64, h: I64): Box: dims := Size{w, h}; {dims}\n"
+        "struct Box: size: Size\n" + size)
+    build("import shapes as s\nfunction forward(b: s.Box): b\n"
+          "function make(): s.Box: saved: s.Box := s.box(6, 7); forward(saved)\n"
+          "make().size.width * make().size.height\n")
+    build("import shapes as s\nfunction area(b: s.Box): b.size.width * b.size.height\n"
+          "area({{height = 7, width = 6}})\n")
+
+    # Labeled values run in source order, including an earlier read of a later write.
+    build(size + "n: ~I64 := 6\ns := Size{height = n, width = (n = 7)}\ns.width * s.height")
+    build("struct Pair: a: ~I64; b: I64\n"
+          "p: ~Pair := {1, 2}; copy := p; p.a = 40; p.a + copy.b + copy.a - 1")
+    build("struct Box: pair: ~Pair\nstruct Pair: field: ~I64\n"
+          "b: ~Box := {{1}}; copy := b; b.pair.field = 41; b.pair.field + copy.pair.field")
+    build(size + "a := Size{width = 42}; b: Size := {}; a.width + a.height + b.width")
+    build(size + "function choose(p: Size): first := p; first\n"
+          "function forward(p: Size): choose(p)\nforward({42, 0}).width")
+    build(size + "function make(): Size: n := 42; {n, 0}\nmake().width")
+    build("function make(): Size: n := 42; {n, 0}\nmake().width\n" + size)
+    build(size + "function make(): v: Size := {42, 0}; v\nmake().width")
+
+    build("struct P: x: ~I64\nfunction bump(p: ~P): p.x = p.x + 2\n"
+          "p: ~P := {20}; bump(p) + p.x")
+    (root / "other.at").write_text(size)
+    build("import shapes, other\nfunction area(s: shapes.Size): s.width * s.height\n"
+          "p: other.Size := {6, 7}; area(p)", "different struct declarations")
+
+    for source, error in [
+        ("struct A: a: A", "no finite by-value layout"),
+        ("struct A: b: B\nstruct B: a: A", "no finite by-value layout"),
+        ("struct A: x: I64; x: I64", "duplicate field name"),
+        ("struct Size: a: I64", "struct name already in use"),
+        ("struct A: x: Missing", "unknown type"),
+        ("struct A: x: I64 = 42", "declared field defaults"),
+        ("s := {6, 7}", "initializer needs a struct type"),
+        ("s := Size{1}", "too few struct initializers"),
+        ("s := Size{1, 2, 3}", "too many struct initializers"),
+        ("s := Size{width = 6, 7}", "cannot mix"),
+        ("s := Size{depth = 6}", "unknown struct field"),
+        ("s := Size{width = 6, width = 7}", "duplicate field initializer"),
+        ("Size{6, 7}.depth", "unknown struct field"),
+        ("1 .width", "field access requires a struct"),
+        ("Size{1, 2} + 1", "expected type"),
+        ("function f(): Size: 42", "expected type"),
+        ("function f(s: Size): s.width\nf(0)", "expected type"),
+        ("function f(s: Size): s.width\nf(Other{6, 7})\nstruct Other: width: I64; height: I64",
+         "expected type"),
+        ("Size{1, 2}", "expected type"),  # Entry results must be integers.
+        ("s: ~Size := {1, 2}; s.width = 42", "assignment requires writable storage"),
+        ("struct P: x: ~I64\np := P{1}; p.x = 2", "assignment requires writable storage"),
+        ("struct P: x: ~I64\nP{1}.x = 2", "assignment requires writable storage"),
+    ]:
+        build(size + source, error)
+    assert subprocess.run([root / "main"]).returncode == 42

@@ -85,8 +85,8 @@ with TemporaryDirectory() as temp:
         ("import geometry, geometry", "import name already in use"),
         ("function geometry(): 1\nimport geometry", "import name already in use"),
         ("import geometry\nfunction geometry(): 1", "function name conflicts with an import"),
-        ("import geometry\ngeometry := 5\ngeometry.x(2)", "I64 local has no members"),
-        ("import geometry as g\nfunction f(g: I64): g.x(2)", "I64 parameter has no members"),
+        ("import geometry\ngeometry := 5\ngeometry.x(2)", "local has no callable members"),
+        ("import geometry as g\nfunction f(g: I64): g.x(2)", "parameter has no callable members"),
         ("import lib.left\nleft.ten()", "unknown function in imported file"),
         ("import main as m", "cannot import the entry file"),
     ]:
@@ -98,7 +98,7 @@ with TemporaryDirectory() as temp:
     geo.write_text("import missing\n")
     build(error="src/geometry.at:1:8: error: could not load imported file")
     geo.write_text("4 + 1\n")
-    build(error="src/geometry.at:1:1: error: imported files currently support functions and imports only")
+    build(error="src/geometry.at:1:1: error: imported files currently support functions, structs and imports only")
     geo.write_bytes(b"function x():\n  1\0\n")
     build(error="src/geometry.at:2:4: error: unexpected NUL byte")
 

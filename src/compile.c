@@ -8,8 +8,15 @@
 
 enum { MAX_DEPTH = 256 };
 
-/* Names and locations borrow the source buffer. Nodes live until the file is done. */
-typedef union { Expr expr; Statement statement; Function function; Parameter parameter; Import import; } Node;
+/* Names borrow their source buffers. All nodes live until emission finishes. */
+typedef union {
+    Expr expr;
+    Statement statement;
+    Function function;
+    Member member;
+    Structure structure;
+    Import import;
+} Node;
 typedef struct Block {
     struct Block *next;
     size_t used;
@@ -78,15 +85,14 @@ static void newlines(Parser *p)
         ;
 }
 
-/* After a list item, a line break is legal after a comma or before ')'. */
-static bool more_items(Parser *p)
+static bool more_items(Parser *p, int close)
 {
     bool comma = accept(p, ',');
     newlines(p);
-    if (accept(p, ')'))
+    if (accept(p, close))
         return false;
     if (!comma)
-        fail(p, p->token, "expected ',' or ')'");
+        fail(p, p->token, close == ')' ? "expected ',' or ')'" : "expected ',' or '}'");
     return true;
 }
 
@@ -132,13 +138,76 @@ static Expr *integer(Parser *p, bool negative)
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
 
+static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
+{
+    Expr *first = NULL;
+    Expr **tail = &first;
+    newlines(p);
+    if (!accept(p, close)) {
+        do {
+            Token label = {0};
+            Lexer lookahead = p->lexer;
+            if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=') {
+                if (parent->kind == CALL)
+                    fail(p, p->token, "labeled arguments are not supported yet");
+                label = take(p);
+                take(p);
+            }
+            Expr *item = expression(p, 1, depth + 1);
+            item->label = label;
+            include_child(p, parent, item);
+            *tail = item;
+            tail = &item->next_argument;
+        } while (more_items(p, close));
+    }
+    return first;
+}
+
+static Expr *primary(Parser *p, unsigned depth)
+{
+    Token t = p->token;
+    if (t.kind == TOK_INTEGER)
+        return integer(p, false);
+    if (accept(p, '(')) {
+        Expr *inner = expression(p, 1, depth + 1);
+        expect(p, ')', "expected ')'");
+        return inner;
+    }
+    TypeRef type = {0};
+    if (t.kind == TOK_NAME) {
+        type.name = take(p);
+        Lexer peek = p->lexer;
+        if (p->token.kind == '.' && next_token(&peek).kind == TOK_NAME) {
+            int after = next_token(&peek).kind;
+            if (after == '(' || after == '{') {
+                take(p);
+                type.qualifier = t;
+                type.name = take(p);
+            }
+        }
+        if (accept(p, '(')) {
+            Expr *call = node(p, CALL, type.name);
+            call->call.qualifier = type.qualifier;
+            call->call.arguments = items(p, call, ')', depth);
+            return call;
+        }
+        if (p->token.kind != '{')
+            return node(p, NAME_REF, t);
+    }
+    if (accept(p, '{')) {
+        Expr *value = node(p, CONSTRUCT, t);
+        value->construct.type = type;
+        value->construct.items = items(p, value, '}', depth);
+        return value;
+    }
+    fail(p, t, "expected an expression");
+}
+
 static Expr *operand(Parser *p, unsigned depth)
 {
     Token t = p->token;
     if (depth > MAX_DEPTH)
         fail(p, t, "expression is too deeply nested");
-    if (t.kind == TOK_INTEGER)
-        return integer(p, false);
     if (accept(p, '+') || accept(p, '-')) {
         if (p->token.kind == TOK_INTEGER)
             return integer(p, t.kind == '-');
@@ -147,39 +216,15 @@ static Expr *operand(Parser *p, unsigned depth)
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    if (accept(p, '(')) {
-        Expr *inner = expression(p, 1, depth + 1);
-        expect(p, ')', "expected ')'");
-        return inner;
+    Expr *base = primary(p, depth);
+    while (accept(p, '.')) {
+        Token field = expect(p, TOK_NAME, "expected a field name after '.'");
+        Expr *access = node(p, FIELD, field);
+        access->operands.left = base;
+        include_child(p, access, base);
+        base = access;
     }
-    if (t.kind != TOK_NAME)
-        fail(p, t, "expected an expression");
-    take(p);
-    Token qualifier = {0};
-    if (accept(p, '.')) {
-        qualifier = t;
-        t = expect(p, TOK_NAME, "expected a function name after '.'");
-        expect(p, '(', "expected '(' after qualified function name");
-    } else if (!accept(p, '(')) {
-        return node(p, NAME_REF, t);
-    }
-
-    Expr *call = node(p, CALL, t);
-    call->call.qualifier = qualifier;
-    Expr **tail = &call->call.arguments;
-    newlines(p);
-    if (!accept(p, ')')) {
-        do {
-            Lexer lookahead = p->lexer;
-            if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=')
-                fail(p, p->token, "labeled arguments are not supported yet");
-            Expr *arg = expression(p, 1, depth + 1);
-            include_child(p, call, arg);
-            *tail = arg;
-            tail = &arg->next_argument;
-        } while (more_items(p));
-    }
-    return call;
+    return base;
 }
 
 static int precedence(int op)
@@ -207,7 +252,7 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         if (op.kind == '=') {
             if (left->contains_assignment || right->contains_assignment)
                 fail(p, op, "assignments cannot be nested");
-            if (left->kind != NAME_REF)
+            if (left->kind != NAME_REF && left->kind != FIELD)
                 fail(p, op, "expected a writable name on the left of '='");
             kind = ASSIGN;
         }
@@ -220,18 +265,29 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
     }
 }
 
-static void integer_type(Parser *p)
+static TypeRef parse_type(Parser *p)
 {
-    if (!token_is(p->token, "I64"))
-        fail(p, p->token, "expected I64");
-    take(p);
+    TypeRef type = {.name = expect(p, TOK_NAME, "expected a type name")};
+    if (accept(p, '.')) {
+        type.qualifier = type.name;
+        type.name = expect(p, TOK_NAME, "expected a type name after '.'");
+    }
+    return type;
 }
 
-static Parameter *find_parameter(Function *f, Token name)
+static Member *find_member(Member *members, Token name)
 {
-    for (Parameter *param = f->parameters; param; param = param->next)
-        if (same_name(param->name, name))
-            return param;
+    for (Member *m = members; m; m = m->next)
+        if (same_name(m->name, name))
+            return m;
+    return NULL;
+}
+
+static Structure *find_structure(SourceFile *file, Token name)
+{
+    for (Structure *s = file->structures; s; s = s->next)
+        if (same_name(s->name, name))
+            return s;
     return NULL;
 }
 
@@ -259,7 +315,7 @@ static void parse_statement(Parser *p, Body *body) {
             s->name = take(p);
             if (accept(p, ':')) {
                 s->writable = accept(p, '~');
-                integer_type(p);
+                s->type = parse_type(p);
             }
             expect(p, TOK_BIND, "expected ':=' in binding");
         }
@@ -290,6 +346,71 @@ static ptrdiff_t column(Token t) {
     return t.text - t.line_start;
 }
 
+static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
+{
+    take(p);
+    Token name = expect(p, TOK_NAME, "expected a struct name");
+    if (token_is(name, "I64") || find_structure(p->file, name) ||
+        find_import(p->file, name) || find_function(p->file, name))
+        fail(p, name, "struct name already in use");
+    Structure *s = &allocate(p)->structure;
+    s->name = name;
+    s->file = p->file;
+    expect(p, ':', "expected ':' after struct name");
+    bool indented = accept(p, TOK_NEWLINE);
+    newlines(p);
+    if (p->token.kind == TOK_END || (indented && column(p->token) <= top_indent))
+        fail(p, p->token, "expected a struct field");
+    ptrdiff_t indent = column(p->token);
+    Member **tail = &s->fields;
+    for (;;) {
+        Token field = expect(p, TOK_NAME, "expected a field name");
+        if (find_member(s->fields, field))
+            fail(p, field, "duplicate field name");
+        expect(p, ':', "expected ':' after field name");
+        Member *m = &allocate(p)->member;
+        m->name = field;
+        m->writable = accept(p, '~');
+        m->type = parse_type(p);
+        if (p->token.kind == '=')
+            fail(p, p->token, "declared field defaults are not supported yet");
+        *tail = m;
+        tail = &m->next;
+        if (!end_statement(p))
+            continue;
+        if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
+            break;
+        if (column(p->token) > indent)
+            fail(p, p->token, "unexpected indentation in struct");
+    }
+    return s;
+}
+
+/* Distinguish a result annotation from an inline typed local declaration. */
+static bool has_result_type(Parser *p, Function *f)
+{
+    if (p->token.kind != TOK_NAME)
+        return false;
+    Lexer peek = p->lexer;
+    Token next = next_token(&peek);
+    if (next.kind == '.')
+        return next_token(&peek).kind == TOK_NAME && next_token(&peek).kind == ':';
+    if (next.kind != ':')
+        return false;
+    next = next_token(&peek);
+    if (next.kind == '~')
+        return false;
+    if (next.kind != TOK_NAME)
+        return true;
+    next = next_token(&peek);
+    if (next.kind == '.')
+        return !(next_token(&peek).kind == TOK_NAME && next_token(&peek).kind == TOK_BIND);
+    /* 'A: b := ...' can declare local A of type b, or return A and bind b.
+       Start with the local interpretation until file declarations are known. */
+    f->ambiguous_header = next.kind == TOK_BIND;
+    return !f->ambiguous_header;
+}
+
 static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a function name");
@@ -297,38 +418,31 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         fail(p, name, "duplicate function name");
     if (find_import(p->file, name))
         fail(p, name, "function name conflicts with an import");
+    if (find_structure(p->file, name))
+        fail(p, name, "function name conflicts with a struct");
     Function *f = &allocate(p)->function;
     f->name = name;
-    f->file_id = p->file->id;
+    f->file = p->file;
     expect(p, '(', "expected '(' after function name");
-    Parameter **tail = &f->parameters;
+    Member **tail = &f->parameters;
     newlines(p);
     if (!accept(p, ')')) {
         do {
             Token param = expect(p, TOK_NAME, "expected a parameter name");
-            if (find_parameter(f, param))
+            if (find_member(f->parameters, param))
                 fail(p, param, "duplicate parameter name");
             expect(p, ':', "expected ':' after parameter name");
-            *tail = &allocate(p)->parameter;
+            *tail = &allocate(p)->member;
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
-            integer_type(p);
+            (*tail)->type = parse_type(p);
             tail = &(*tail)->next;
-        } while (more_items(p));
+        } while (more_items(p, ')'));
     }
     expect(p, ':', "expected ':' after parameter list");
-    Lexer lookahead = p->lexer;
-    if (p->token.kind == TOK_NAME && next_token(&lookahead).kind == ':') {
-        /* An unannotated inline body can start with 'name: I64 := ...'. */
-        Token type = next_token(&lookahead);
-        if (type.kind == '~')
-            type = next_token(&lookahead);
-        bool typed_local = !token_is(p->token, "I64") && type.kind == TOK_NAME &&
-                           next_token(&lookahead).kind == TOK_BIND;
-        if (!typed_local) {
-            integer_type(p);
-            take(p);
-        }
+    if (has_result_type(p, f)) {
+        f->result = parse_type(p);
+        take(p);
     }
     bool indented = accept(p, TOK_NEWLINE);
     if (indented) {
@@ -379,7 +493,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
         Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : last;
         if (token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
-        if (find_import(p->file, name) || find_function(p->file, name))
+        if (find_import(p->file, name) || find_function(p->file, name) || find_structure(p->file, name))
             fail(p, name, "import name already in use");
         Import *import = &allocate(p)->import;
         import->name = name;
@@ -418,13 +532,18 @@ static void parse_file(Parser *p)
             *tail = function_definition(p, top_indent);
             tail = &(*tail)->next;
             line_start = true;
+        } else if (p->token.kind == TOK_STRUCT) {
+            Structure *s = struct_definition(p, top_indent);
+            s->next = p->file->structures;
+            p->file->structures = s;
+            line_start = true;
         } else {
             if (p->token.kind == TOK_IMPORT)
                 import_files(p, top_indent);
             else if (p->file == p->unit->program.files)
                 parse_statement(p, &p->unit->program.entry);
             else
-                fail(p, p->token, "imported files currently support functions and imports only");
+                fail(p, p->token, "imported files currently support functions, structs and imports only");
             line_start = end_statement(p);
         }
     }
@@ -450,73 +569,207 @@ static _Noreturn void unbound(Parser *p, const Scope *scope, Token name, const c
     fail(p, name, message);
 }
 
-static bool resolve_storage(Parser *p, const Scope *scope, Token name) {
-    Statement *local = find_local(scope, name);
-    if (local) {
-        local->used = true;
-        return local->writable;
+static void resolve_type(Parser *p, TypeRef *type)
+{
+    if (!type->name.text || (!type->qualifier.text && token_is(type->name, "I64")))
+        return;
+    SourceFile *file = p->file;
+    if (type->qualifier.text) {
+        Import *import = find_import(file, type->qualifier);
+        if (!import)
+            fail(p, type->qualifier, "unknown import namespace");
+        import->used = true;
+        file = import->file;
     }
-    Parameter *param = scope->function ? find_parameter(scope->function, name) : NULL;
-    if (param)
-        return param->writable;
-    unbound(p, scope, name, "unknown name");
+    type->structure = find_structure(file, type->name);
+    if (!type->structure)
+        fail(p, type->name, "unknown type");
 }
 
-/* Resolve against the visible locals and report whether this is pure literal arithmetic. */
-static bool resolve(Parser *p, const Scope *scope, Expr *expr) {
+static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
+{
+    if (s->complete)
+        return tail;
+    s->visiting = true;
+    for (Member *m = s->fields; m; m = m->next) {
+        p->file = s->file;
+        resolve_type(p, &m->type);
+        Structure *nested = m->type.structure;
+        if (nested) {
+            if (nested->visiting)
+                fail(p, m->type.name, "recursive struct has no finite by-value layout");
+            tail = resolve_layout(p, nested, tail);
+        }
+    }
+    s->visiting = false;
+    s->complete = true;
+    *tail = s;
+    return &s->next_layout;
+}
+
+static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
+{
+    Statement *local = find_local(scope, expr->token);
+    if (local) {
+        local->used = true;
+        expr->writable = local->writable;
+        expr->type = local->type.structure;
+        if (!local->type.name.text)
+            expr->type_source = local->expr;
+        return;
+    }
+    Member *param = scope->function ? find_member(scope->function->parameters, expr->token) : NULL;
+    if (!param)
+        unbound(p, scope, expr->token, "unknown name");
+    expr->writable = param->writable;
+    expr->type = param->type.structure;
+}
+
+static Function *call_target(Parser *p, const Scope *scope, Expr *expr)
+{
+    Token qualifier = expr->call.qualifier;
+    Token receiver = qualifier.text ? qualifier : expr->token;
+    if (find_local(scope, receiver))
+        fail(p, receiver, qualifier.text ? "local has no callable members" : "local cannot be called");
+    if (scope->function && find_member(scope->function->parameters, receiver))
+        fail(p, receiver, qualifier.text ? "parameter has no callable members" : "parameter cannot be called");
+    SourceFile *file = p->file;
+    if (qualifier.text) {
+        Import *import = find_import(file, qualifier);
+        if (!import)
+            unbound(p, scope, qualifier, "unknown import namespace");
+        import->used = true;
+        file = import->file;
+    }
+    Function *f = find_function(file, expr->token);
+    if (!f) {
+        if (qualifier.text)
+            fail(p, expr->token, "unknown function in imported file");
+        unbound(p, scope, expr->token, "unknown function");
+    }
+    return f;
+}
+
+static bool resolve(Parser *p, const Scope *scope, Expr *expr, const TypeRef *expected);
+
+static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
+{
+    TypeRef *type = &expr->construct.type;
+    resolve_type(p, type);
+    expr->type = type->name.text ? type->structure : expr->expected;
+    if (!expr->type)
+        fail(p, expr->token, "initializer needs a struct type");
+    Expr *first = expr->construct.items;
+    Member *field = expr->type->fields;
+    for (Expr *item = first; item; item = item->next_argument) {
+        if ((item->label.text != NULL) != (first->label.text != NULL))
+            fail(p, item->token, "cannot mix positional and labeled struct fields");
+        if (item->label.text) {
+            for (Expr *prev = first; prev != item; prev = prev->next_argument)
+                if (same_name(prev->label, item->label))
+                    fail(p, item->label, "duplicate field initializer");
+            field = find_member(expr->type->fields, item->label);
+            if (!field)
+                fail(p, item->label, "unknown struct field");
+        }
+        if (!field)
+            fail(p, item->token, "too many struct initializers");
+        resolve(p, scope, item, &field->type);
+        field = field->next;
+    }
+    if (first && !first->label.text && field)
+        fail(p, expr->token, "too few struct initializers");
+}
+
+/* Bind names and contextual types. The return value identifies literal arithmetic. */
+static bool resolve(Parser *p, const Scope *scope, Expr *expr, const TypeRef *expected)
+{
+    static const TypeRef integer = {0};
+    expr->file = p->file;
+    expr->next_check = p->file->checks;
+    p->file->checks = expr;
+    expr->has_expected = expected != NULL;
+    expr->expected = expected ? expected->structure : NULL;
+    bool constant = false;
     switch (expr->kind) {
     case LITERAL:
-        return true;
+        constant = true;
+        break;
     case ARITHMETIC: {
-        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left);
-        bool right = resolve(p, scope, expr->operands.right);
-        return left && right;
+        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left, &integer);
+        bool right = resolve(p, scope, expr->operands.right, &integer);
+        constant = left && right;
+        break;
     }
     case NAME_REF:
-        resolve_storage(p, scope, expr->token);
-        return false;
-    case ASSIGN: {
-        Token target = expr->operands.left->token;
-        if (!resolve_storage(p, scope, target))
-            fail(p, target, "assignment requires writable storage");
-        resolve(p, scope, expr->operands.right);
-        return false;
-    }
+        resolve_name(p, scope, expr);
+        break;
+    case FIELD:
+        resolve(p, scope, expr->operands.left, NULL);
+        expr->type_source = expr->operands.left;
+        break;
+    case ASSIGN:
+        resolve(p, scope, expr->operands.left, &integer);
+        resolve(p, scope, expr->operands.right, &integer);
+        break;
+    case CONSTRUCT:
+        resolve_constructor(p, scope, expr);
+        break;
     case CALL: {
-        Token qualifier = expr->call.qualifier;
-        Token receiver = qualifier.text ? qualifier : expr->token;
-        if (find_local(scope, receiver))
-            fail(p, receiver, qualifier.text ? "I64 local has no members" : "I64 local cannot be called");
-        if (scope->function && find_parameter(scope->function, receiver))
-            fail(p, receiver, qualifier.text ? "I64 parameter has no members" : "I64 parameter cannot be called");
-        SourceFile *file = p->file;
-        if (qualifier.text) {
-            Import *import = find_import(file, qualifier);
-            if (!import)
-                unbound(p, scope, qualifier, "unknown import namespace");
-            import->used = true;
-            file = import->file;
-        }
-        Function *f = find_function(file, expr->token);
-        if (!f) {
-            if (qualifier.text)
-                fail(p, expr->token, "unknown function in imported file");
-            unbound(p, scope, expr->token, "unknown function");
-        }
+        Function *f = call_target(p, scope, expr);
         expr->call.target = f;
-        Parameter *param = f->parameters;
+        if (f->result.name.text)
+            expr->type = f->result.structure;
+        else
+            expr->type_source = body_result(&f->body);
+        Member *param = f->parameters;
         for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
             if (!param)
                 fail(p, arg->token, "too many arguments");
-            resolve(p, scope, arg);
+            resolve(p, scope, arg, &param->type);
             param = param->next;
         }
         if (param)
             fail(p, expr->token, "too few arguments");
-        return false;
+        break;
     }
     }
-    abort();
+    expr->type_known = !expr->type_source;
+    return constant;
+}
+
+/* Follow type dependencies, then fill them in backwards. Keeping the pending
+   chain on the nodes avoids C stack growth for long runs of locals or calls.
+   A recursive return cycle with no type information keeps the original I64 default. */
+static void infer_type(Parser *p, Expr *expr)
+{
+    Expr *pending = NULL;
+    while (!expr->type_known && !expr->inferring) {
+        Expr *source = expr->type_source;
+        expr->inferring = true;
+        expr->type_source = pending;
+        pending = expr;
+        expr = source;
+    }
+    Structure *type = expr->type;
+    while (pending) {
+        expr = pending;
+        pending = expr->type_source;
+        if (expr->kind == FIELD) {
+            p->file = expr->file;
+            if (!type)
+                fail(p, expr->token, "field access requires a struct");
+            Member *field = find_member(type->fields, expr->token);
+            if (!field)
+                fail(p, expr->token, "unknown struct field");
+            expr->writable = expr->operands.left->writable && field->writable;
+            type = field->type.structure;
+        }
+        expr->type = type;
+        expr->type_known = true;
+        expr->inferring = false;
+        expr->type_source = NULL;
+    }
 }
 
 static bool resolve_body(Parser *p, Body *body, Function *function) {
@@ -526,9 +779,18 @@ static bool resolve_body(Parser *p, Body *body, Function *function) {
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
         if (s->name.text && (find_local(&scope, s->name) ||
-                             (function && find_parameter(function, s->name))))
+                             (function && find_member(function->parameters, s->name))))
             fail(p, s->name, "duplicate local name");
-        bool constant = resolve(p, &scope, s->expr);
+        resolve_type(p, &s->type);
+        const TypeRef *expected = s->type.name.text ? &s->type : NULL;
+        if (s->expr == result) {
+            static const TypeRef exit_type = {0};
+            if (!function)
+                expected = &exit_type;
+            else if (function->result.name.text)
+                expected = &function->result;
+        }
+        bool constant = resolve(p, &scope, s->expr, expected);
         if (s == body->last && result)
             runtime_result = !constant;
         if (s->name.text) {
@@ -544,17 +806,49 @@ static bool resolve_body(Parser *p, Body *body, Function *function) {
     return runtime_result;
 }
 
+static _Noreturn void type_mismatch(Parser *p, const Expr *expr)
+{
+    Token integer = {.text = "I64", .length = 3};
+    Token actual = expr->type ? expr->type->name : integer;
+    Token expected = expr->expected ? expr->expected->name : integer;
+    if (same_name(actual, expected))
+        fail(p, expr->token, "expected type and actual type come from different struct declarations");
+    char message[256];
+    snprintf(message, sizeof message, "expected type '%.*s', got '%.*s'",
+             (int)(expected.length < 100 ? expected.length : 100), expected.text,
+             (int)(actual.length < 100 ? actual.length : 100), actual.text);
+    fail(p, expr->token, message);
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
     Program *program = &p->unit->program;
-    /* Parsing an import appends a previously unseen file to this work list.
-       Every signature is available before the second loop resolves any call. */
+    /* Parsing an import appends a previously unseen file to this work list. */
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         const char *text = file->text ? file->text : "";
         p->lexer = (Lexer){text, text, 1};
         parse_file(p);
+    }
+    Structure **tail = &program->layouts;
+    for (SourceFile *file = program->files; file; file = file->next) {
+        for (Structure *s = file->structures; s; s = s->next)
+            tail = resolve_layout(p, s, tail);
+        p->file = file;
+        for (Function *f = file->functions; f; f = f->next) {
+            if (f->ambiguous_header) {
+                Statement *first = f->body.first;
+                if (token_is(first->name, "I64") || find_structure(file, first->name)) {
+                    f->result.name = first->name;
+                    first->name = first->type.name;
+                    first->type = (TypeRef){0};
+                }
+            }
+            for (Member *m = f->parameters; m; m = m->next)
+                resolve_type(p, &m->type);
+            resolve_type(p, &f->result);
+        }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
@@ -565,6 +859,18 @@ static bool check_files(Parser *p) {
         for (Import *i = file->imports; i; i = i->next)
             if (!i->used)
                 source_warning(file->path, i->name, "unused import");
+    }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        for (Expr *e = file->checks; e; e = e->next_check) {
+            infer_type(p, e);
+            p->file = file;
+            if (e->has_expected && e->type != e->expected)
+                type_mismatch(p, e);
+            if (e->kind == ASSIGN && !e->operands.left->writable)
+                fail(p, e->operands.left->token, "assignment requires writable storage");
+        }
+        for (Function *f = file->functions; f; f = f->next)
+            f->result.structure = body_result(&f->body)->type;
     }
     return true;
 }

@@ -10,7 +10,31 @@
 typedef struct SourceFile SourceFile;
 typedef struct Function Function;
 
-typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, ASSIGN } ExprKind;
+typedef struct Structure Structure;
+typedef struct {
+    Token name;
+    Token qualifier;
+    Structure *structure; /* NULL denotes I64 after resolution. */
+} TypeRef;
+
+typedef struct Member {
+    Token name;
+    TypeRef type;
+    bool writable;
+    struct Member *next;
+} Member;
+
+struct Structure {
+    Token name;
+    SourceFile *file;
+    Member *fields;
+    bool visiting;
+    bool complete;
+    Structure *next;
+    Structure *next_layout;
+};
+
+typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, ASSIGN, CONSTRUCT, FIELD } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -18,9 +42,20 @@ typedef struct Expr {
     unsigned height;
     bool contains_assignment;
     size_t temporary;
+    SourceFile *file;
+    Structure *type;
+    struct Expr *type_source; /* The value whose type determines this expression. */
+    struct Expr *next_check;
+    Structure *expected;
+    bool has_expected;
+    bool inferring;
+    bool type_known;
+    bool writable;
+    Token label; /* Field label when this expression initializes a named member. */
     struct Expr *next_argument;
     union {
         int64_t value;
+        struct { TypeRef type; struct Expr *items; } construct;
         struct {
             Token qualifier;
             Function *target;
@@ -36,6 +71,7 @@ typedef struct Statement {
     struct Statement *next;
     struct Statement *previous_binding;
     bool used;
+    TypeRef type;
     bool writable;
 } Statement;
 
@@ -50,16 +86,12 @@ static inline Expr *body_result(const Body *body) {
     return last && !last->name.text ? last->expr : NULL;
 }
 
-typedef struct Parameter {
-    Token name;
-    bool writable;
-    struct Parameter *next;
-} Parameter;
-
 struct Function {
     Token name;
-    size_t file_id;
-    Parameter *parameters;
+    SourceFile *file;
+    Member *parameters;
+    TypeRef result;
+    bool ambiguous_header;
     Body body;
     struct Function *next;
 };
@@ -80,6 +112,8 @@ struct SourceFile {
     ino_t directory_inode;
     size_t id;
     Function *functions;
+    Structure *structures;
+    Expr *checks;
     Import *imports;
     SourceFile *next;
 };
@@ -88,6 +122,7 @@ typedef struct {
     SourceFile *files; /* The entry file is first. */
     SourceFile *last_file;
     Body entry;
+    Structure *layouts; /* Dependencies precede their containing structs. */
     bool runtime_exit_check;
 } Program;
 

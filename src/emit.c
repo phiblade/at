@@ -9,22 +9,35 @@ static void name(FILE *out, const char *prefix, Token token)
 }
 
 static void function_name(FILE *out, const Function *f) {
-    if (f->file_id)
-        fprintf(out, "at_file%zu_fn_", f->file_id);
+    if (f->file->id)
+        fprintf(out, "at_file%zu_fn_", f->file->id);
     else
         fputs("at_fn_", out);
     fwrite(f->name.text, 1, f->name.length, out);
 }
 
+static void emit_type(FILE *out, const Structure *s)
+{
+    if (s) {
+        fprintf(out, "struct at_s%zu_", s->file->id);
+        name(out, "", s->name);
+    } else {
+        fputs("int64_t", out);
+    }
+}
+
 static void signature(FILE *out, const Function *f)
 {
-    fputs("static int64_t ", out);
+    fputs("static ", out);
+    emit_type(out, f->result.structure);
+    fputc(' ', out);
     function_name(out, f);
     fputc('(', out);
     if (!f->parameters)
         fputs("void", out);
-    for (Parameter *p = f->parameters; p; p = p->next) {
-        fputs("int64_t ", out);
+    for (Member *p = f->parameters; p; p = p->next) {
+        emit_type(out, p->type.structure);
+        fputc(' ', out);
         name(out, "at_var_", p->name);
         if (p->next)
             fputs(", ", out);
@@ -59,6 +72,27 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_expr(out, expr->operands.right);
         fputc(')', out);
         break;
+    case FIELD:
+        emit_expr(out, expr->operands.left);
+        name(out, ".at_field_", expr->token);
+        break;
+    case CONSTRUCT:
+        fputc('(', out);
+        emit_type(out, expr->type);
+        fputs("){", out);
+        if (!expr->construct.items)
+            fputc('0', out);
+        for (Expr *item = expr->construct.items; item; item = item->next_argument) {
+            if (item->label.text) {
+                name(out, ".at_field_", item->label);
+                fputs(" = ", out);
+            }
+            emit_expr(out, item);
+            if (item->next_argument)
+                fputs(", ", out);
+        }
+        fputc('}', out);
+        break;
     case CALL:
         function_name(out, expr->call.target);
         fputc('(', out);
@@ -79,7 +113,9 @@ static void emit_temporary(FILE *out, Expr *expr, size_t *counter, bool capture_
         return;
     emit_inputs(out, expr, counter);
     size_t id = ++*counter;
-    fprintf(out, "#line %zu\n    int64_t at_tmp_%zu = ", expr->token.line, id);
+    fprintf(out, "#line %zu\n    ", expr->token.line);
+    emit_type(out, expr->type);
+    fprintf(out, " at_tmp_%zu = ", id);
     expr->temporary = 0;
     emit_expr(out, expr);
     fputs(";\n", out);
@@ -95,8 +131,11 @@ static void emit_inputs(FILE *out, Expr *expr, size_t *counter) {
             emit_temporary(out, expr->operands.left, counter,
                            expr->operands.right->contains_assignment);
         emit_temporary(out, expr->operands.right, counter, false);
-    } else if (expr->kind == CALL) {
-        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument)
+    } else if (expr->kind == FIELD) {
+        emit_inputs(out, expr->operands.left, counter);
+    } else if (expr->kind == CALL || expr->kind == CONSTRUCT) {
+        Expr *first = expr->kind == CALL ? expr->call.arguments : expr->construct.items;
+        for (Expr *arg = first; arg; arg = arg->next_argument)
             emit_temporary(out, arg, counter, expr->contains_assignment);
     }
 }
@@ -108,7 +147,9 @@ static Expr *emit_statements(FILE *out, const Body *body, size_t *counter) {
     for (Statement *s = body->first; s != stop; s = s->next) {
         emit_inputs(out, s->expr, counter);
         if (s->name.text) {
-            fprintf(out, "#line %zu\n    %sint64_t ", s->name.line, s->writable ? "" : "const ");
+            fprintf(out, "#line %zu\n    %s", s->name.line, s->writable ? "" : "const ");
+            emit_type(out, s->expr->type);
+            fputc(' ', out);
             name(out, "at_var_", s->name);
             fputs(" = ", out);
         } else {
@@ -149,6 +190,19 @@ void emit_program(FILE *out, Program *program) {
     if (program->runtime_exit_check)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
     fputc('\n', out);
+    for (Structure *s = program->layouts; s; s = s->next_layout) {
+        source_file(out, s->file->path);
+        fprintf(out, "#line %zu\n", s->name.line);
+        emit_type(out, s);
+        fputs(" {\n", out);
+        for (Member *m = s->fields; m; m = m->next) {
+            fputs("    ", out);
+            emit_type(out, m->type.structure);
+            name(out, " at_field_", m->name);
+            fputs(";\n", out);
+        }
+        fputs("};\n", out);
+    }
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {

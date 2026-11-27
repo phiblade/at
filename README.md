@@ -39,7 +39,7 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions with positional `I64` parameters and an optional return annotation. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters and an optional return annotation. Parameters, locals, fields, and results can hold `I64` or a named struct by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be declared `~I64`. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -48,6 +48,24 @@ Expressions support decimal `I64` literals, parameters, locals, calls, parenthes
 A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
 
 In `main.at`, the final executable expression supplies the exit status. Ending the file's execution with a declaration or an empty body gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+
+## Use a struct by value
+
+```text
+struct Size:
+	width: I64
+	height: I64
+
+function makeSize(width: I64, height: I64): Size:
+	{width, height}
+
+function area(size: Size): I64:
+	size.width * size.height
+
+area(makeSize(6, 7))
+```
+
+This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields, which currently initialize to zero. A write to an integer field requires `~` on the containing storage and the field.
 
 ## Import a file
 
@@ -58,4 +76,4 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions available through `geo`. Imported files can contain functions and their own direct file imports. All files compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. Imported files can contain functions, structs, and their own direct file imports. All files compile into one C11 translation unit.
