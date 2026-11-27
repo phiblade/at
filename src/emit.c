@@ -87,6 +87,11 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case CONDITIONAL:
         abort(); /* Its branch result must already be in a temporary. */
+    case ADDRESS_OF:
+        fputs("(&", out);
+        emit_expr(out, expr->operands.right);
+        fputc(')', out);
+        break;
     case LOGICAL_NOT:
     case DEREFERENCE:
         fputs(expr->kind == DEREFERENCE ? "(*" : "(!", out);
@@ -198,7 +203,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result);
 
 static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
-    if (expr->kind == LITERAL || (expr->kind == NAME_REF && !capture_names))
+    if (expr->kind == LITERAL || (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
         return;
     expr->temporary = 0;
     emit_inputs(w, expr);
@@ -288,6 +293,11 @@ static void emit_compound_store(Writer *w, Expr *expr)
     expr->temporary = id;
 }
 
+static bool may_write(const Expr *expr)
+{
+    return expr->contains_assignment || expr->contains_call;
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
@@ -303,8 +313,11 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
                expr->kind == DEREFERENCE) {
         if (expr->operands.left)
-            emit_temporary(w, expr->operands.left, expr->operands.right->contains_assignment);
+            emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, false);
+    } else if (expr->kind == ADDRESS_OF) {
+        /* Prepare indices in place so the address refers to the original object. */
+        emit_inputs(w, expr->operands.right);
     } else if (expr->kind == FIELD) {
         emit_inputs(w, expr->operands.left);
     } else if (expr->kind == INDEX) {
@@ -319,8 +332,15 @@ static void emit_inputs(Writer *w, Expr *expr) {
             first = expr->construct.items;
         else
             first = expr->array.items;
+        Expr *last_write = NULL;
         for (Expr *arg = first; arg; arg = arg->next_argument)
-            emit_temporary(w, arg, expr->contains_assignment && !array_argument_decays(arg));
+            if (may_write(arg))
+                last_write = arg;
+        for (Expr *arg = first; arg; arg = arg->next_argument) {
+            if (arg == last_write)
+                last_write = NULL;
+            emit_temporary(w, arg, last_write && !array_argument_decays(arg));
+        }
     }
 }
 

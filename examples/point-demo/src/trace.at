@@ -1,0 +1,33 @@
+# Pack up to nine squared distances into an I64, two decimal digits per sample.
+function encode(samples: @I64, count: I64): I64:
+	if count <= 0 or count > 9:
+		-1
+	else:
+		code: ~I64 := 0
+		i: ~I64 := 0
+		while i < count and samples[i] >= 0 and samples[i] <= 99:
+			code *= 100
+			code += samples[i]
+			i += 1
+		code if i == count else -1
+
+# The least significant pair is the most recent sample. Count preserves leading zeros.
+function decodeNewestFirst(code: ~I64, newest: @~I64, count: I64): I64:
+	written: ~I64 := 0
+	if code >= 0 and count > 0:
+		do:
+			newest[written] = takeNewest(&code)
+			written += 1
+		while written < count
+	written
+
+function takeNewest(code: @~I64): I64:
+	sample: ~I64 := *code
+	sample %= 100
+	code[0] /= 100
+	sample
+
+# Last digit of the sum of the decimal digits.
+function checkDigit(code: I64): I64:
+	higher := checkDigit(code / 10) if code >= 10
+	(code % 10 + higher) % 10

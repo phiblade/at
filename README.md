@@ -15,6 +15,8 @@ meson test -C build
 
 Run `meson setup build` once per checkout. After editing the compiler, repeat the compile and test commands.
 
+The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
+
 ## Compile a program
 
 Save this program as `main.at`.
@@ -152,17 +154,19 @@ This returns `42`. Passing a named array to an `@T` parameter passes the address
 ## Write through a pointer
 
 ```text
-function bumpFirst(p: @~I64):
+function bump(p: @~I64):
 	p @= *p + 1
 
-numbers: ~I64[] := [41]
-bumpFirst(numbers)
-numbers[0]  # 42
+count: ~I64 := 41
+bump(&count)
+count  # 42
 ```
 
 `@~I64` keeps the pointer fixed and grants write access to its elements. `p @= value` stores into the first element and yields the stored value. Use `p[i] = value` or `p[i] += amount` to update an indexed element. A compound update evaluates the target and reads its old value before evaluating the right operand.
 
-A writable pointer can be passed to a function expecting `@I64`. Passing a read-only pointer or array to `bumpFirst` is a compile error.
+`&count` takes the address of the caller's variable. You can also take the address of a value parameter, a struct field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
+
+`&` preserves permissions. If `count` is declared with `count := 41`, its address has type `@I64` and calling `bump(&count)` is a compile error. A reader accepting `@I64` can use either kind of address.
 
 ## Use a struct by value
 

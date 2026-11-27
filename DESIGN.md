@@ -643,6 +643,8 @@ The current compiler supports positive-length, one-dimensional local arrays of `
 
 The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
 
+`&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `@~T` and read-only storage produces `@T`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
+
 A named array argument supplies its original storage. Passing writable storage to `@T` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
 
 Ordinary pointer arithmetic follows C: increments are measured in pointed-to elements, and pointer subtraction counts elements within the same array/allocation. There are no runtime checks.
@@ -665,7 +667,7 @@ Alignment, layout, valid storage, and C access rules remain the programmer's res
 
 @Void represents an opaque C object pointer. It has no dereferenceable value or known element stride. Any object pointer may convert to the corresponding opaque pointer while preserving permissions; converting back requires an explicit cast.
 
-Taking a temporary's address is allowed. The temporary lives to the end of the enclosing block, and follows at's read-only defaults:
+The design also permits taking a temporary's address. This form is planned. The temporary lives to the end of the enclosing block and follows At's read-only defaults.
 
 ```text
 inspect(&Point{3.0, 4.0})
@@ -834,4 +836,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
+
+The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

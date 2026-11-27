@@ -208,7 +208,68 @@ with TemporaryDirectory() as temp:
         stored := update(values, calls)
         stored + values[1] + calls[0] * 2
     """)
+    check("""
+        function bump(p: @~I64): p @= *p + 1
+        count: ~I64 := 40
+        alias := &count
+        bump(alias)
+        bump(&count)
+        count
+    """)
+    check("""
+        function set(p: @~Bool): p @= true
+        function change(flag: ~Bool): set(&flag); flag
+        function read(p: @Bool): *p
+        function original(flag: Bool): read(&flag)
+        flag := false
+        42 if change(flag) and not original(flag)
+    """)
+    check("""
+        import lib
+        struct Outer: box: ~lib.Box
+        function bump(p: @~I64): p[0] += 1
+        function update(p: @~Outer): bump(&(*p).box.n)
+        obj: ~Outer := {{41}}
+        update(&obj)
+        lib.read(&obj.box)
+    """)
+    check("""
+        function nextIndex(calls: @~I64): calls[0] += 1
+        function bump(p: @~I64): p @= *p + 1
+        function update(p: @~I64): bump(&p[0])
+        calls: ~I64 := 0
+        values: ~I64[] := [0, 40, 0]
+        update(&values[nextIndex(&calls)])
+        values[1] + calls
+    """)
+    # A later call can now mutate a named operand or initializer through its address.
+    check("""
+        struct Pair: a: I64; b: I64
+        function set(p: @~I64): p @= 1
+        function sum(a: I64, b: I64): a + b
+        n: ~I64 := 41
+        a := n + set(&n)
+        n = 41
+        b := sum(n, set(&n))
+        n = 41
+        c := [n, set(&n)]
+        n = 41
+        d := Pair{n, set(&n)}
+        42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42
+    """)
     for source, error in [
+        ("function f(p: @~I64): p @= 1\nn := 0; f(&n)", "requires writable storage"),
+        ("function f(p: @~I64): *p\nfunction g(n: I64): f(&n)", "requires writable storage"),
+        ("function f(p: @~I64): *p\na := [0]; f(&a[0])", "requires writable storage"),
+        ("function f(p: @~I64): *p\nfunction g(q: @I64): f(&q[0])", "requires writable storage"),
+        ("struct S: n: ~I64\ns := S{0}; p := &s.n; p @= 1", "requires writable storage"),
+        ("struct S: n: I64\ns: ~S := {0}; p := &s.n; p @= 1", "requires writable storage"),
+        ("a := [1]; p := &a[1]", "array index out of bounds"),
+        ("x := 1; p := &(x + 1)", "address of a temporary"),
+        ("struct S: n: I64\nfunction make(): S{1}\np := &make().n", "address of a temporary"),
+        ("p := &[1][0]", "address of a temporary"),
+        ("a := [1]; p := &a", "pointers to whole arrays"),
+        ("n := 1; p := &n; q := &p", "pointers to pointers"),
         ("function f(p: @~I64): p @= 1\na := [0]; f(a)", "requires writable storage"),
         ("function f(p: @~I64): p[0] += 1\nf([0])", "requires writable storage"),
         ("function f(p: @~I64): p @= 1\nfunction g(q: @I64): f(q)", "requires writable storage"),

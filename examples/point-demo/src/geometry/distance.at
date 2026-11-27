@@ -1,6 +1,10 @@
-import point.Point
+import point
 
-function distanceSquared(a: @Point, b: @Point): F64:
-	dx := a@.x - b@.x
-	dy := a@.y - b@.y
-	dx * dx + dy * dy
+function distanceSquared(a: @point.Point, b: @point.Point): I64:
+	delta := displacement(*a, *b)
+	squaredLength(..delta)
+
+function displacement(a: point.Point, b: point.Point): point.Offset:
+	{b.x - a.x, b.y - a.y}
+
+function squaredLength(x: I64, y: I64): x * x + y * y

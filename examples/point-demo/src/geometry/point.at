@@ -1,8 +1,12 @@
 # A coordinate write requires permission on both the Point and the field.
 struct Point:
-	x: ~F64 = 0.0
-	y: ~F64 = 0.0
+	x: ~I64
+	y: ~I64
 
-function translate(point: @~Point, dx: F64 = 0.0, dy: F64 = 0.0):
-	point@.x += dx
-	point@.y += dy
+struct Offset: dx: I64; dy: I64
+
+function translate(point: @~Point, step: Offset):
+	shift(&point[0].x, step.dx)
+	shift(&point[0].y, step.dy)
+
+function shift(axis: @~I64, amount: I64): axis @= *axis + amount

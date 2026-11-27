@@ -56,7 +56,7 @@ struct Structure {
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE } ExprKind;
+               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;

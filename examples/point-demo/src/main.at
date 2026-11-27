@@ -1,26 +1,37 @@
-import geometry as geo
+import geometry.point as geo,
+	geometry.distance,
+	trace
 
-struct Translation:
-	target: @~geo.Point
-	dx: F64
-	dy: F64
+origin: geo.Point := {}
+position: ~geo.Point := {y = 4, x = 3}
+start := position
+steps: geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
 
-origin: geo.Point := {0.0, 0.0}
-point: ~geo.Point := {x = 3.0, y = 4.0}
-snapshot := point
+# Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
+stepCount := 2
+sampleCount := stepCount + 1
+samples: ~I64[sampleCount] := [distance.distanceSquared(&origin, &position), 0, 0]
+i: ~I64 := 0
+for step in steps:
+	geo.translate(&position, step)
+	i += 1
+	samples[i] = distance.distanceSquared(&origin, &position)
 
-before := geo.distanceSquared(&origin, &point)
-translation: Translation := {&point, 1.0, 2.0}
-geo.translate(..translation)
-after := geo.distanceSquared(&origin, &point)
+# Read the saved trace in reverse and retrace the route.
+code := trace.encode(samples, sampleCount)
+newest: ~I64[] := samples
+written := trace.decodeNewestFirst(code, &newest[0], sampleCount)
+expected := [25, 52, 65]
+matches: ~Bool := true
+for j in 0 to sampleCount:
+	if samples[j] != expected[j] or newest[sampleCount - 1 - j] != samples[j]:
+		matches = false
 
-# An empty argument slot explicitly requests the dx default.
-geo.translate(&point,,1.0)
-finalDistance := geo.distanceSquared(&origin, &point)
+for j in stepCount - 1 to -1 by -1:
+	position.x -= steps[j].dx
+	position.y -= steps[j].dy
 
-# The snapshot is an independent, read-only value.
-assert(snapshot.x == 3.0 and snapshot.y == 4.0)
-assert(before == 25.0)
-assert(after == 52.0)
-assert(finalDistance == 65.0)
-0
+home := distance.distanceSquared(&position, &start) == 0
+traceOK := written == sampleCount and code == 255265 and trace.checkDigit(code) == 5
+emptyRejected := trace.encode(0, 0) == -1  # With zero samples, a null pointer is sufficient.
+not (home and matches and traceOK and emptyRejected)  # false gives exit status 0.

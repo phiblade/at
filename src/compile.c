@@ -283,10 +283,15 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    if (accept(p, '+') || accept(p, '-') || accept(p, '*')) {
-        if (t.kind != '*' && p->token.kind == TOK_INTEGER)
+    if (accept(p, '+') || accept(p, '-') || accept(p, '*') || accept(p, '&')) {
+        ExprKind kind = ARITHMETIC;
+        if (t.kind == '&')
+            kind = ADDRESS_OF;
+        else if (t.kind == '*')
+            kind = DEREFERENCE;
+        else if (p->token.kind == TOK_INTEGER)
             return integer(p, t.kind == '-');
-        Expr *expr = node(p, t.kind == '*' ? DEREFERENCE : ARITHMETIC, t);
+        Expr *expr = node(p, kind, t);
         expr->operands.right = operand(p, PREC_PRODUCT + 1, depth + 1);
         include_child(p, expr, expr->operands.right);
         return expr;
@@ -1088,6 +1093,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             resolve(p, scope, expr->operands.right, &i64_type);
         expr->type_source = expr->operands.left;
         break;
+    case ADDRESS_OF:
     case DEREFERENCE:
         resolve(p, scope, expr->operands.right, NULL);
         expr->type_source = expr->operands.right;
@@ -1151,6 +1157,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     return constant;
 }
 
+/* Field and array projections use their base's storage. Pointer indexing
+   and dereference designate the pointee even when the pointer was computed. */
+static bool has_storage(const Expr *expr)
+{
+    while (expr->kind == FIELD || expr->kind == INDEX) {
+        if (expr->kind == INDEX && expr->operands.left->type->pointee)
+            return true;
+        expr = expr->operands.left;
+    }
+    return expr->kind == NAME_REF || expr->kind == DEREFERENCE;
+}
+
 /* Follow type dependencies, then fill them in backwards. Keeping the pending
    chain on the nodes avoids C stack growth for long runs of locals or calls.
    A recursive return cycle with no type information keeps the original I64 default. */
@@ -1171,6 +1189,16 @@ static void infer_type(Parser *p, Expr *expr)
         if (expr->kind == ARRAY_LITERAL) {
             p->file = expr->file;
             type = array_type(p, type, expr->array.length, expr->token);
+        } else if (expr->kind == ADDRESS_OF) {
+            p->file = expr->file;
+            Expr *target = expr->operands.right;
+            if (!has_storage(target))
+                fail(p, expr->token, "taking the address of a temporary is not supported yet");
+            if (type->element)
+                fail(p, expr->token, "pointers to whole arrays are not supported yet");
+            if (type->pointee)
+                fail(p, expr->token, "pointers to pointers are not supported yet");
+            type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
         } else if (expr->kind == ITER_ELEMENT) {
             p->file = expr->file;
             if (!type->element)

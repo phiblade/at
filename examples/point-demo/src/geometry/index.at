@@ -1,3 +1,0 @@
-import point.Point
-import point.translate
-import distance.distanceSquared

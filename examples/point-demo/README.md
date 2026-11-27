@@ -1,22 +1,25 @@
 # Point demo
 
-A multi-file example of the [at language design](../../DESIGN.md). Compiling it requires planned features including directory barrel imports, structs, and pointers.
+The point starts at `(3, 4)`, walks to `(4, 6)` and `(4, 7)`, then follows the same steps home. Its squared distances from the origin are `25`, `52`, and `65`. The program packs those readings into `255265`, decodes them newest first into a separate array, and checks both arrays and the return trip.
 
-```text
-point-demo/
-  at.yml
-  src/
-    main.at
-    geometry/
-      index.at
-      point.at
-      distance.at
+## Run it
+
+Run these commands from the repository root after building the compiler.
+
+```sh
+./build/at examples/point-demo/src/main.at -o build/point-demo
+./build/point-demo
+echo $?  # 0 if all checks pass, 1 on a mismatch
 ```
 
-The manifest sets the source root to `src`, so `src/main.at` is the executable entry point. It imports the `geometry` barrel as `geo`. Inside `geometry`, `distance.at` explicitly imports `Point` from `point.at`.
+Meson builds and runs these same sources with `meson test -C build 'point demo'`. The standalone compiler takes the entry file directly. The manifest records the `src` root for planned project builds.
 
-The demo copies a writable point into a read-only snapshot, then moves the original through `@~Point`. The first call to `translate` spreads a `Translation` struct with `..`. The second uses an empty argument slot for the default horizontal offset.
+## Where to look
 
-Debug assertions check squared distances of `25`, `52`, and `65` and confirm that the snapshot stays at `(3, 4)`. The final expression sets exit status `0`.
-
-Release builds omit the assertions.
+| What to try | Source |
+| --- | --- |
+| Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
+| Walk an array by value, walk indices with `to` and `by`, and compare independent array copies. The final Boolean supplies the exit status. | [main.at](src/main.at) |
+| Compare writable coordinates with a read-only offset. `&point[0].x` takes a field's address, `*axis` reads the coordinate, and `@=` stores the updated value. | [point.at](src/geometry/point.at) |
+| Read points through `@Point`, pass and return structs by value, and spread a computed displacement into positional arguments with `..`. Both helpers are declared after their first calls. | [distance.at](src/geometry/distance.at) |
+| Pack and unpack with pre-test and post-test loops, integer arithmetic, and block and inline conditionals. `takeNewest(&code)` edits a value parameter's local copy. The recursive check digit uses the zero supplied by an omitted `else`. | [trace.at](src/trace.at) |

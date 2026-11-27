@@ -11,3 +11,6 @@ test('structs by value', python, args: [files('tests/structs.py'), at])
 test('conditions and comparisons', python, args: [files('tests/conditions.py'), at])
 test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('local arrays', python, args: [files('tests/arrays.py'), at])
+
+test('point demo', python,
+     args: [files('tests/point_demo.py'), at, files('examples/point-demo/src/main.at')])
