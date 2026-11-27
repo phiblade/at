@@ -590,7 +590,9 @@ for i in 10 to 0 by -1:
 
 `by` defaults to `1`. Start, stop, and step evaluate once, left to right, in the enclosing scope. A positive step visits values less than the stop. A negative step visits values greater than the stop. Iteration ends if the next value would go outside the integer type's range. A statically known zero step is a compile error. A runtime zero step reports an error and terminates the program before the first iteration, even for an empty range.
 
-Loop names are read-only by default. Array iteration copies elements unless an explicit reference type is requested:
+`for item in values` visits array elements in index order. The source expression evaluates once in the enclosing scope. A named array is read in place. A computed array supplies a value for the duration of the loop. Each iteration copies its element into a fresh read-only binding. Writes to later elements of a named array are visible when their turn comes.
+
+The design also allows an explicitly writable local copy or a reference to the element. Both forms are planned.
 
 ```text
 for item: ~I64 in values:
@@ -828,4 +830,4 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and by-value iteration. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. The [point demo](examples/point-demo/README.md) remains an integration target for directory barrels, floating point, field defaults, and pointers. Exception handling is planned.

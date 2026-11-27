@@ -97,10 +97,14 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_expr(out, expr->operands.left);
         name(out, ".at_field_", expr->token);
         break;
+    case ITER_ELEMENT:
     case INDEX:
         emit_expr(out, expr->operands.left);
         fputs(".items[", out);
-        emit_expr(out, expr->operands.right);
+        if (expr->kind == ITER_ELEMENT)
+            fputs("at_cursor", out);
+        else
+            emit_expr(out, expr->operands.right);
         fputc(']', out);
         break;
     case ARRAY_LITERAL:
@@ -286,14 +290,11 @@ static void emit_range_input(Writer *w, const char *declaration, Expr *expr)
     fputs(";\n", w->out);
 }
 
-static void emit_range(Writer *w, const Loop *loop)
+static void emit_range_header(Writer *w, const Loop *loop)
 {
-    const RangeLoop *range = loop->range;
+    const ForLoop *range = loop->iteration;
     FILE *out = w->out;
-    statement_line(w, loop->keyword);
-    fputs("{\n", out);
-    ++w->indent;
-    emit_range_input(w, "int64_t at_cursor = ", range->index.expr);
+    emit_range_input(w, "int64_t at_cursor = ", range->variable.expr);
     emit_range_input(w, "const int64_t at_stop = ", range->stop);
     emit_range_input(w, "const int64_t at_step = ", range->step);
     if (range->runtime_step_check) {
@@ -302,21 +303,58 @@ static void emit_range(Writer *w, const Loop *loop)
     }
     statement_line(w, loop->keyword);
     fputs("while (at_step > 0 ? at_cursor < at_stop : at_cursor > at_stop) {\n", out);
-    ++w->indent;
-    if (range->index.used) {
-        indent_line(w);
-        fputs("const int64_t ", out);
-        variable_name(out, range->index.local_id, range->index.name);
-        fputs(" = at_cursor;\n", out);
-    }
-    emit_statements(w, &loop->body, false);
-    statement_line(w, loop->keyword);
+}
+
+static void emit_range_advance(Writer *w, Token keyword)
+{
+    FILE *out = w->out;
+    statement_line(w, keyword);
     /* An unrepresentable successor has already passed any possible stop. */
     fputs("if ((at_cursor > 0 && at_step > INT64_MAX - at_cursor) ||\n", out);
     indent_line(w);
     fputs("    (at_cursor < 0 && at_step < INT64_MIN - at_cursor)) break;\n", out);
     indent_line(w);
     fputs("at_cursor += at_step;\n", out);
+}
+
+static void emit_for(Writer *w, const Loop *loop)
+{
+    const ForLoop *iteration = loop->iteration;
+    const Statement *variable = &iteration->variable;
+    FILE *out = w->out;
+    statement_line(w, loop->keyword);
+    fputs("{\n", out);
+    ++w->indent;
+    if (iteration->stop) {
+        emit_range_header(w, loop);
+    } else {
+        Expr *array = variable->expr->operands.left;
+        /* Keep named storage live and capture a computed array before the loop. */
+        emit_temporary(w, array, false);
+        statement_line(w, loop->keyword);
+        fputs("for (uint64_t at_cursor = 0; at_cursor < sizeof ", out);
+        emit_expr(out, array);
+        fputs(".items / sizeof ", out);
+        emit_expr(out, array);
+        fputs(".items[0]; ++at_cursor) {\n", out);
+    }
+    ++w->indent;
+    if (variable->used) {
+        indent_line(w);
+        fputs("const ", out);
+        emit_type(out, iteration->stop ? &i64_type : variable->expr->type);
+        fputc(' ', out);
+        variable_name(out, variable->local_id, variable->name);
+        fputs(" = ", out);
+        if (iteration->stop)
+            fputs("at_cursor", out);
+        else
+            emit_expr(out, variable->expr);
+        fputs(";\n", out);
+    }
+    emit_statements(w, &loop->body, false);
+    if (iteration->stop)
+        emit_range_advance(w, loop->keyword);
     --w->indent;
     indent_line(w);
     fputs("}\n", out);
@@ -327,8 +365,8 @@ static void emit_range(Writer *w, const Loop *loop)
 
 static void emit_loop(Writer *w, const Loop *loop)
 {
-    if (loop->range) {
-        emit_range(w, loop);
+    if (loop->iteration) {
+        emit_for(w, loop);
         return;
     }
     statement_line(w, loop->keyword);

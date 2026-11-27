@@ -115,18 +115,20 @@ This sums the even numbers from `2` through `12` and returns `42`. The stopping 
 
 The loop variable is a read-only `I64` scoped to the body. The header words `in`, `to`, and `by` remain available as ordinary names, so a bound can be written as `bounds.to`.
 
-## Index a local array
+## Index and iterate over a local array
 
 ```text
 values: ~I64[3] := [10, 20, 10]
 values[1] += 2
 total: ~I64 := 0
-for i in 0 to 3:
-	total += values[i]
+for value in values:
+	total += value
 total
 ```
 
-This program exits with `42`. Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
+This program exits with `42`. The loop visits elements in index order. Each iteration binds `value` to a read-only copy of the current element. A write to an upcoming element of `values` is visible when the loop reaches it. A computed array such as `[first(), second()]` is evaluated once before the loop starts.
+
+Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
 One-dimensional local arrays hold `I64`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
 

@@ -51,7 +51,7 @@ struct Structure {
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX } ExprKind;
+               ARRAY_LITERAL, INDEX, ITER_ELEMENT } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -109,16 +109,16 @@ typedef struct {
 } Body;
 
 typedef struct {
-    Statement index; /* Initialized from the start expression in the enclosing scope. */
-    Expr *stop;
+    Statement variable; /* Initializer is the range start or the current array element. */
+    Expr *stop; /* Present for integer ranges. */
     Expr *step;
     bool runtime_step_check;
-} RangeLoop;
+} ForLoop;
 
 typedef struct Loop {
     Token keyword;
     Expr *precondition; /* For do/while, the body's final expression supplies the test. */
-    RangeLoop *range;
+    ForLoop *iteration;
     Body body;
 } Loop;
 

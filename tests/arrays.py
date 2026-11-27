@@ -83,7 +83,64 @@ with TemporaryDirectory() as temp:
     check("a: ~I64[] := [20]; a[0] + (a[0] += 2)")
     check("a := [42] if false; 42 - a[0]")
     check("function runtimeLength(n: I64): n\na: I64[1 or runtimeLength(0)] := [42]; a[0]")
+    check("""
+        values: ~I64[] := [10, 20]
+        total: ~I64 := 0
+        for value in values:
+            if value == 10:
+                values[0] = 0
+                values[1] = 32
+            total += value
+        total
+    """)
+    check("""
+        struct Box: n: ~I64
+        function sum():
+            total: ~I64 := 0
+            for box in [makeBox(12), makeBox(30)]: total += box.n
+            total
+        function makeBox(n: I64): Box{n}
+        sum()
+    """)
+    check("""
+        function weight(flag: Bool): 21 if flag
+        to := [true, false]
+        total: ~I64 := 0
+        for to in to:
+            for i in 0 to 2: total += weight(to)
+        total
+    """)
+    check("""
+        n: ~I64 := 0
+        total: ~I64 := 0
+        for value in [n += 1, n += 1, n += 1]:
+            total += value
+        n * 12 + total
+    """)
+    check("""
+        values: ~I64[] := [10, 32]
+        take: ~Bool := true
+        total: ~I64 := 0
+        for v in (values if take else [0, 0]):
+            values[1] = 0
+            take = false
+            total += v
+        total
+    """)
+    check("""
+        n: ~I64 := 40
+        result := n + if true:
+            for unused in [n = 1, n += 1]: 0
+            n
+        result
+    """)
     for source, error in [
+        ("for x in 5: 0", "for iteration requires an array or an integer range"),
+        ("for x in [42]: x = 1", "assignment requires writable storage"),
+        ("struct Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",
+         "assignment requires writable storage"),
+        ("for x in [42]: x := 1", "duplicate local name"),
+        ("for x in [42]: x\nx", "unknown name"),
         ("a := [1, 2]; a[2]", "array index out of bounds"),
         ("a: ~I64[] := [1]; a[-1] = 2", "array index out of bounds"),
         ("n := 1; a: ~I64[] := [1]; a[n + 0] += 2", "array index out of bounds"),
