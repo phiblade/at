@@ -78,7 +78,7 @@ readback := *p
 
 q is a separate, read-only pointer value to writable integer storage. Changing p does not redirect q.
 
-A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. An ordinary assignment with `=` currently yields the assigned value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
+A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
 
 Use library operations to copy into existing structs or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
@@ -249,7 +249,7 @@ Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Intege
 
 C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
 
-Compound assignments such as +=, -=, *=, /=, %=, &=, |=, ^=, <<=, and >>= are supported. There are no ++ or -- operators.
+Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler currently implements the five arithmetic forms on writable `I64` storage. There are no `++` or `--` operators.
 
 Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 

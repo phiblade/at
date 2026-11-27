@@ -232,6 +232,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
     if (expr->kind == CONDITIONAL) {
         emit_conditional(w, expr);
     } else if (expr->kind == ASSIGN) {
+        /* Prepare the target first. The C assignment evaluates the lvalue once. */
+        emit_inputs(w, expr->operands.left);
         emit_inputs(w, expr->operands.right);
     } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT) {
         if (expr->operands.left)
@@ -281,9 +283,9 @@ static void emit_range(Writer *w, const Loop *loop)
     emit_statements(w, &loop->body, false);
     statement_line(w, loop->keyword);
     /* An unrepresentable successor has already passed any possible stop. */
-    fputs("if ((at_step > 0 && at_cursor > INT64_MAX - at_step) ||\n", out);
+    fputs("if ((at_cursor > 0 && at_step > INT64_MAX - at_cursor) ||\n", out);
     indent_line(w);
-    fputs("    (at_step < 0 && at_cursor < INT64_MIN - at_step)) break;\n", out);
+    fputs("    (at_cursor < 0 && at_step < INT64_MIN - at_cursor)) break;\n", out);
     indent_line(w);
     fputs("at_cursor += at_step;\n", out);
     --w->indent;

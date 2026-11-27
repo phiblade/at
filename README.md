@@ -45,7 +45,7 @@ Function bodies and the entry file execute statements in source order. `name := 
 
 Expressions support decimal `I64` literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
-A function's final statement must produce its result. A `:=` declaration has no value. An `=` assignment to a writable name yields the stored value and can end a function.
+A function's final statement must produce its result. A `:=` declaration has no value. Assignment to a writable name or field yields the stored value and can end a function. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
@@ -107,7 +107,7 @@ function digits(n: ~I64): I64:
 ```text
 total: ~I64 := 0
 for n in 2 to 14 by 2:
-	total = total + n
+	total += n
 total
 ```
 

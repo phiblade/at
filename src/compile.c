@@ -290,7 +290,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
 static int precedence(int op)
 {
     switch (op) {
-    case '=': return PREC_ASSIGN;
+    case '=': case TOK_COMPOUND_ASSIGN: return PREC_ASSIGN;
     case TOK_IF: return PREC_IF;
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
@@ -342,11 +342,11 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
                 fail(p, op, "chained comparisons require parentheses in this compiler");
             kind = COMPARE;
         }
-        if (op.kind == '=') {
+        if (level == PREC_ASSIGN) {
             if (left->contains_assignment || right->contains_assignment)
                 fail(p, op, "assignments cannot be nested");
             if (left->kind != NAME_REF && left->kind != FIELD)
-                fail(p, op, "expected a writable name on the left of '='");
+                fail(p, op, "expected a writable name or field on the left of an assignment");
             kind = ASSIGN;
         }
         Expr *expr = node(p, kind, op);
@@ -943,7 +943,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case ASSIGN:
         resolve(p, scope, expr->operands.left, NULL);
-        resolve(p, scope, expr->operands.right, NULL);
+        resolve(p, scope, expr->operands.right, expr->token.kind == TOK_COMPOUND_ASSIGN ? &i64_type : NULL);
         expr->type_source = expr->operands.left;
         break;
     case CONDITIONAL: {
@@ -1181,7 +1181,10 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, "assignment requires a scalar target");
                 if (!e->operands.left->writable)
                     fail(p, e->operands.left->token, "assignment requires writable storage");
-                check_type(p, e->operands.right->token, e->type, e->operands.right->type);
+                if (e->token.kind == TOK_COMPOUND_ASSIGN)
+                    check_type(p, e->token, e->type, &i64_type);
+                else
+                    check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
             if (e->kind == CONDITIONAL) {
                 if (retains_condition(e))

@@ -46,6 +46,10 @@ with TemporaryDirectory() as temp:
           "p: ~Pair := {1, 2}; copy := p; p.a = 40; p.a + copy.b + copy.a - 1")
     build("struct Box: pair: ~Pair\nstruct Pair: field: ~I64\n"
           "b: ~Box := {{1}}; copy := b; b.pair.field = 41; b.pair.field + copy.pair.field")
+    build("struct Box: pair: ~Pair\nstruct Pair: field: ~I64\n"
+          "b: ~Box := {{6}}; b.pair.field *= 7")
+    main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
+    assert main_c.count(".at_field_field") == 1, main_c
     build(size + "a := Size{width = 42}; b: Size := {}; a.width + a.height + b.width")
     build(size + "function choose(p: Size): first := p; first\n"
           "function forward(p: Size): choose(p)\nforward({42, 0}).width")
@@ -113,6 +117,10 @@ with TemporaryDirectory() as temp:
         ("s: ~Size := {1, 2}; s.width = 42", "assignment requires writable storage"),
         ("struct P: x: ~I64\np := P{1}; p.x = 2", "assignment requires writable storage"),
         ("struct P: x: ~I64\nP{1}.x = 2", "assignment requires writable storage"),
+        ("s: ~Size := {1, 2}; s.width += 2", "assignment requires writable storage"),
+        ("struct P: x: ~I64\np := P{1}; p.x -= 2", "assignment requires writable storage"),
+        ("s: ~Size := {1, 2}; s += 2; 0", "assignment requires a scalar target"),
+        ("n: ~I64 := 1; n *= Size{1, 2}", "expected type 'I64', got 'Size'"),
     ]:
         build(size + source, error)
     assert subprocess.run([root / "main"]).returncode == 42

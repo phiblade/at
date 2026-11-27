@@ -31,7 +31,7 @@ with TemporaryDirectory() as temp:
         struct Bounds: from: I64; to: I64; by: I64
         function sum(in: Bounds): I64:
             total: ~I64 := 0
-            for by in in.from to in.to by in.by: total = total + by
+            for by in in.from to in.to by in.by: total += by
             total
         42 if sum({2, 14, 2}) == 42 and sum({12, 0, -2}) == 42
     """)
