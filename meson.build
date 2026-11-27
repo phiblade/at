@@ -1,6 +1,6 @@
 project('at', 'c', default_options: ['c_std=c11', 'warning_level=3'])
 
-at = executable('at', 'src/main.c', 'src/compile.c', 'src/lexer.c', 'src/emit.c', 'src/source.c')
+at = executable('at', 'src/main.c', 'src/compile.c', 'src/lexer.c', 'src/emit.c', 'src/source.c', 'src/constant.c')
 
 test('driver help', at, args: ['--help'])
 python = find_program('python3')
@@ -9,3 +9,4 @@ test('standalone compilation', python,
 test('direct file imports', python, args: [files('tests/imports.py'), at])
 test('structs by value', python, args: [files('tests/structs.py'), at])
 test('conditions and comparisons', python, args: [files('tests/conditions.py'), at])
+test('integer range loops', python, args: [files('tests/ranges.py'), at])

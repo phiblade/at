@@ -16,6 +16,7 @@ typedef union {
     Expr expr;
     Conditional branch;
     Loop loop;
+    RangeLoop range;
     Statement statement;
     Function function;
     Member member;
@@ -73,6 +74,14 @@ static Token take(Parser *p)
 static bool accept(Parser *p, int kind)
 {
     if (p->token.kind != kind)
+        return false;
+    take(p);
+    return true;
+}
+
+static bool accept_word(Parser *p, const char *word)
+{
+    if (p->token.kind != TOK_NAME || !token_is(p->token, word))
         return false;
     take(p);
     return true;
@@ -403,7 +412,7 @@ static Loop *parse_loop(Parser *p, unsigned depth);
 
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
     Statement *s = append_statement(p, body);
-    if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO) {
+    if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO || p->token.kind == TOK_FOR) {
         s->loop = parse_loop(p, depth + 1);
         return;
     }
@@ -523,7 +532,24 @@ static Loop *parse_loop(Parser *p, unsigned depth)
     if (depth > MAX_DEPTH)
         fail(p, loop->keyword, "loop is too deeply nested");
     ptrdiff_t indent = (ptrdiff_t)strspn(loop->keyword.line_start, " \t");
-    if (loop->keyword.kind == TOK_WHILE) {
+    if (loop->keyword.kind == TOK_FOR) {
+        RangeLoop *range = loop->range = &allocate(p)->range;
+        range->index.name = expect(p, TOK_NAME, "expected a loop variable after 'for'");
+        if (!accept_word(p, "in"))
+            fail(p, p->token, "expected 'in' after loop variable");
+        range->index.expr = expression(p, 1, depth);
+        if (!accept_word(p, "to"))
+            fail(p, p->token, "expected 'to' after range start");
+        range->stop = expression(p, 1, depth);
+        if (accept_word(p, "by"))
+            range->step = expression(p, 1, depth);
+        else {
+            range->step = node(p, LITERAL, loop->keyword);
+            range->step->value = 1;
+        }
+        expect(p, ':', "expected ':' after for range");
+        parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
+    } else if (loop->keyword.kind == TOK_WHILE) {
         loop->precondition = expression(p, 1, depth);
         expect(p, ':', "expected ':' after while condition");
         parse_suite(p, &loop->body, indent, depth, "expected an indented while body");
@@ -545,6 +571,11 @@ static void include_body(Parser *p, Expr *parent, const Body *body)
 {
     for (Statement *s = body->first; s; s = s->next) {
         if (s->loop) {
+            if (s->loop->range) {
+                include_child(p, parent, s->loop->range->index.expr);
+                include_child(p, parent, s->loop->range->stop);
+                include_child(p, parent, s->loop->range->step);
+            }
             if (s->loop->precondition)
                 include_child(p, parent, s->loop->precondition);
             include_body(p, parent, &s->loop->body);
@@ -805,7 +836,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
     if (local) {
         local->used = true;
         expr->writable = local->writable;
-        expr->local_id = local->local_id;
+        expr->binding = local;
         expr->type = local->type.resolved;
         if (!local->type.name.text)
             expr->type_source = local->expr;
@@ -998,6 +1029,33 @@ static void infer_type(Parser *p, Expr *expr)
     }
 }
 
+static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
+{
+    Scope nested = {.parent = scope, .function = scope->function};
+    RangeLoop *range = loop->range;
+    if (range) {
+        resolve(p, scope, range->index.expr, &i64_type);
+        resolve(p, scope, range->stop, &i64_type);
+        resolve(p, scope, range->step, &i64_type);
+        int64_t step;
+        if (known_integer(range->step, &step)) {
+            if (step == 0)
+                fail(p, range->step->token, "range step must be nonzero");
+        } else {
+            range->runtime_step_check = true;
+            p->unit->program.runtime_step_check = true;
+        }
+        range->index.type = (TypeRef){.name = i64_type.name, .resolved = &i64_type};
+        range->index.local_id = ++p->next_local_id;
+        nested.locals = &range->index;
+    } else if (loop->precondition) {
+        resolve(p, scope, loop->precondition, &i64_type);
+    }
+    resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
+    if (range && !range->index.used)
+        source_warning(p->file->path, range->index.name, "unused loop variable");
+}
+
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result)
 {
     Expr *result = body_result(body);
@@ -1005,10 +1063,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
         if (s->loop) {
-            if (s->loop->precondition)
-                resolve(p, &scope, s->loop->precondition, &i64_type);
-            Scope nested = {.parent = &scope, .function = scope.function};
-            resolve_body(p, &s->loop->body, nested, &i64_type, !s->loop->precondition);
+            resolve_loop(p, &scope, s->loop);
             continue;
         }
         if (s->name.text) {
@@ -1024,6 +1079,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         if (yields)
             runtime_result = !constant;
         if (s->name.text) {
+            if (!s->writable)
+                s->integer_known = known_integer(s->expr, &s->integer_value);
             s->previous_binding = scope.locals;
             scope.locals = s;
         }

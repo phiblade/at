@@ -64,7 +64,7 @@ typedef struct Expr {
     struct Expr *next_argument;
     union {
         int64_t value;
-        size_t local_id;
+        struct Statement *binding; /* NULL for a parameter. */
         struct Conditional *branch;
         struct { TypeRef type; struct Expr *items; } construct;
         struct {
@@ -87,6 +87,8 @@ typedef struct Statement {
     bool used;
     TypeRef type;
     bool writable;
+    bool integer_known;
+    int64_t integer_value;
 } Statement;
 
 typedef struct {
@@ -94,9 +96,17 @@ typedef struct {
     Statement *last;
 } Body;
 
+typedef struct {
+    Statement index; /* Initialized from the start expression in the enclosing scope. */
+    Expr *stop;
+    Expr *step;
+    bool runtime_step_check;
+} RangeLoop;
+
 typedef struct Loop {
     Token keyword;
     Expr *precondition; /* For do/while, the body's final expression supplies the test. */
+    RangeLoop *range;
     Body body;
 } Loop;
 
@@ -155,9 +165,11 @@ typedef struct {
     Body entry;
     Structure *layouts; /* Dependencies precede their containing structs. */
     bool runtime_exit_check;
+    bool runtime_step_check;
 } Program;
 
 void emit_program(FILE *out, Program *program);
+bool known_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
 SourceFile *load_source(Program *program, char *path);
 SourceFile *find_input(const Program *program, const struct stat *info);

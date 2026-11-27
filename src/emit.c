@@ -71,7 +71,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             fprintf(out, "INT64_C(%" PRId64 ")", expr->value);
         break;
     case NAME_REF:
-        variable_name(out, expr->local_id, expr->token);
+        variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
         break;
     case CONDITIONAL:
         abort(); /* Its branch result must already be in a temporary. */
@@ -246,8 +246,60 @@ static void emit_inputs(Writer *w, Expr *expr) {
     }
 }
 
+static void emit_range_input(Writer *w, const char *declaration, Expr *expr)
+{
+    emit_inputs(w, expr);
+    statement_line(w, expr->token);
+    fputs(declaration, w->out);
+    emit_expr(w->out, expr);
+    fputs(";\n", w->out);
+}
+
+static void emit_range(Writer *w, const Loop *loop)
+{
+    const RangeLoop *range = loop->range;
+    FILE *out = w->out;
+    statement_line(w, loop->keyword);
+    fputs("{\n", out);
+    ++w->indent;
+    emit_range_input(w, "int64_t at_cursor = ", range->index.expr);
+    emit_range_input(w, "const int64_t at_stop = ", range->stop);
+    emit_range_input(w, "const int64_t at_step = ", range->step);
+    if (range->runtime_step_check) {
+        statement_line(w, range->step->token);
+        fputs("if (at_step == 0) at_zero_step(__FILE__, __LINE__);\n", out);
+    }
+    statement_line(w, loop->keyword);
+    fputs("while (at_step > 0 ? at_cursor < at_stop : at_cursor > at_stop) {\n", out);
+    ++w->indent;
+    if (range->index.used) {
+        indent_line(w);
+        fputs("const int64_t ", out);
+        variable_name(out, range->index.local_id, range->index.name);
+        fputs(" = at_cursor;\n", out);
+    }
+    emit_statements(w, &loop->body, false);
+    statement_line(w, loop->keyword);
+    /* An unrepresentable successor has already passed any possible stop. */
+    fputs("if ((at_step > 0 && at_cursor > INT64_MAX - at_step) ||\n", out);
+    indent_line(w);
+    fputs("    (at_step < 0 && at_cursor < INT64_MIN - at_step)) break;\n", out);
+    indent_line(w);
+    fputs("at_cursor += at_step;\n", out);
+    --w->indent;
+    indent_line(w);
+    fputs("}\n", out);
+    --w->indent;
+    indent_line(w);
+    fputs("}\n", out);
+}
+
 static void emit_loop(Writer *w, const Loop *loop)
 {
+    if (loop->range) {
+        emit_range(w, loop);
+        return;
+    }
     statement_line(w, loop->keyword);
     fputs("for (;;) {\n", w->out);
     ++w->indent;
@@ -322,8 +374,12 @@ static void emit_function(FILE *out, Function *f) {
 
 void emit_program(FILE *out, Program *program) {
     fputs("#include <stdint.h>\n#include <limits.h>\n", out);
-    if (program->runtime_exit_check)
+    if (program->runtime_exit_check || program->runtime_step_check)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
+    if (program->runtime_step_check)
+        fputs("\nstatic void at_zero_step(const char *file, int line)\n{\n"
+              "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"
+              "    exit(EXIT_FAILURE);\n}\n", out);
     fputc('\n', out);
     for (Structure *s = program->layouts; s; s = s->next_layout) {
         source_file(out, s->file->path);

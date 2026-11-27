@@ -78,6 +78,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_WHILE;
         else if (token_is(token, "do"))
             token.kind = TOK_DO;
+        else if (token_is(token, "for"))
+            token.kind = TOK_FOR;
         else if (token_is(token, "true"))
             token.kind = TOK_TRUE;
         else if (token_is(token, "false"))

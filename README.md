@@ -102,6 +102,19 @@ function digits(n: ~I64): I64:
 
 `digits(0)` returns `1` and `digits(420)` returns `3`. The binding `more` goes out of scope after each test.
 
+## Iterate over an integer range
+
+```text
+total: ~I64 := 0
+for n in 2 to 14 by 2:
+	total = total + n
+total
+```
+
+This sums the even numbers from `2` through `12` and returns `42`. The stopping bound is exclusive. The step defaults to `1`, and a negative step counts down. The start, stop, and step evaluate once, in that order. A known zero step is a compile error. A zero discovered at runtime reports the source location and exits before the first iteration.
+
+The loop variable is a read-only `I64` scoped to the body. The header words `in`, `to`, and `by` remain available as ordinary names, so a bound can be written as `bounds.to`.
+
 ## Use a struct by value
 
 ```text
