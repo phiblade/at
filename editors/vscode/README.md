@@ -22,7 +22,7 @@ mkdir -p build
 (cd editors/vscode && npx --yes @vscode/vsce@3.9.2 package --no-dependencies --skip-license -o ../../build)
 ```
 
-The filename includes the version from `editors/vscode/package.json`. Install the current version with `code --install-extension build/at-language-0.1.0.vsix`.
+Install the resulting package with `code --install-extension build/at-language-0.2.0.vsix`.
 
 ## Visual Studio on Windows
 
