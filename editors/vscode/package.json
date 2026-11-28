@@ -2,8 +2,9 @@
   "name": "at-language",
   "displayName": "At",
   "description": "Syntax highlighting for the At programming language.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "phiblade",
+  "icon": "phiblade.jpg",
   "repository": {
     "type": "git",
     "url": "https://github.com/phiblade/at.git",
@@ -11,7 +12,7 @@
   },
   "engines": { "vscode": "^1.70.0" },
   "categories": ["Programming Languages"],
-  "files": ["syntaxes/at.tmLanguage.json"],
+  "files": ["syntaxes/at.tmLanguage.json", "phiblade.jpg"],
   "contributes": {
     "languages": [
       { "id": "at", "aliases": ["At"], "extensions": [".at"] }
