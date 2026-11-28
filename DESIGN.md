@@ -321,14 +321,14 @@ Returning a fresh value may construct it directly in caller-provided storage, av
 
 Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
 
-Callable types use signatures without a body. Include parameter labels to make them available through the callable type:
+Callable type aliases list positional parameters and a result. The planned labeled form exposes parameter names for labeled calls.
 
 ```text
 type Operation = (I64, I64): I64
 type LabeledOperation = (left: I64, right: I64): I64
 ```
 
-Callable values, including callable fields, use ordinary call syntax.
+A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
 
 The compiler specializes unannotated parameters for the argument types used and checks the operations in each specialization. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
@@ -462,7 +462,7 @@ function exitCode(result: Status | I64) => I64:
 		Missing: 1
 ```
 
-A file-level `type Name = T` gives an existing type another name. The compiler accepts the same named types, pointers, and `|` alternatives used in function annotations. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
+A file-level `type Name = T` gives an existing type another name. The right-hand side can be a named type, a pointer, a `|` variant, or a positional callable signature. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
 
 In an `is` test or a `match` arm, a variant alias matches any of its alternatives. For example, `reply is Reply` accepts an integer or a `Status` ordinal and checks the ordinal against the range's keys. A matching arm can pass the tagged value to its lambda. To take the address of a narrowed variant with a different set of alternatives, bind the narrowed value to a local first.
 
@@ -780,7 +780,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - Foreign function declarations and opaque types.
-- Closures and captures are deferred. Current lambdas are plain function pointers.
+- General lambda expressions and captures are deferred. Named functions already supply callable values.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

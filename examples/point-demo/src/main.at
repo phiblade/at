@@ -23,11 +23,12 @@ sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~@~I64 := samples
 first: @I64 := sample
-sample @= distance.distanceSquared(&origin, &position)
+metric: distance.Metric := distance.squaredLength
+sample @= distance.measure(&origin, &position, metric)
 for step in steps:
 	geo.translate(&position, step)
 	sample += 1
-	sample @= distance.distanceSquared(&origin, &position)
+	sample @= distance.measure(&origin, &position, metric)
 
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, sample - first + 1}

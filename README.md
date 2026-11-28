@@ -53,6 +53,22 @@ A function's final statement must produce its result. A `:=` declaration has no 
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
+## Pass a function
+
+A callable type lists its positional parameter types and result. A named function supplies its address when used as a value.
+
+```text
+type Transform = (I64): I64
+
+function twice(f: Transform, x: I64) => I64: f(f(x))
+function increment(x: I64): x + 1
+
+step := increment
+twice(step, 40)  # 42
+```
+
+The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
+
 ## Choose a value with `if`
 
 ```text

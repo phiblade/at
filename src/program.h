@@ -26,6 +26,9 @@ typedef struct Type {
     RangeTable *keys;    /* Ordinals known to belong to this table. */
     RangeTable *table;   /* A range descriptor with a known shape. */
     Alternative *alternatives;
+    struct Type *call_result; /* Non-null for a function pointer. */
+    struct Member *parameters;
+    size_t callable_id;
     size_t variant_id;
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
     unsigned tag;
@@ -65,6 +68,8 @@ typedef struct TypeAlias {
     SourceFile *file;
     TypeRef target;
     Type *resolved;
+    bool callable;
+    struct Member *parameters, *pending_parameter;
     TypeRef *pending; /* Next dependency while resolving the declaration. */
     struct TypeAlias *parent, *next;
 } TypeAlias;
@@ -84,7 +89,7 @@ struct Structure {
     Structure *next;
 };
 
-typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
+typedef enum { LITERAL, NAME_REF, FUNCTION_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE } ExprKind;
 
@@ -115,6 +120,7 @@ typedef struct Expr {
     struct Expr *next_argument;
     union {
         int64_t value;
+        Function *function;
         struct {
             struct Statement *binding; /* NULL for a parameter. */
             struct Expr *unrefined; /* Original name whose storage a narrowed read uses. */
@@ -129,7 +135,7 @@ typedef struct Expr {
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct {
-            Token qualifier;
+            struct Expr *callee;
             Token spread; /* When present, arguments holds the one struct operand. */
             Function *target;
             struct Expr *arguments;
@@ -249,6 +255,10 @@ struct Function {
     struct Function *next;
 };
 
+static inline Member *call_parameters(const Expr *call) {
+    return call->call.target ? call->call.target->parameters : call->call.callee->type->parameters;
+}
+
 typedef struct Import {
     Token name;
     SourceFile *file;
@@ -278,6 +288,7 @@ typedef struct {
     Body entry;
     Type *layouts; /* By-value dependencies precede their containing aggregates. */
     Type *variants;
+    Type *callables; /* Dependency-first for C typedef declarations. */
     VariantConversion *conversions;
     Type *arrays;
     RangeTable *tables;

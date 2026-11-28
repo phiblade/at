@@ -24,6 +24,8 @@ static void emit_type(FILE *out, const Type *type)
             fputs("const ", out);
         emit_type(out, type->pointee);
         fputs(" *", out);
+    } else if (type->call_result) {
+        fprintf(out, "at_callable_%zu", type->callable_id);
     } else if (type->element) {
         fprintf(out, "struct at_array_%zu", type->array_id);
     } else if (type->record) {
@@ -169,6 +171,9 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputs("at_iter.items[at_cursor]", out);
         emit_payload(out, expr->type);
         break;
+    case FUNCTION_REF:
+        function_name(out, expr->function);
+        break;
     case NAME_REF:
         if (expr->unrefined)
             emit_narrowed(out, expr->unrefined, expr->type);
@@ -266,12 +271,15 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc('}', out);
         break;
     case CALL:
-        function_name(out, expr->call.target);
+        if (expr->call.target)
+            function_name(out, expr->call.target);
+        else
+            emit_expr(out, expr->call.callee);
         fputc('(', out);
         if (expr->call.spread.kind) {
             Expr *source = expr->call.arguments;
             /* emit_inputs has already captured any computed operand. */
-            Member *param = expr->call.target->parameters;
+            Member *param = call_parameters(expr);
             for (Member *field = source->type->record->fields; field; field = field->next) {
                 const char *end = begin_conversion(out, param->type.resolved, field->type.resolved);
                 emit_expr(out, source);
@@ -337,7 +345,8 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result);
 
 static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
-    if (expr->kind == LITERAL || (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
+    if (expr->kind == LITERAL || expr->kind == FUNCTION_REF ||
+        (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
         return;
     expr->temporary = 0;
     emit_inputs(w, expr);
@@ -637,6 +646,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
         for (Expr *arg = first; arg; arg = arg->next_argument)
             if (may_write(arg))
                 last_write = arg;
+        if (expr->kind == CALL && !expr->call.target)
+            emit_temporary(w, expr->call.callee, last_write != NULL);
         for (Expr *arg = first; arg; arg = arg->next_argument) {
             if (arg == last_write)
                 last_write = NULL;
@@ -880,6 +891,28 @@ static void emit_variant_conversion(FILE *out, const VariantConversion *c)
     fputs("    default: abort();\n    }\n}\n", out);
 }
 
+static void emit_callable_types(FILE *out, const Program *program)
+{
+    if (!program->callables) return;
+    /* A signature may mention an incomplete aggregate, including a struct
+       that stores this very callback. Its tag must have file scope in C. */
+    for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
+        emit_type(out, layout);
+        fputs(";\n", out);
+    }
+    for (Type *t = program->callables; t; t = t->next) {
+        fputs("typedef ", out);
+        emit_type(out, t->call_result);
+        fprintf(out, " (*at_callable_%zu)(", t->callable_id);
+        if (!t->parameters) fputs("void", out);
+        for (Member *m = t->parameters; m; m = m->next) {
+            emit_type(out, m->type.resolved);
+            if (m->next) fputs(", ", out);
+        }
+        fputs(");\n", out);
+    }
+}
+
 void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next)
         for (Expr *e = file->checks; e; e = e->next_check) {
@@ -900,6 +933,7 @@ void emit_program(FILE *out, Program *program) {
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"
               "    exit(EXIT_FAILURE);\n}\n", out);
     fputc('\n', out);
+    emit_callable_types(out, program);
     for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
         if (layout->custom_layout) {
             emit_variant_layout(out, layout);

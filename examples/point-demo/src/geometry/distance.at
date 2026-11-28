@@ -1,8 +1,13 @@
 import point
 
+type Metric = (I64, I64): I64
+
 function distanceSquared(a: @point.Point, b: @point.Point) => I64:
+	measure(a, b, squaredLength)
+
+function measure(a: @point.Point, b: @point.Point, metric: Metric) => I64:
 	delta := displacement(*a, *b)
-	squaredLength(..delta)
+	metric(..delta)
 
 function displacement(a: point.Point, b: point.Point) => point.Offset:
 	{b.x - a.x, b.y - a.y}

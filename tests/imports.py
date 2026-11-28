@@ -85,8 +85,8 @@ with TemporaryDirectory() as temp:
         ("import geometry, geometry", "import name already in use"),
         ("function geometry(): 1\nimport geometry", "import name already in use"),
         ("import geometry\nfunction geometry(): 1", "function name conflicts with an import"),
-        ("import geometry\ngeometry := 5\ngeometry.x(2)", "local has no callable members"),
-        ("import geometry as g\nfunction f(g: I64): g.x(2)", "parameter has no callable members"),
+        ("import geometry\ngeometry := 5\ngeometry.x(2)", "field access requires a struct"),
+        ("import geometry as g\nfunction f(g: I64): g.x(2)", "field access requires a struct"),
         ("import lib.left\nleft.ten()", "unknown function in imported file"),
         ("import main as m", "cannot import the entry file"),
     ]:

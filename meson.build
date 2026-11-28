@@ -12,6 +12,7 @@ test('conditions and comparisons', python, args: [files('tests/conditions.py'), 
 test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('range tables', python, args: [files('tests/tables.py'), at])
 test('explicit variants', python, args: [files('tests/variants.py'), at])
+test('function pointers', python, args: [files('tests/callables.py'), at])
 test('local arrays', python, args: [files('tests/arrays.py'), at])
 
 test('point demo', python,
