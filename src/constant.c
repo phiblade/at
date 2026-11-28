@@ -121,6 +121,18 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         }
         if (!calculate(expr->token.kind, left, right, value)) return false;
         return !range || (*value >= range->min && (*value < 0 || (uint64_t)*value <= range->max));
+    case BITWISE:
+        if (!range || (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant)) ||
+            !fold_integer(expr->operands.right, &right, require_constant))
+            return false;
+        switch (expr->token.kind) {
+        case '!': *value = ~right; break;
+        case '&': *value = left & right; break;
+        case '|': *value = left | right; break;
+        case '^': *value = left ^ right; break;
+        default: return false;
+        }
+        return range->min < 0 || fold_unsigned((uint64_t)*value, range, value);
     case LOGICAL_NOT:
         if (!fold_integer(expr->operands.right, &right, require_constant))
             return false;

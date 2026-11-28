@@ -26,6 +26,48 @@ with TemporaryDirectory() as temp:
             return result.stderr
 
     check("""
+        function hasAll(flags: U32, mask: U32) => Bool: (flags & mask) == mask
+        function clearFlags(flags: U32, mask: U32) => U32: flags & !mask
+        function forward(): !byteValue()
+        function byteValue() => U8: 0
+        size := !U8(253)
+        bytes: U8[size] := [5, 10]
+        combined := bytes[0] | bytes[1]
+        flipped := combined ^ 1
+        restored := 1 ^ flipped
+        chosen := !(combined if true else restored)
+        mixed := U16(256) | bytes[0]
+        high := U64(9223372036854775808)
+        top := (high | 3) ^ 1
+        types := combined is U8 and flipped is U8 and restored is U8 and chosen is U8 and mixed is U16
+        masks := restored == 15 and mixed == 261 and top == 9223372036854775810
+        widths := chosen == 240 and forward() == 255 and !I8(0) == -1 and !U64(0) == 18446744073709551615
+        precedence := (1 | 2 ^ 3 & 1) == 3 and (2 & 1 + 1) == 2 and not 2 & 1
+        42 if types and masks and widths and precedence and hasAll(clearFlags(15, 3), 12)
+    """)
+    check("""
+        struct Device: flags: ~U8
+        function slot(calls: @~I64): calls@ += 1; calls@ - 1
+        function mask(devices: @~Device) => U8: devices[0].flags = 99; 5
+        function toggle(p: @~U8) => U8: p@ ^= 1
+        devices: ~Device[] := [{3}]
+        calls: ~I64 := 0
+        saved := devices[slot(&calls)].flags ^= mask(devices)
+        flags := &devices[0].flags
+        setBits := flags@ |= 9
+        clearBits := @flags &= !1
+        once := toggle(flags)
+        twice := toggle(flags)
+        42 if calls == 1 and saved == 6 and setBits == 15 and clearBits == 14 and once == 15 and twice == 14
+    """)
+    for source in ('!true', '!(true if true else false)', '!3.5', '1 ^ false', '1 | 3.5', 'a := 1; &a & 1',
+                   'n: ~I64 := 0; n ^= true', 'n: ~Double := 0.0; n &= 2.0',
+                   'n: I64 | Bool := 0; !n', 'flags := 5; flags & 1 == 1'):
+        check(source, error="bitwise operator requires integer operands")
+    check('flags: U8 := 42; flags |= 1', error="assignment requires writable storage")
+    check('n: I64 := 1; flags: ~U8 := 0; flags &= n', error="expected type 'U8'")
+
+    check("""
         function portOrDefault(port: I64) => I64:
             if port < 1:
                 8080

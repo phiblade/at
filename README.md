@@ -56,6 +56,15 @@ Function bodies and the entry file execute statements in source order. `name := 
 
 Expressions support decimal integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
+Integer masks use `&` (AND), `|` (OR), `^` (XOR), and prefix `!` (complement). Complement keeps the operand's width, so `!U8(0)` gives `255`. Bitwise operators follow C precedence. Parenthesize a mask test as in `(flags & mask) == mask`.
+
+```text
+flags: ~U8 := 0
+flags |= 3          # Set bits 0 and 1.
+flags ^= 1          # Toggle bit 0 off.
+flags &= !U8(2)     # Clear bit 1.
+```
+
 Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
 At supports signed and unsigned integers of 8, 16, 32, and 64 bits. A declaration such as `n: U64 := 18446744073709551615` accepts the full unsigned 64-bit range. In a C binding, `U32` maps to `uint32_t` and `CUInt` maps to `unsigned int`. These have distinct At type identities, even on targets where their widths agree.

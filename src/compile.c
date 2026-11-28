@@ -401,7 +401,8 @@ static Expr *primary(Parser *p, unsigned depth)
     fail(p, t, "expected an expression");
 }
 
-enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT,
+enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_BIT_OR, PREC_BIT_XOR, PREC_BIT_AND,
+       PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT,
        PREC_POSTFIX, PREC_PREFIX_DEREF };
 
 static Expr *dereference(Parser *p, Token op, Expr *pointer)
@@ -423,10 +424,12 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    if (accept(p, '+') || accept(p, '-') || accept(p, '&')) {
+    if (accept(p, '+') || accept(p, '-') || accept(p, '&') || accept(p, '!')) {
         ExprKind kind = ARITHMETIC;
         if (t.kind == '&')
             kind = ADDRESS_OF;
+        else if (t.kind == '!')
+            kind = BITWISE;
         else if (p->token.kind == TOK_INTEGER || p->token.kind == TOK_DECIMAL)
             return number_literal(p, t.kind == '-');
         Expr *expr = node(p, kind, t);
@@ -482,6 +485,9 @@ static int precedence(int op)
     case TOK_IF: return PREC_IF;
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
+    case '|': return PREC_BIT_OR;
+    case '^': return PREC_BIT_XOR;
+    case '&': return PREC_BIT_AND;
     case TOK_EQ: case TOK_NE: return PREC_EQUALITY;
     case '<': case '>': case TOK_LE: case TOK_GE: case TOK_IS: return PREC_RELATION;
     case '+': case '-': return PREC_SUM;
@@ -542,6 +548,8 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
             continue;
         }
         ExprKind kind = ARITHMETIC;
+        if (level >= PREC_BIT_OR && level <= PREC_BIT_AND)
+            kind = BITWISE;
         if (level == PREC_EQUALITY || level == PREC_RELATION) {
             if (ungrouped_comparison(left) || ungrouped_comparison(right))
                 fail(p, op, "chained comparisons require parentheses in this compiler");
@@ -1695,6 +1703,27 @@ static bool integer_type(const Type *type)
     return type == &i64_type || type == &u8_type || (native_info(type) && !is_float(type));
 }
 
+static bool bitwise_assignment(Token op)
+{
+    return op.kind == TOK_COMPOUND_ASSIGN && strchr("&|^", *op.text);
+}
+
+static void require_bitwise_integer(Parser *p, const Expr *operand)
+{
+    if (!integer_type(operand->type) && !is_ordinal(operand->type))
+        fail(p, operand->token, "bitwise operator requires integer operands");
+}
+
+static Type *assignment_context(Parser *p, const Expr *assignment)
+{
+    const Expr *target = assignment->operands.left;
+    if (bitwise_assignment(assignment->token)) {
+        require_bitwise_integer(p, target);
+        return target->type;
+    }
+    return assignment->token.kind == TOK_COMPOUND_ASSIGN && !native_info(target->type) ? &i64_type : target->type;
+}
+
 /* A value binding wins over a type name in call position. */
 static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type **cast_type)
 {
@@ -2089,16 +2118,20 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         constant = resolve(p, scope, expr->operands.right, &i64_type);
         break;
     case COMPARE:
+    case BITWISE:
     case ARITHMETIC: {
         Expr *left_operand = expr->operands.left, *right_operand = expr->operands.right;
-        mark_scalar_operand(left_operand);
-        mark_scalar_operand(right_operand);
+        if (expr->kind != BITWISE) {
+            mark_scalar_operand(left_operand);
+            mark_scalar_operand(right_operand);
+        }
         Type *context = expr->kind == ARITHMETIC && native_info(expected) ? expected : NULL;
+        if (expr->kind == BITWISE && integer_type(expected)) context = expected;
         bool left = !left_operand || resolve(p, scope, left_operand,
             left_operand->kind == REAL_LITERAL || decimal_integer(left_operand) ? context : NULL);
         bool right = resolve(p, scope, right_operand,
             right_operand->kind == REAL_LITERAL || decimal_integer(right_operand) ? context : NULL);
-        if (expr->kind == ARITHMETIC) {
+        if (expr->kind != COMPARE) {
             expr->type_source = left_operand ? left_operand : right_operand;
             expr->second_type_source = left_operand ? right_operand : NULL;
         } else {
@@ -2170,8 +2203,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             defer_inputs(p, expr, scope);
             break;
         }
-        Type *context = expr->token.kind == TOK_COMPOUND_ASSIGN && !native_info(target->type) ? &i64_type : target->type;
-        resolve(p, scope, expr->operands.right, context);
+        resolve(p, scope, expr->operands.right, assignment_context(p, expr));
         break;
     }
     case CONDITIONAL: {
@@ -2440,7 +2472,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = checked_callable(p, expr->call.callee)->call_result;
     } else if (expr->kind == NAME_REF && expr->tested) {
         type = refined_type(p, expr, type);
-    } else if (expr->kind == ARITHMETIC) {
+    } else if (expr->kind == ARITHMETIC || expr->kind == BITWISE) {
         type = arithmetic_type(p, expr);
     } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
         type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
@@ -2958,6 +2990,18 @@ static Type *arithmetic_type(Parser *p, const Expr *expr)
 {
     Expr *right = expr->operands.right;
     Expr *left = expr->operands.left;
+    if (expr->kind == BITWISE) {
+        require_bitwise_integer(p, right);
+        if (!left) return is_ordinal(right->type) ? &i64_type : right->type;
+        require_bitwise_integer(p, left);
+        /* Byte and C int arithmetic can promote to I64. Masks keep the
+           operand width, including when the other operand is a literal. */
+        Type *a = left->type, *b = right->type;
+        if (a == b) return is_ordinal(a) ? &i64_type : a;
+        if ((a == &u8_type || a == &c_int_type) && adapt_literal(right, a)) return a;
+        if ((b == &u8_type || b == &c_int_type) && adapt_literal(left, b)) return b;
+        return numeric_type(p, left, right);
+    }
     if (!left) {
         if (native_info(right->type)) return right->type;
         check_type(p, right->token, &i64_type, right->type);
@@ -3222,9 +3266,7 @@ static bool check_files(Parser *p) {
             checked_callable(p, e->call.callee);
             resolve_arguments(p, input->scope, e);
         } else {
-            Type *target = e->type_source->type;
-            resolve(p, input->scope, e->operands.right,
-                    e->token.kind == TOK_COMPOUND_ASSIGN && !native_info(target) ? &i64_type : target);
+            resolve(p, input->scope, e->operands.right, assignment_context(p, e));
         }
     }
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
@@ -3282,7 +3324,9 @@ static bool check_files(Parser *p) {
                 if (e->token.kind == TOK_COMPOUND_ASSIGN) {
                     if (e->type->alternatives)
                         fail(p, e->token, "compound assignment requires a numeric or pointer target");
-                    if (native_info(e->type)) {
+                    if (bitwise_assignment(e->token)) {
+                        require_bitwise_integer(p, e->operands.right);
+                    } else if (native_info(e->type)) {
                         if (is_float(e->type) && *e->token.text == '%')
                             fail(p, e->token, "remainder requires integers");
                     } else if (!e->type->pointee)

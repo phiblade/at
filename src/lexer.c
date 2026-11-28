@@ -60,7 +60,7 @@ Token next_token(Lexer *lexer)
     } else if (*s == '.' && s[1] == '.') {
         s += 2;
         token.kind = TOK_SPREAD;
-    } else if (s[1] == '=' && strchr("=!<>+-*/%", *s)) {
+    } else if (s[1] == '=' && strchr("=!<>+-*/%&|^", *s)) {
         switch (*s) {
         case '=': token.kind = TOK_EQ; break;
         case '!': token.kind = TOK_NE; break;

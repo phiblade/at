@@ -269,9 +269,9 @@ Floating-point conversions such as `F64(integer)` are planned. Signed integer ov
 
 For two different fixed-width integer operands, arithmetic uses the operand type that can represent both ranges. For example, adding a `U16` to a `U32` produces a `U32`. If neither operand type covers the other, the compiler uses `I64` when both ranges fit. Mixing a signed value with a `U64` value requires an explicit conversion. An in-range decimal literal can take its peer's type.
 
-C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
+`&`, `^`, and `|` compute integer AND, XOR, and OR. Prefix `!` complements every bit at the operand's width. For example, `!U8(0)` produces `U8(255)`. Two operands of the same integer type preserve that type. Mixed widths use the arithmetic conversion rules, and an ordinal contributes its `I64` value. Logical negation is `not`. Prefix `&` takes an address and `~` qualifies writable storage.
 
-Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler implements arithmetic compound assignments on writable native numeric storage and fixed-width integers other than `U8`. Remainder requires integer operands. There are no `++` or `--` operators.
+Compound assignments evaluate the target once and yield the stored result. `&=`, `|=`, and `^=` accept writable integer storage, including `U8`. The compiler implements arithmetic compound assignments on writable native numeric storage and fixed-width integers other than `U8`. Remainder requires integer operands. Shifts and their compound assignments are planned.
 
 Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 
@@ -279,7 +279,7 @@ Conditions use C-style truthiness. Zero and null are false, and nonzero values a
 
 `and` and `or` short-circuit and return the selected operand, as in Python. `not` produces `Bool`. Different possible operand-result types can form a tagged variant.
 
-C arithmetic and bitwise precedence and Python-style logical precedence are the baseline for the operator table.
+Comparisons bind more tightly than bitwise AND, followed by XOR and OR. All three bind more tightly than logical `not`, `and`, and `or`. Write `(flags & mask) == mask` to test that every selected bit is set.
 
 ## Compile-time evaluation
 

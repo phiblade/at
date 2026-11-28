@@ -61,14 +61,18 @@ for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 separateBuffers := first != sample
 reverse: ~@I64 := sample + sampleCount
 last := trace.last(view)
-matches: ~Bool := last != 0 and @last == $LastTurn and newest[0] == @last
+forwardOK := U8(1)
+reverseOK := U8(2)
+verified: ~U8 := forwardOK
+if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
 for reading: @I64 in samples:
 	reverse -= 1
 	if @reverse != @reading:
-		matches = false
+		verified &= !reverseOK
 
 for k, distance in Checkpoint:
-	if samples[k] != distance: matches = false
+	if samples[k] != distance: verified &= !forwardOK
+matches := verified == (forwardOK | reverseOK)
 
 # Turn each step around in place, then take the steps in reverse order.
 for step: @~geo.Offset in steps:

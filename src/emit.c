@@ -164,12 +164,13 @@ static void emit_narrowed(FILE *out, const Expr *subject, Type *type)
 
 static void operand_cast(FILE *out, const Expr *operation, const Expr *operand)
 {
-    bool arithmetic = operation->kind == ARITHMETIC;
+    bool arithmetic = operation->kind == ARITHMETIC || operation->kind == BITWISE;
     if ((operation->i64_operands || (arithmetic && operation->type == &i64_type)) && native_info(operand->type)) {
         fputs("(int64_t)", out);
     } else if (arithmetic || operation->token.kind == TOK_COMPOUND_ASSIGN) {
         const NativeType *n = native_info(operation->type);
-        if (n && n->minimum && n->minimum[0] == '0') fputs("(uintmax_t)", out);
+        if (operation->type == &u8_type || (n && n->minimum && n->minimum[0] == '0'))
+            fputs("(uintmax_t)", out);
     }
 }
 
@@ -247,15 +248,20 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case ASSIGN:
     case COMPARE:
+    case BITWISE:
     case ARITHMETIC:
-        if (expr->kind == ARITHMETIC && native_info(expr->type))
-            fprintf(out, "(%s)", native_info(expr->type)->c_name);
+        if (expr->kind == BITWISE || (expr->kind == ARITHMETIC && native_info(expr->type))) {
+            fputc('(', out);
+            emit_type(out, expr->type);
+            fputc(')', out);
+        }
         fputc('(', out);
         if (expr->operands.left) {
             if (expr->kind != ASSIGN) operand_cast(out, expr, expr->operands.left);
             emit_expr(out, expr->operands.left);
         }
-        name(out, " ", expr->token);
+        if (expr->kind == BITWISE && expr->token.kind == '!') fputc('~', out);
+        else name(out, " ", expr->token);
         fputc(' ', out);
         operand_cast(out, expr, expr->operands.right);
         emit_value(out, expr->operands.right);
@@ -673,7 +679,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
             emit_compound_store(w, expr);
         else
             emit_inputs(w, expr->operands.right);
-    } else if (expr->kind == ARITHMETIC || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
+    } else if (expr->kind == ARITHMETIC || expr->kind == BITWISE || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
                expr->kind == DEREFERENCE) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
