@@ -17,6 +17,8 @@ Type u8_type = {.name = {.text = "U8", .length = 2}};
 Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER, .depth = 1};
 
 typedef struct Scope {
+    Expr *condition; /* Entering this scope establishes the condition's truth value. */
+    bool condition_true;
     const struct Scope *parent;
     Function *function;
     Statement *locals;
@@ -213,6 +215,7 @@ static Expr *integer(Parser *p, bool negative)
 }
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
+static TypeRef parse_single_type(Parser *p);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
 
@@ -399,11 +402,16 @@ static int precedence(int op)
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
     case TOK_EQ: case TOK_NE: return PREC_EQUALITY;
-    case '<': case '>': case TOK_LE: case TOK_GE: return PREC_RELATION;
+    case '<': case '>': case TOK_LE: case TOK_GE: case TOK_IS: return PREC_RELATION;
     case '+': case '-': return PREC_SUM;
     case '*': case '/': case '%': return PREC_PRODUCT;
     default: return 0;
     }
+}
+
+static bool ungrouped_comparison(const Expr *expr)
+{
+    return !expr->grouped && (expr->kind == COMPARE || expr->kind == TYPE_TEST);
 }
 
 static Expr *expression(Parser *p, int minimum, unsigned depth)
@@ -430,6 +438,18 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
             left = expr;
             continue;
         }
+        if (op.kind == TOK_IS) {
+            if (ungrouped_comparison(left))
+                fail(p, op, "chained comparisons require parentheses in this compiler");
+            Expr *test = node(p, TYPE_TEST, op);
+            Expr *pattern = node(p, TYPE_PATTERN, p->token);
+            pattern->pattern = parse_single_type(p);
+            test->operands.left = left;
+            test->operands.right = pattern;
+            include_child(p, test, left);
+            left = test;
+            continue;
+        }
         Expr *right = expression(p, level + 1, depth + 1);
         if (op.kind == TOK_AND || op.kind == TOK_OR) {
             Expr *expr = conditional(p, op);
@@ -442,7 +462,7 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         }
         ExprKind kind = ARITHMETIC;
         if (level == PREC_EQUALITY || level == PREC_RELATION) {
-            if ((left->kind == COMPARE && !left->grouped) || (right->kind == COMPARE && !right->grouped))
+            if (ungrouped_comparison(left) || ungrouped_comparison(right))
                 fail(p, op, "chained comparisons require parentheses in this compiler");
             kind = COMPARE;
         }
@@ -1385,6 +1405,34 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
     expr->type = param->type.resolved;
 }
 
+/* Facts belong to a control-flow path. Match the binding as well as its
+   spelling so shadowing and deferred stores use the right declaration. */
+static bool refine_name(Expr *name, Expr *condition, bool truth)
+{
+    if (condition->kind == LOGICAL_NOT)
+        return refine_name(name, condition->operands.right, !truth);
+    if (condition->kind == CONDITIONAL && condition->token.kind == (truth ? TOK_AND : TOK_OR))
+        return refine_name(name, body_result(&condition->branch->yes), truth) ||
+               refine_name(name, condition->branch->condition, truth);
+    if (condition->kind != TYPE_TEST) return false;
+
+    Expr *subject = condition->operands.left;
+    if (subject->kind != NAME_REF || subject->binding != name->binding ||
+        !same_name(subject->token, name->token))
+        return false;
+    name->unrefined = subject->unrefined ? subject->unrefined : subject;
+    Type *tested = condition->operands.right->type;
+    if (truth && tested != &ordinal_type && tested != &range_type) {
+        name->type = tested;
+        name->type_source = NULL;
+    } else {
+        name->type_source = subject;
+        name->tested = tested;
+        name->matched = truth;
+    }
+    return true;
+}
+
 static Function *call_target(Parser *p, const Scope *scope, Expr *expr)
 {
     Token qualifier = expr->call.qualifier;
@@ -1600,6 +1648,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case TEXT_LITERAL:
         break;
+    case TYPE_TEST: {
+        Expr *pattern = expr->operands.right;
+        resolve_storage_type(p, &pattern->pattern);
+        pattern->type = pattern->pattern.resolved;
+        resolve(p, scope, expr->operands.left, NULL);
+        expr->type = &bool_type;
+        break;
+    }
     case TYPE_PATTERN: case TABLE_REF:
         abort(); /* Created by resolution or handled as a pattern. */
     case LITERAL:
@@ -1630,6 +1686,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case NAME_REF:
         resolve_name(p, scope, expr);
+        if (expr->kind == NAME_REF && !expr->writable)
+            for (const Scope *s = scope; s; s = s->parent)
+                if (s->condition && refine_name(expr, s->condition, s->condition_true))
+                    break;
         constant = expr->kind == LITERAL;
         break;
     case ARRAY_LITERAL: {
@@ -1697,9 +1757,13 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (condition_context && condition_context->alternatives)
             condition_context = NULL;
         resolve(p, scope, branch->condition, condition_context);
+        nested.condition = branch->condition;
+        nested.condition_true = expr->token.kind != TOK_OR;
         resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
-        if (branch->no.first)
+        if (branch->no.first) {
+            nested.condition_true = false;
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
+        }
         if (!expr->discarded) {
             /* A computed array retains its value until the pointer conversion. */
             if (branch->scalar_operand || !expected) {
@@ -1736,6 +1800,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             if (arm->guard)
                 resolve(p, scope, arm->guard, &i64_type);
             Scope arm_scope = arm->lambda ? (Scope){0} : nested;
+            if (!arm->lambda) {
+                arm_scope.condition = arm->guard;
+                arm_scope.condition_true = true;
+            }
             if (arm->parameter) {
                 Statement *param = arm->parameter;
                 resolve_storage_type(p, &param->type);
@@ -1861,6 +1929,27 @@ static void collect_sources(Parser *p, BranchTypes *types, Expr *expr)
         add_branch_type(p, types, source->type, expr->token);
 }
 
+static bool covers_type(const Type *pattern, const Type *type)
+{
+    return pattern == type || (pattern == &ordinal_type && is_ordinal(type)) ||
+           (pattern == &range_type && is_table(type));
+}
+
+/* Keep a more specific type when a general ordinal or range pattern succeeds.
+   On failure a partial ordinal range can leave other keys under the same tag. */
+static Type *refined_type(Type *source, Type *tested, bool matched)
+{
+    if (!source->alternatives) return source;
+    Type *fallback = matched ? tested : source;
+    Type *remaining = NULL;
+    for (Alternative *a = source->alternatives; a; a = a->next) {
+        if (covers_type(tested, a->type) != matched) continue;
+        if (remaining) return fallback;
+        remaining = a->type;
+    }
+    return remaining ? remaining : fallback;
+}
+
 static Type *evaluate_type(Parser *p, Expr *expr)
 {
     p->file = expr->file;
@@ -1872,7 +1961,9 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     Type *type = expr->type_source->type;
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
         return NULL;
-    if (expr->kind == ARITHMETIC) {
+    if (expr->kind == NAME_REF && expr->tested) {
+        type = refined_type(type, expr->tested, expr->matched);
+    } else if (expr->kind == ARITHMETIC) {
         type = additive_type(p, expr);
     } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
         type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
@@ -1958,6 +2049,7 @@ static Type *forwarded_result(Parser *p, Inference *first, Inference *after)
 {
     for (Inference *f = first; f != after; f = f->next) {
         Expr *e = f->expr;
+        if (e->kind == NAME_REF && e->tested) return NULL;
         if (!infers_branch_type(e) && e->kind != CALL && e->kind != NAME_REF && e->kind != ASSIGN)
             return NULL;
     }
@@ -2114,6 +2206,8 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
         }
     } else if (loop->precondition) {
         resolve(p, scope, loop->precondition, &i64_type);
+        nested.condition = loop->precondition;
+        nested.condition_true = true;
     }
     resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
     if (iteration && !token_is(iteration->variable.name, "_"))
@@ -2417,7 +2511,15 @@ static bool accepts_pattern(const Type *subject, const Expr *label)
 {
     if (is_ordinal(subject) && is_ordinal(label->type))
         return label->kind == TYPE_PATTERN || !subject->keys || range_slot(subject->keys, label->value, NULL);
-    return subject == label->type;
+    return covers_type(label->type, subject);
+}
+
+static bool accepts_subject_pattern(const Type *subject, const Expr *label)
+{
+    if (accepts_pattern(subject, label)) return true;
+    for (Alternative *a = subject->alternatives; a; a = a->next)
+        if (accepts_pattern(a->type, label)) return true;
+    return false;
 }
 
 static void check_coverage(Parser *p, const Expr *expr, Type *type)
@@ -2427,8 +2529,7 @@ static void check_coverage(Parser *p, const Expr *expr, Type *type)
         if (arm->guard) continue;
         if (!arm->labels) return;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            if (label->kind == TYPE_PATTERN &&
-                (label->type == type || (label->type == &ordinal_type && is_ordinal(type))))
+            if (label->kind == TYPE_PATTERN && covers_type(label->type, type))
                 return;
             if (type == &bool_type && label->type == type && label->kind == LITERAL) {
                 if (label->value) covers_true = true;
@@ -2466,10 +2567,7 @@ static void check_match(Parser *p, Expr *expr)
         fail(p, match->subject->token, "match requires a scalar or variant subject");
     for (MatchArm *arm = match->arms; arm; arm = arm->next) {
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            bool accepts = accepts_pattern(subject, label);
-            for (Alternative *a = subject->alternatives; a && !accepts; a = a->next)
-                accepts = accepts_pattern(a->type, label);
-            if (!accepts) {
+            if (!accepts_subject_pattern(subject, label)) {
                 if (subject->keys && is_ordinal(label->type))
                     fail(p, label->token, "ordinal is outside the subject's range");
                 fail(p, label->token, "match pattern must have the subject's type");
@@ -2567,6 +2665,8 @@ static bool check_files(Parser *p) {
                 check_spread(p, e);
             if (e->kind == MATCH)
                 check_match(p, e);
+            if (e->kind == TYPE_TEST && !accepts_subject_pattern(e->operands.left->type, e->operands.right))
+                fail(p, e->operands.right->token, "type test cannot match the subject's type");
             if (e->kind == ASSIGN) {
                 if (e->type->record || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");

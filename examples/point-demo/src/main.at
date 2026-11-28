@@ -32,9 +32,7 @@ for step in steps:
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, sample - first + 1}
 encoded: I64 | EncodeError := trace.encode(..view)
-code := match encoded:
-	I64: (packed) => packed
-	EncodeError: -1
+code := encoded if encoded is I64 else -1
 newest: ~I64[] := samples
 sample = &newest[0]
 written := trace.decodeNewestFirst(code, sample, sampleCount)
@@ -62,8 +60,8 @@ for j from stepCount - 1 to -1 by -1:
 home := distance.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
 zeroPacked := match trace.encode([0], 1):
-	0: true
-	_: false
+	I64: (packed) => packed == 0
+	EncodeError: false
 emptyRejected := trace.invalidInput(trace.encode(samples, 0))
 nullRejected := trace.invalidInput(trace.encode(0, 1))
 status: ~I64 := 0

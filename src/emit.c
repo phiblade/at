@@ -77,12 +77,15 @@ static bool array_decays(const Expr *expr)
 }
 
 static void emit_value(FILE *out, const Expr *expr);
+static void emit_pattern(FILE *out, const Expr *subject, const Expr *label);
 
 static void payload_name(FILE *out, const Type *type)
 {
     unsigned tag = value_tag(type);
     if (tag == RANGE_TEXT) fputs("text", out);
-    else if (tag < TAG_TABLE) fputs("number", out);
+    else if (tag == RANGE_BOOL) fputs("boolean", out);
+    else if (tag == TAG_BYTE) fputs("byte", out);
+    else if (tag == RANGE_INTEGER || tag == TAG_ORDINAL) fputs("number", out);
     else fprintf(out, "member_%u", tag);
 }
 
@@ -135,6 +138,17 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TABLE_REF:
         fprintf(out, "at_table_%zu", expr->range->id);
         break;
+    case TYPE_TEST: {
+        Expr *subject = expr->operands.left, *pattern = expr->operands.right;
+        if (!subject->type->alternatives && !pattern->type->keys) {
+            fputs("((void)(", out);
+            emit_expr(out, subject);
+            fputs("), 1)", out);
+        } else {
+            emit_pattern(out, subject, pattern);
+        }
+        break;
+    }
     case TYPE_PATTERN:
         abort(); /* A pattern is only emitted by its match. */
     case ITER_VALUE:
@@ -143,6 +157,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case NAME_REF:
         variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
+        if (expr->unrefined && expr->unrefined->type->alternatives)
+            emit_payload(out, expr->type);
         break;
     case CONDITIONAL:
     case MATCH:
@@ -349,8 +365,8 @@ static void emit_arm(Writer *w, const Body *arm, const Expr *choice)
 static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
 {
     bool tagged = subject->type->alternatives != NULL;
+    fputc('(', out);
     if (tagged) {
-        fputc('(', out);
         emit_expr(out, subject);
         fprintf(out, ".tag == %u", value_tag(label->type));
         if (label->kind != TYPE_PATTERN || label->type->keys) fputs(" && ", out);
@@ -370,7 +386,7 @@ static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
         fputs(" == ", out);
         emit_expr(out, label);
     }
-    if (tagged) fputc(')', out);
+    fputc(')', out);
 }
 
 static void emit_match(Writer *w, Expr *expr)
@@ -544,6 +560,13 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == CONDITIONAL) {
         reserve_branch_arrays(w, expr);
         emit_conditional(w, expr);
+    } else if (expr->kind == TYPE_TEST) {
+        Expr *subject = expr->operands.left;
+        /* A range pattern can read both the tag and the ordinal payload. */
+        if (subject->type->alternatives && expr->operands.right->type->keys)
+            emit_temporary(w, subject, false);
+        else
+            emit_inputs(w, subject);
     } else if (expr->kind == ASSIGN) {
         /* Prepare the target before any RHS side effects. */
         emit_inputs(w, expr->operands.left);
@@ -781,7 +804,7 @@ static void emit_variant_layout(FILE *out, const Type *v)
     bool number = false;
     for (Alternative *a = v->alternatives; a; a = a->next) {
         Type *t = a->type;
-        if (value_tag(t) < TAG_TABLE && t != &text_type) {
+        if (t == &i64_type || is_ordinal(t)) {
             if (number) continue;
             number = true;
             t = &i64_type;
@@ -831,7 +854,7 @@ void emit_program(FILE *out, Program *program) {
     else if (program->conversions)
         fputs("#include <stdlib.h>\n", out);
     if (program->variants || program->tables || program->uses_range_type)
-        fputs("struct at_value { unsigned tag; union { int64_t number; const uint8_t *text; } data; };\n", out);
+        fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
         emit_tables(out, program);
     if (program->runtime_step_check)

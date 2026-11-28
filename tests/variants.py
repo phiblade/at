@@ -349,7 +349,114 @@ with TemporaryDirectory() as tmp:
         42 if tag(f(0)) == 1 and tag(g(0)) == 2
     """)
 
+    # Zero is both a valid reading and an error key. Short-circuiting and
+    # both forms of if expose only the payload established by the test.
+    check("""
+        range Error: Invalid; Missing
+        function choose(ok: Bool): 0 if ok else Invalid
+        function pack(v: I64 | Error) => I64:
+            if v is I64: v + 40
+            else: Error[v] + 2
+        function invalid(v: I64 | Error) => Bool: v is Error and v == Invalid
+        sample := choose(true)
+        packed := sample + 42 if sample is I64 else 0
+        42 if pack(sample) + pack(choose(false)) == packed and invalid(Invalid) and not invalid(0)
+    """)
+
+    check("""
+        import geometry as geo
+        function get(v: geo.Point | I64) => I64:
+            if not (v is geo.Point): v
+            else: v.x
+        function guard(v: geo.Point | Bool) => I64:
+            if v is geo.Point and v.x > 0:
+                old := v.x
+                v := 1
+                old + v
+            else: 0
+        function forward():
+            x := later()
+            x.x if x is geo.Point else x
+        function later(): 1 if false else geo.Point{40}
+        42 if get(geo.Point{42}) == 42 and get(7) == 7 and guard(geo.Point{41}) == 42 and forward() == 40
+    """)
+
+    # A range tests membership even when ordinals share a tag. A call,
+    # including one with a statically known type, must run exactly once.
+    check("""
+        range Even from 0 to 6 by 2: Zero; Two
+        range Odd from 1 to 3: One
+        function read(v: ordinal | I64, p: @~I64) => ordinal | I64:
+            p[0] += 1
+            v
+        function scalar(p: @~I64) => Bool: (p[0] += 1) > 0
+        function accepts(v: ordinal | I64) => Bool:
+            if v is Even: Even[v] == v
+            else: v is ordinal
+        calls: ~I64 := 0
+        yes := read(Zero, &calls) is Even
+        no := read(One, &calls) is Even
+        other := read(0, &calls) is Even
+        yesAgain := scalar(&calls) is Bool
+        42 if yes and not no and not other and accepts(One) and not accepts(0) and yesAgain and calls == 4
+    """)
+
+    # A narrowed name designates the real payload storage, including the
+    # small scalar members and a pointer whose pointee is writable.
+    check("""
+        function load(b: @Bool, c: @U8) => I64: c[0] if b[0] else 0
+        function small(b: Bool | I64, c: U8 | I64) => I64:
+            if b is Bool and c is U8: load(&b, &c)
+            else: 0
+        function write(p: @~I64 | Bool) => I64:
+            if p is @~I64: p[0] += 1
+            else: 0
+        n: ~I64 := 41
+        42 if small(true, "*"[0]) == 42 and write(&n) == 42 and n == 42
+    """)
+
+    check("""
+        struct Box: n: I64
+        function matches(v: ~Box | Bool) => Bool:
+            before := v is Box
+            v = false
+            before and v is Bool
+        function fallback(v: Box | I64) => I64:
+            v is Box or v == 0
+        function loop(v: Box | I64) => I64:
+            n: ~I64 := 0
+            while v is Box and n == 0: n = v.n
+            n
+        42 if matches(Box{1}) and fallback(0) and loop(Box{42}) == 42
+    """)
+
+    check("""
+        range Keys: First = 20; Second = 22
+        function read(k: Keys) => I64: Keys[k]
+        function lookup(v: Keys | I64) => I64:
+            match true:
+                true if v is ordinal: read(v)
+                _: 0
+        function add(slot: @~I64, v: Keys | I64):
+            if v is Keys: dest(slot)[0] = read(v)
+        function dest(p: @~I64): p
+        n: ~I64 := 0
+        add(&n, First)
+        First is Keys
+        slots: I64[1 + (Second is Keys)] := [n, lookup(Second)]
+        slots[0] + slots[1]
+    """)
+
     for source, message in [
+        ("function f(v: I64 | Bool): v is @U8", "cannot match the subject"),
+        ("function f(v: I64 | Bool): v is MissingType", "unknown type"),
+        ("function f(v: Bool): v is", "expected a type name"),
+        ("function f(v: I64 | Bool): v is I64 is Bool", "chained comparisons"),
+        ("function f(v: ~Bool | I64) => I64: v if v is I64 else 0", "expected type 'I64'"),
+        ("function f(v: Bool | I64) => I64: b := v is I64; v if b else 0", "expected type 'I64'"),
+        ("function f(v: Bool | I64) => I64: x := v if v is I64 else 0; v", "expected type 'I64'"),
+        ("function f(v: Bool | I64) => @I64: &v if v is I64 else 0", "address of a value parameter"),
+        ("function f(v: Bool | I64): if v is I64: v = 2", "requires writable storage"),
         ("function bad(b: Bool):\n  n := 1\n  &n if b else false", "cannot return the address of a local"),
         ("function grow(b: Bool):\n  v := grow(false)\n  &v if b else 0", "recursive storage type"),
         ("function f(b: Bool): x := [1] if b else 0; 42", "mixed array result types"),

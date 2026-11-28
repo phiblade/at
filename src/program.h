@@ -77,7 +77,7 @@ struct Structure {
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
-               TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, ITER_VALUE } ExprKind;
+               TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -106,7 +106,12 @@ typedef struct Expr {
     struct Expr *next_argument;
     union {
         int64_t value;
-        struct Statement *binding; /* NULL for a parameter. */
+        struct {
+            struct Statement *binding; /* NULL for a parameter. */
+            struct Expr *unrefined; /* Original name whose storage a narrowed read uses. */
+            Type *tested; /* Set when refinement depends on the subject's inferred type. */
+            bool matched;
+        };
         struct Conditional *branch;
         struct Match *match;
         RangeTable *range;

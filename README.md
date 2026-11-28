@@ -111,6 +111,13 @@ v: ordinal | I64 := keyOrNumber(true)
 
 `keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
 
+Use `is` to test one alternative. On a matching path the compiler lets you read a local or parameter of that type directly when its binding is read-only.
+
+```text
+function numberOr(value: Foo | I64, fallback: I64) => I64:
+    value if value is I64 else fallback
+```
+
 ## Repeat with `while` and `do`
 
 ```text

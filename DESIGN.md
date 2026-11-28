@@ -463,9 +463,13 @@ function exitCode(result: Status | I64) => I64:
 
 An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed range lookup has the same type as an explicit variant of its value types.
 
-The C11 backend stores the tag alongside a union. Numeric tags can share integer storage. A variant containing a struct stores that struct inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
+The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a struct stores that struct inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
 
-A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal. The `is` type test is planned.
+A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal.
+
+`value is T` evaluates its operand once and returns a `Bool`. It uses the same type pattern as `match`. A constrained ordinal tests both the ordinal tag and membership in the named range. The compiler rejects an incompatible type. Any ordinal can be tested for membership in a named range.
+
+A direct test of a read-only local or parameter narrows that name to `T` on the matching path. The other path narrows when excluding `T` leaves a single alternative. These facts apply in block and inline `if`, in a `while` body or guarded non-lambda `match` arm, and wherever short-circuit `and`, `or`, or `not` establishes the test's outcome. A test on writable storage, a field, or a call still produces a Boolean. Bind its value to a read-only local to narrow the same snapshot.
 
 Without a destination type, `if` and `match` keep a shared branch type or infer the set of distinct alternatives across their result expressions. Existing variants contribute their individual alternatives. A constrained ordinal retains its range, and arithmetic on it contributes `I64`. The retained operand of `and` or `or` participates in inference. An explicit result annotation can request compatible conversions in each branch.
 

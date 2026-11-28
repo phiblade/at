@@ -65,6 +65,16 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
             return false;
         *value = expr->binding->integer_value;
         return true;
+    case TYPE_TEST: {
+        const Expr *subject = expr->operands.left;
+        const Type *tested = expr->operands.right->type;
+        if (!subject->type_known || subject->type->alternatives)
+            return false;
+        if ((require_constant || tested->keys) && !fold_integer(subject, &left, require_constant))
+            return false;
+        *value = !tested->keys || range_slot(tested->keys, left, NULL);
+        return true;
+    }
     case COMPARE: case ARITHMETIC:
         if (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant))
             return false;

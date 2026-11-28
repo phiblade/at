@@ -75,7 +75,7 @@ void emit_tables(FILE *out, const Program *program)
                 fputs(".text = ", out);
                 emit_member_text(out, e);
             } else {
-                fputs(".number = ", out);
+                fputs(e->value->type == &bool_type ? ".boolean = " : ".number = ", out);
                 emit_integer(out, e->value->value);
             }
             fputs("}},\n", out);
