@@ -62,7 +62,7 @@ separateBuffers := first != sample
 reverse: ~@I64 := sample + sampleCount
 last := trace.last(view)
 forwardOK := U8(1)
-reverseOK := U8(2)
+reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
 if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
 for reading: @I64 in samples:

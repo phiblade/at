@@ -402,7 +402,7 @@ static Expr *primary(Parser *p, unsigned depth)
 }
 
 enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_BIT_OR, PREC_BIT_XOR, PREC_BIT_AND,
-       PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT,
+       PREC_EQUALITY, PREC_RELATION, PREC_SHIFT, PREC_SUM, PREC_PRODUCT,
        PREC_POSTFIX, PREC_PREFIX_DEREF };
 
 static Expr *dereference(Parser *p, Token op, Expr *pointer)
@@ -490,6 +490,7 @@ static int precedence(int op)
     case '&': return PREC_BIT_AND;
     case TOK_EQ: case TOK_NE: return PREC_EQUALITY;
     case '<': case '>': case TOK_LE: case TOK_GE: case TOK_IS: return PREC_RELATION;
+    case TOK_SHL: case TOK_SHR: return PREC_SHIFT;
     case '+': case '-': return PREC_SUM;
     case '*': case '/': case '%': return PREC_PRODUCT;
     default: return 0;
@@ -548,7 +549,7 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
             continue;
         }
         ExprKind kind = ARITHMETIC;
-        if (level >= PREC_BIT_OR && level <= PREC_BIT_AND)
+        if ((level >= PREC_BIT_OR && level <= PREC_BIT_AND) || level == PREC_SHIFT)
             kind = BITWISE;
         if (level == PREC_EQUALITY || level == PREC_RELATION) {
             if (ungrouped_comparison(left) || ungrouped_comparison(right))
@@ -1714,9 +1715,27 @@ static void require_bitwise_integer(Parser *p, const Expr *operand)
         fail(p, operand->token, "bitwise operator requires integer operands");
 }
 
+static void check_shift_count(Parser *p, const Expr *left, const Expr *right)
+{
+    int64_t count;
+    uint64_t wide;
+    unsigned width = fixed_integer_width(is_ordinal(left->type) ? &i64_type : left->type);
+    if (known_integer(right, &count)) {
+        if (count < 0) fail(p, right->token, "shift count must be nonnegative");
+        if (!width || count < width) return;
+    } else if (!width || !known_wide_integer(right, &wide)) {
+        return;
+    }
+    fail(p, right->token, "shift count must be less than the left operand's width");
+}
+
 static Type *assignment_context(Parser *p, const Expr *assignment)
 {
     const Expr *target = assignment->operands.left;
+    if (shift_operator(assignment->token)) {
+        require_bitwise_integer(p, target);
+        return NULL; /* The count has its own integer type. */
+    }
     if (bitwise_assignment(assignment->token)) {
         require_bitwise_integer(p, target);
         return target->type;
@@ -2130,7 +2149,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         bool left = !left_operand || resolve(p, scope, left_operand,
             left_operand->kind == REAL_LITERAL || decimal_integer(left_operand) ? context : NULL);
         bool right = resolve(p, scope, right_operand,
-            right_operand->kind == REAL_LITERAL || decimal_integer(right_operand) ? context : NULL);
+            !shift_operator(expr->token) && (right_operand->kind == REAL_LITERAL || decimal_integer(right_operand)) ? context : NULL);
         if (expr->kind != COMPARE) {
             expr->type_source = left_operand ? left_operand : right_operand;
             expr->second_type_source = left_operand ? right_operand : NULL;
@@ -2352,6 +2371,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = ready ? evaluate_type(p, expr) : NULL;
     }
     expr->type_known = ready;
+    if (constant && expr->token.kind == TOK_SHL && !unsigned_integer(expr->type)) {
+        /* A dynamic power of two uses the signed shift helper in generated C. */
+        int64_t count;
+        constant = constant_integer(expr->operands.right, &count) && count >= 0 && count < 64;
+    }
+    expr->c_constant = constant;
     return constant;
 }
 
@@ -2766,8 +2791,13 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         if (yields)
             runtime_result = !constant;
         if (s->name.text) {
-            if (!s->writable)
+            if (!s->writable) {
                 s->integer_known = known_integer(s->expr, &s->integer_value);
+                if (!s->integer_known)
+                    s->wide_integer_known = known_wide_integer(s->expr, &s->wide_integer_value);
+                if (integer_type(s->expr->type))
+                    s->constant_initializer = integer_constant_source(s->expr);
+            }
             s->previous_binding = scope.locals;
             scope.locals = s;
         }
@@ -2994,6 +3024,10 @@ static Type *arithmetic_type(Parser *p, const Expr *expr)
         require_bitwise_integer(p, right);
         if (!left) return is_ordinal(right->type) ? &i64_type : right->type;
         require_bitwise_integer(p, left);
+        if (shift_operator(expr->token)) {
+            check_shift_count(p, left, right);
+            return is_ordinal(left->type) ? &i64_type : left->type;
+        }
         /* Byte and C int arithmetic can promote to I64. Masks keep the
            operand width, including when the other operand is a literal. */
         Type *a = left->type, *b = right->type;
@@ -3324,8 +3358,10 @@ static bool check_files(Parser *p) {
                 if (e->token.kind == TOK_COMPOUND_ASSIGN) {
                     if (e->type->alternatives)
                         fail(p, e->token, "compound assignment requires a numeric or pointer target");
-                    if (bitwise_assignment(e->token)) {
+                    if (bitwise_assignment(e->token) || shift_operator(e->token)) {
                         require_bitwise_integer(p, e->operands.right);
+                        if (shift_operator(e->token))
+                            check_shift_count(p, e->operands.left, e->operands.right);
                     } else if (native_info(e->type)) {
                         if (is_float(e->type) && *e->token.text == '%')
                             fail(p, e->token, "remainder requires integers");

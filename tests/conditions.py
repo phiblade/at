@@ -68,6 +68,53 @@ with TemporaryDirectory() as temp:
     check('n: I64 := 1; flags: ~U8 := 0; flags &= n', error="expected type 'U8'")
 
     check("""
+        function scale(x: I64, count: U64): x << count
+        function top(x: U64, count: I8): x >> count
+        function byteBit(n: I64) => U8: 1 << n
+        function narrow(): later() << U64(1)
+        function later() => U8: 128
+        range Bit:
+            Low
+            High
+        size := (-3 << 1) + (16 >> 1)
+        bytes: U8[size] := [1, 2]
+        byte := bytes[1] << 7
+        high := U64(1) << 63
+        mask := high | 1
+        single: I64[I64(mask >> 63)] := [42]
+        signedOK := scale(-3, 1) == -6 and scale(-1, 63) == -9223372036854775808
+        zeroOK := scale(-9223372036854775808, 0) == -9223372036854775808 and scale(0, 63) == 0
+        widths := byte is U8 and byte == 0 and narrow() == 0 and byteBit(7) == 128
+        keys := (High << High) is I64 and High << High == 2
+        precedence := 1 << 1 + 2 >> 1 == 4 and (15 & 3 << 2) == 12
+        single[0] if signedOK and zeroOK and widths and keys and precedence and top(high, 63) == 1
+    """)
+    check("""
+        struct Flags: bits: ~U8
+        function slot(calls: @~I64): calls@ += 1; calls@ - 1
+        function count(items: @~Flags): items[0].bits = 255; U64(2)
+        flags: ~Flags[] := [{3}]
+        calls: ~I64 := 0
+        shifted := flags[slot(&calls)].bits <<= count(flags)
+        p := &flags[0].bits
+        back := @p >>= I64(1)
+        n: ~I64 := -3
+        n <<= 1
+        42 if calls == 1 and shifted == 12 and back == 6 and flags[0].bits == 6 and n == -6
+    """)
+    check("(-3 << 1) + 48")
+    check("(-1 << 63) == -9223372036854775808", expected=1)
+    for source in ("1 << -1", "n := 2 - 3; 1 >> n", "n: ~U8 := 0; n <<= I8(-1)",
+                   "n: Long := -1; 1 << n"):
+        check(source, error="shift count must be nonnegative")
+    for source in ("U8(1) << 8", "I16(-1) >> 16", "1 << (1 << 6)", "n: ~U32 := 0; n >>= 32",
+                   "high := U64(1) << 63; n := high | 1; 1 << n", "U8(1) >> U64(-1)"):
+        check(source, error="shift count must be less than the left operand's width")
+    for source in ("1 << true", "false >> 1", "1.0 << 2", "a := 2; &a >> 1", "n: ~U8 := 0; n >>= 1.0"):
+        check(source, error="bitwise operator requires integer operands")
+    check("n := U8(1); n <<= 1", error="assignment requires writable storage")
+
+    check("""
         function portOrDefault(port: I64) => I64:
             if port < 1:
                 8080

@@ -7,7 +7,7 @@
 /* Punctuation tokens use their ASCII character as their kind. */
 enum { TOK_END = 256, TOK_NEWLINE, TOK_INTEGER, TOK_DECIMAL, TOK_NAME, TOK_FUNCTION, TOK_STRUCT, TOK_BIND, TOK_IMPORT, TOK_AS, TOK_SPREAD,
        TOK_IF, TOK_ELSE, TOK_WHILE, TOK_DO, TOK_FOR, TOK_TRUE, TOK_FALSE, TOK_EQ, TOK_NE, TOK_LE, TOK_GE, TOK_AND, TOK_OR, TOK_NOT,
-       TOK_COMPOUND_ASSIGN, TOK_ARROW, TOK_MATCH, TOK_IS, TOK_TEXT,
+       TOK_SHL, TOK_SHR, TOK_COMPOUND_ASSIGN, TOK_ARROW, TOK_MATCH, TOK_IS, TOK_TEXT,
        TOK_BYTE, TOK_UNTERMINATED_BYTE };
 
 typedef struct {
@@ -17,6 +17,12 @@ typedef struct {
     const char *line_start;
     size_t line;
 } Token;
+
+static inline bool shift_operator(Token op)
+{
+    return op.kind == TOK_SHL || op.kind == TOK_SHR ||
+           (op.kind == TOK_COMPOUND_ASSIGN && op.length == 3);
+}
 
 typedef struct {
     const char *cursor;

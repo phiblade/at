@@ -168,10 +168,40 @@ static void operand_cast(FILE *out, const Expr *operation, const Expr *operand)
     if ((operation->i64_operands || (arithmetic && operation->type == &i64_type)) && native_info(operand->type)) {
         fputs("(int64_t)", out);
     } else if (arithmetic || operation->token.kind == TOK_COMPOUND_ASSIGN) {
-        const NativeType *n = native_info(operation->type);
-        if (operation->type == &u8_type || (n && n->minimum && n->minimum[0] == '0'))
+        if (unsigned_integer(operation->type))
             fputs("(uintmax_t)", out);
     }
+}
+
+static void emit_shift(FILE *out, const Expr *expr, const Expr *left)
+{
+    const Expr *count = expr->operands.right;
+    fputs("((", out);
+    emit_type(out, expr->type);
+    fputs(")(", out);
+    if (*expr->token.text == '<' && !unsigned_integer(expr->type)) {
+        if (expr->c_constant) {
+            /* Keep literal entry results valid in a C11 static assertion. */
+            int64_t n = 0;
+            constant_integer(count, &n);
+            emit_expr(out, left);
+            fputs(" * (INTMAX_C(1) << (", out);
+            emit_expr(out, count);
+            fputs(n == 63 ? " - 1)) * 2" : "))", out);
+        } else {
+            fputs("at_signed_shl(", out);
+            emit_expr(out, left);
+            fputs(", ", out);
+            emit_expr(out, count);
+            fputc(')', out);
+        }
+    } else {
+        if (unsigned_integer(expr->type)) fputs("(uintmax_t)", out);
+        emit_expr(out, left);
+        fputs(*expr->token.text == '<' ? " << " : " >> ", out);
+        emit_expr(out, count);
+    }
+    fputs("))", out);
 }
 
 static void emit_expr(FILE *out, const Expr *expr)
@@ -250,6 +280,10 @@ static void emit_expr(FILE *out, const Expr *expr)
     case COMPARE:
     case BITWISE:
     case ARITHMETIC:
+        if (shift_operator(expr->token)) {
+            emit_shift(out, expr, expr->operands.left);
+            break;
+        }
         if (expr->kind == BITWISE || (expr->kind == ARITHMETIC && native_info(expr->type))) {
             fputc('(', out);
             emit_type(out, expr->type);
@@ -618,10 +652,15 @@ static void emit_compound_store(Writer *w, Expr *expr)
     emit_inputs(w, expr->operands.right);
     statement_line(w, expr->token);
     fprintf(out, "at_tmp_%zu ", id);
-    name(out, "", expr->token);
-    fputc(' ', out);
-    operand_cast(out, expr, expr->operands.right);
-    emit_expr(out, expr->operands.right);
+    if (shift_operator(expr->token)) {
+        fputs("= ", out);
+        emit_shift(out, expr, &(Expr){.temporary = id});
+    } else {
+        name(out, "", expr->token);
+        fputc(' ', out);
+        operand_cast(out, expr, expr->operands.right);
+        emit_expr(out, expr->operands.right);
+    }
     fputs(";\n", out);
     indent_line(w);
     fprintf(out, "*at_dest_%zu = at_tmp_%zu;\n", id, id);
@@ -675,7 +714,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == ASSIGN) {
         /* Prepare the target before any RHS side effects. */
         emit_inputs(w, expr->operands.left);
-        if (expr->token.kind == TOK_COMPOUND_ASSIGN && expr->operands.right->contains_call)
+        if (shift_operator(expr->token) || (expr->token.kind == TOK_COMPOUND_ASSIGN && expr->operands.right->contains_call))
             emit_compound_store(w, expr);
         else
             emit_inputs(w, expr->operands.right);
@@ -1001,13 +1040,43 @@ static void emit_native_literal_check(FILE *out, const Expr *e)
     fprintf(out, ", \"literal outside target %s range\");\n", n->type.name.text);
 }
 
+/* The target C compiler supplies native widths and target-dependent constants. */
+static void emit_shift_count_check(FILE *out, const Expr *e)
+{
+    if (!shift_operator(e->token)) return;
+    const Expr *count = e->operands.right;
+    const Expr *source = integer_constant_source(count);
+    int64_t n;
+    bool known = known_integer(count, &n);
+    if (known && fixed_integer_range(e->type)) return;
+    uint64_t wide;
+    bool wide_known = !known && known_wide_integer(count, &wide);
+    if (!known && !wide_known && !source) return;
+    fprintf(out, "#line %zu\n_Static_assert((uintmax_t)(", count->token.line);
+    if (known) emit_integer(out, n);
+    else if (wide_known) fprintf(out, "UINT64_C(%" PRIu64 ")", wide);
+    else emit_expr(out, source);
+    fputs(") < sizeof(", out);
+    emit_type(out, e->type);
+    fputs(") * CHAR_BIT, \"shift count must be nonnegative and less than the left operand's width\");\n", out);
+}
+
 void emit_program(FILE *out, Program *program) {
+    bool signed_shift_helper = false;
     for (SourceFile *file = program->files; file; file = file->next)
         for (Expr *e = file->checks; e; e = e->next_check) {
             e->temporary = 0;
             e->array_backing = 0;
+            if (shift_operator(e->token) && *e->token.text == '<' && !unsigned_integer(e->type) && !e->c_constant)
+                signed_shift_helper = true;
         }
     fputs("#include <stdint.h>\n#include <stddef.h>\n#include <float.h>\n#include <limits.h>\n", out);
+    /* Shift unsigned bits. For a representable negative result the complement
+       fits intmax_t, allowing reconstruction without an out-of-range cast. */
+    if (signed_shift_helper)
+        fputs("static inline intmax_t at_signed_shl(intmax_t x, uintmax_t n)\n"
+              "{\n    uintmax_t bits = (uintmax_t)x << n;\n"
+              "    return x < 0 ? -1 - (intmax_t)~bits : (intmax_t)bits;\n}\n", out);
     if (program->uses_f32)
         fputs("_Static_assert(sizeof(float) * CHAR_BIT == 32, \"F32 requires a 32-bit float\");\n", out);
     if (program->uses_f64)
@@ -1089,6 +1158,7 @@ void emit_program(FILE *out, Program *program) {
         }
         for (Expr *e = file->checks; e; e = e->next_check) {
             emit_native_literal_check(out, e);
+            emit_shift_count_check(out, e);
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {

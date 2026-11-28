@@ -65,6 +65,8 @@ flags ^= 1          # Toggle bit 0 off.
 flags &= !U8(2)     # Clear bit 1.
 ```
 
+Shifts keep the left operand's width. `U8(1) << 7` gives `U8(128)`, and `-3 << 1` gives `-6`. The count must be nonnegative and smaller than the width. The compiler checks counts it can determine at compile time. Use `<<=` and `>>=` to shift a writable value in place.
+
 Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
 At supports signed and unsigned integers of 8, 16, 32, and 64 bits. A declaration such as `n: U64 := 18446744073709551615` accepts the full unsigned 64-bit range. In a C binding, `U32` maps to `uint32_t` and `CUInt` maps to `unsigned int`. These have distinct At type identities, even on targets where their widths agree.

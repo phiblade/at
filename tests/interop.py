@@ -91,6 +91,11 @@ with TemporaryDirectory() as tmp:
 
     # The compiler running the generated program determines native int width.
     int_bits = ctypes.sizeof(ctypes.c_int) * 8
+    build(f"n: ~CInt := -1; n <<= {int_bits}; 42", error="shift count must be")
+    build(f"CUInt(1) >> {int_bits}", error="shift count must be")
+    build("n := CUInt(-1); x: ~U8 := 1; x <<= n", error="shift count must be")
+    build("42 if (CInt(-3) << 1) == -6 and (CUInt(3) >> 1) == 1")
+    run()
     if int_bits < 64:
         limit = (1 << (int_bits - 1)) - 1
         build(f"import cstdlib\nn := cstdlib.abs({limit})\n42 if n + 1 == {limit + 1}")

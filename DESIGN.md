@@ -271,7 +271,9 @@ For two different fixed-width integer operands, arithmetic uses the operand type
 
 `&`, `^`, and `|` compute integer AND, XOR, and OR. Prefix `!` complements every bit at the operand's width. For example, `!U8(0)` produces `U8(255)`. Two operands of the same integer type preserve that type. Mixed widths use the arithmetic conversion rules, and an ordinal contributes its `I64` value. Logical negation is `not`. Prefix `&` takes an address and `~` qualifies writable storage.
 
-Compound assignments evaluate the target once and yield the stored result. `&=`, `|=`, and `^=` accept writable integer storage, including `U8`. The compiler implements arithmetic compound assignments on writable native numeric storage and fixed-width integers other than `U8`. Remainder requires integer operands. Shifts and their compound assignments are planned.
+`<<` and `>>` keep the left integer's type and width. An ordinal contributes its `I64` value. The count may have any integer type and must be in `0..width-1`. The compiler rejects known invalid counts. A dynamic count outside that interval has undefined behavior. Shifting left multiplies by a power of two, so `-3 << 1` gives `-6`. Signed overflow is undefined and unsigned results wrap at the left operand's width. Unsigned right shift fills with zeros. Right shift of a negative signed value follows the target C implementation. Shifts associate left and bind between addition and comparisons.
+
+Compound assignments evaluate the target once and yield the stored result. `&=`, `|=`, `^=`, `<<=`, and `>>=` accept writable integer storage, including `U8`. The compiler implements arithmetic compound assignments on writable native numeric storage and fixed-width integers other than `U8`. Remainder requires integer operands.
 
 Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 

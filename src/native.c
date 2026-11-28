@@ -43,3 +43,12 @@ const IntegerRange *fixed_integer_range(const Type *type)
     const NativeType *n = native_info(type);
     return n && n->fixed.max ? &n->fixed : NULL;
 }
+
+unsigned fixed_integer_width(const Type *type)
+{
+    const IntegerRange *range = fixed_integer_range(type);
+    if (!range) return 0;
+    unsigned width = range->min < 0;
+    for (uint64_t bits = range->max; bits; bits >>= 1) ++width;
+    return width;
+}

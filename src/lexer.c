@@ -60,6 +60,13 @@ Token next_token(Lexer *lexer)
     } else if (*s == '.' && s[1] == '.') {
         s += 2;
         token.kind = TOK_SPREAD;
+    } else if ((*s == '<' || *s == '>') && s[1] == *s) {
+        token.kind = *s == '<' ? TOK_SHL : TOK_SHR;
+        s += 2;
+        if (*s == '=') {
+            token.kind = TOK_COMPOUND_ASSIGN;
+            ++s;
+        }
     } else if (s[1] == '=' && strchr("=!<>+-*/%&|^", *s)) {
         switch (*s) {
         case '=': token.kind = TOK_EQ; break;

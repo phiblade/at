@@ -71,6 +71,7 @@ typedef struct {
 } NativeType;
 extern NativeType native_types[N_COUNT];
 const IntegerRange *fixed_integer_range(const Type *type);
+unsigned fixed_integer_width(const Type *type);
 static inline bool range_fits(const IntegerRange *from, const IntegerRange *to) {
     return from && to && from->min >= to->min && from->max <= to->max;
 }
@@ -82,6 +83,10 @@ static inline const NativeType *native_info(const Type *t) {
 #define c_double_type (native_types[N_DOUBLE].type)
 static inline bool is_float(const Type *t) { return t && t->tag >= TAG_NATIVE + N_FLOAT && t->tag < TAG_TABLE; }
 static inline bool single_precision(const Type *t) { return t == &c_float_type || t == &native_types[N_F32].type; }
+static inline bool unsigned_integer(const Type *t) {
+    const NativeType *n = native_info(t);
+    return t == &u8_type || (n && n->minimum && n->minimum[0] == '0');
+}
 static inline bool is_ordinal(const Type *t) { return t == &ordinal_type || t->keys; }
 static inline bool is_table(const Type *t) { return t == &range_type || t->table; }
 
@@ -144,6 +149,7 @@ typedef struct Expr {
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool discarded;
     bool type_known;
+    bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
     bool return_checked;
     bool writable;
@@ -219,9 +225,17 @@ typedef struct Statement {
     bool array_annotation;
     Expr *length;
     bool writable;
-    bool integer_known;
-    int64_t integer_value;
+    bool integer_known, wide_integer_known;
+    union { int64_t integer_value; uint64_t wide_integer_value; };
+    const Expr *constant_initializer; /* Read-only local with a target C integer constant. */
 } Statement;
+
+static inline const Expr *integer_constant_source(const Expr *expr) {
+    if (expr->c_constant || expr->kind == WIDE_INTEGER) return expr;
+    if (expr->kind == NAME_REF && !expr->unrefined && expr->binding)
+        return expr->binding->constant_initializer;
+    return NULL;
+}
 
 typedef struct {
     Statement *first;
@@ -343,6 +357,7 @@ void emit_text(FILE *out, Token text);
 void emit_member_text(FILE *out, const RangeEntry *entry);
 void emit_integer(FILE *out, int64_t value);
 bool known_integer(const Expr *expr, int64_t *value);
+bool known_wide_integer(const Expr *expr, uint64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
 SourceFile *load_source(Program *program, char *path, bool search_library);

@@ -53,21 +53,92 @@ static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
     return true;
 }
 
-/* The array length and index evaluator consumes I64. Keep signed narrowing
-   with a target-defined result and unsigned values above INT64_MAX for C. */
-static bool fold_unsigned(uint64_t magnitude, const IntegerRange *range, int64_t *value)
+static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant);
+
+static bool unsigned_operation(const Expr *expr, const IntegerRange *range)
 {
-    magnitude &= range->max;
-    if (magnitude > INT64_MAX) return false;
-    *value = (int64_t)magnitude;
+    return range && !range->min &&
+           (expr->kind == BITWISE || expr->kind == INTEGER_CAST || expr->kind == ARITHMETIC);
+}
+
+/* A U64 mask or shift may use all 64 bits before yielding a small integer. */
+static bool fold_bits(const Expr *expr, uint64_t *value, bool require_constant)
+{
+    const IntegerRange *range = fixed_integer_range(expr->type);
+    if (expr->kind == WIDE_INTEGER) {
+        *value = expr->magnitude;
+    } else if (expr->kind == NAME_REF && expr->binding && expr->binding->wide_integer_known) {
+        *value = expr->binding->wide_integer_value;
+    } else if (unsigned_operation(expr, range)) {
+        uint64_t a = 0, b;
+        if (expr->operands.left && !fold_bits(expr->operands.left, &a, require_constant)) return false;
+        if (!fold_bits(expr->operands.right, &b, require_constant)) return false;
+        if (expr->kind == INTEGER_CAST) {
+            *value = b & range->max;
+            return true;
+        }
+        switch (expr->token.kind) {
+        case '!': a = ~b; break;
+        case '&': a &= b; break;
+        case '|': a |= b; break;
+        case '^': a ^= b; break;
+        case '+': a += b; break;
+        case '-': a -= b; break;
+        case '*': a *= b; break;
+        case '/': case '%':
+            if (!b) return false;
+            a = expr->token.kind == '/' ? a / b : a % b;
+            break;
+        case TOK_SHL: case TOK_SHR:
+            if (b >= fixed_integer_width(expr->type)) return false;
+            a = expr->token.kind == TOK_SHL ? a << b : a >> b;
+            break;
+        default: return false;
+        }
+        *value = a & range->max;
+    } else {
+        int64_t signed_value;
+        if (!fold_integer(expr, &signed_value, require_constant)) return false;
+        *value = (uint64_t)signed_value;
+    }
     return true;
+}
+
+bool known_wide_integer(const Expr *expr, uint64_t *value)
+{
+    return (unsigned_integer(expr->type) || expr->kind == WIDE_INTEGER) &&
+           fold_bits(expr, value, false) && *value > INT64_MAX;
+}
+
+static bool fold_signed_shift(const Expr *expr, const IntegerRange *range, int64_t left, int64_t count, int64_t *value)
+{
+    if (count < 0 || count >= fixed_integer_width(expr->type)) return false;
+    if (expr->token.kind == TOK_SHR) {
+        if (left < 0 && count != 0) return false; /* The target defines signed right shift. */
+        *value = left >> count;
+        return true;
+    }
+    /* Scale in two steps so even -1 << 63 has a representable factor. */
+    int64_t partial;
+    if (!calculate('*', left, INT64_C(1) << (count / 2), &partial) ||
+        !calculate('*', partial, INT64_C(1) << (count - count / 2), value))
+        return false;
+    return *value >= range->min && *value <= (int64_t)range->max;
 }
 
 static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant)
 {
     /* Folding native operations with I64 rules would lose their target semantics. */
     const IntegerRange *range = fixed_integer_range(expr->type);
-    if (!range && native_info(expr->type) && expr->type != &c_int_type)
+    if (unsigned_operation(expr, range)) {
+        uint64_t bits;
+        if (!fold_bits(expr, &bits, require_constant) || bits > INT64_MAX) return false;
+        *value = (int64_t)bits;
+        return true;
+    }
+    const NativeType *native = native_info(expr->type);
+    if (!range && native && expr->type != &c_int_type &&
+        (is_float(expr->type) || (expr->kind != LITERAL && expr->kind != NAME_REF && expr->kind != INTEGER_CAST)))
         return false;
     int64_t left = 0, right;
     switch (expr->kind) {
@@ -76,14 +147,12 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         return true;
     case INTEGER_CAST: {
         const Expr *arg = expr->operands.right;
-        if (range && range->min == 0 && arg->kind == WIDE_INTEGER)
-            return fold_unsigned(arg->magnitude, range, value);
         if (!fold_integer(arg, &right, require_constant))
             return false;
-        if (range && range->min == 0)
-            return fold_unsigned((uint64_t)right, range, value);
         /* Leave target-dependent native widths and signed narrowing to C. */
         if ((range && right >= range->min && right <= (int64_t)range->max) ||
+            (native && !range && right >= -127 && right <= 127 &&
+             (right >= 0 || (!unsigned_integer(expr->type) && expr->type != &native_types[N_CHAR].type))) ||
             (expr->type == &c_int_type && right >= -32767 && right <= 32767)) {
             *value = right;
             return true;
@@ -111,20 +180,13 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
             return false;
         if (!fold_integer(expr->operands.right, &right, require_constant))
             return false;
-        if (range && range->min == 0) {
-            uint64_t a = (uint64_t)left, b = (uint64_t)right;
-            switch (expr->token.kind) {
-            case '+': return fold_unsigned(a + b, range, value);
-            case '-': return fold_unsigned(a - b, range, value);
-            case '*': return fold_unsigned(a * b, range, value);
-            }
-        }
         if (!calculate(expr->token.kind, left, right, value)) return false;
         return !range || (*value >= range->min && (*value < 0 || (uint64_t)*value <= range->max));
     case BITWISE:
         if (!range || (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant)) ||
             !fold_integer(expr->operands.right, &right, require_constant))
             return false;
+        if (shift_operator(expr->token)) return fold_signed_shift(expr, range, left, right, value);
         switch (expr->token.kind) {
         case '!': *value = ~right; break;
         case '&': *value = left & right; break;
@@ -132,7 +194,7 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         case '^': *value = left ^ right; break;
         default: return false;
         }
-        return range->min < 0 || fold_unsigned((uint64_t)*value, range, value);
+        return true;
     case LOGICAL_NOT:
         if (!fold_integer(expr->operands.right, &right, require_constant))
             return false;
