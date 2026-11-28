@@ -64,9 +64,9 @@ with TemporaryDirectory() as temp:
 
     point = "struct Point: x: ~I64\n"
     build(point + "struct Box: point: ~Point\n"
-          "function set(p: @~I64): p @= 42\n"
+          "function set(p: @~I64): p@ = 42\n"
           "function write(b: @~Box): set(&b@.point.x)\n"
-          "function read(b: @Box): b@.point.x\n"
+          "function read(b: @Box): @b.point.x\n"
           "b: ~Box := {{0}}; write(&b); read(&b)")
 
     # Each compound update selects its destination exactly once.
@@ -80,11 +80,11 @@ with TemporaryDirectory() as temp:
     for source, error in [
         ("function f(p: @Point): p@.x = 1", "assignment requires writable storage"),
         ("function f(p: @~Size): p@.width += 1", "assignment requires writable storage"),
-        ("function f(p: @Point): q := &p@.x; q @= 1", "requires writable storage"),
+        ("function f(p: @Point): q := &p@.x; q@ = 1", "requires writable storage"),
         ("function f(p: @Point): p@.missing", "unknown struct field"),
         ("function f(p: Point): p@.x", "dereference requires a pointer"),
         ("function f(p: @I64): p@.x", "field access requires a struct"),
-        ("function f(p: @Point): p@.", "expected a field name after '@.'"),
+        ("function f(p: @Point): p@.", "expected a field name after '.'"),
     ]:
         build(point + size + source, error)
 
@@ -156,7 +156,7 @@ with TemporaryDirectory() as temp:
         cursor.p = values if true else values
         saved := cursor.p
         cursor.p += step()
-        *saved + *cursor.p
+        @saved + cursor.p@
     """)
     build("""
         struct Cursor: data: ~@~I64
@@ -172,7 +172,7 @@ with TemporaryDirectory() as temp:
         ("struct S: p: @~I64\na := 0; s := S{&a}", "requires writable storage"),
         ("struct S: p: @~I64\na: ~I64 := 0; s: ~S := {&a}; s.p = &a; 0", "requires writable storage"),
         ("struct S: p: ~@~I64\na: ~I64 := 0; s := S{&a}; s.p = 0; 0", "requires writable storage"),
-        ("struct S: p: ~@I64\na: ~I64 := 0; s: ~S := {&a}; s.p @= 42", "requires writable storage"),
+        ("struct S: p: ~@I64\na: ~I64 := 0; s: ~S := {&a}; s.p@ = 42", "requires writable storage"),
         ("struct S: p: ~@~I64\na := [1]; s: ~S := {}; s.p = a; 0", "requires writable storage"),
         ("import shapes, other\nstruct S: p: @shapes.Size\nv := other.Size{}; s := S{&v}", "expected pointer"),
     ]:

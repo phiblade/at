@@ -248,10 +248,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             if (expr->kind != ASSIGN) operand_cast(out, expr, expr->operands.left);
             emit_expr(out, expr->operands.left);
         }
-        if (expr->token.kind == TOK_POINTER_STORE)
-            fputs(" =", out);
-        else
-            name(out, " ", expr->token);
+        name(out, " ", expr->token);
         fputc(' ', out);
         operand_cast(out, expr, expr->operands.right);
         emit_value(out, expr->operands.right);

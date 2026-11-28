@@ -401,7 +401,16 @@ static Expr *primary(Parser *p, unsigned depth)
     fail(p, t, "expected an expression");
 }
 
-enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT };
+enum { PREC_ASSIGN = 1, PREC_IF, PREC_OR, PREC_AND, PREC_NOT, PREC_EQUALITY, PREC_RELATION, PREC_SUM, PREC_PRODUCT,
+       PREC_POSTFIX, PREC_PREFIX_DEREF };
+
+static Expr *dereference(Parser *p, Token op, Expr *pointer)
+{
+    Expr *expr = node(p, DEREFERENCE, op);
+    expr->operands.right = pointer;
+    include_child(p, expr, pointer);
+    return expr;
+}
 
 static Expr *operand(Parser *p, int minimum, unsigned depth)
 {
@@ -414,24 +423,32 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    if (accept(p, '+') || accept(p, '-') || accept(p, '*') || accept(p, '&')) {
+    if (accept(p, '+') || accept(p, '-') || accept(p, '&')) {
         ExprKind kind = ARITHMETIC;
         if (t.kind == '&')
             kind = ADDRESS_OF;
-        else if (t.kind == '*')
-            kind = DEREFERENCE;
         else if (p->token.kind == TOK_INTEGER || p->token.kind == TOK_DECIMAL)
             return number_literal(p, t.kind == '-');
         Expr *expr = node(p, kind, t);
-        expr->operands.right = operand(p, PREC_PRODUCT + 1, depth + 1);
+        expr->operands.right = operand(p, PREC_POSTFIX, depth + 1);
         include_child(p, expr, expr->operands.right);
         return expr;
     }
-    Expr *base = primary(p, depth);
-    while (p->token.kind == '.' || p->token.kind == TOK_POINTER_FIELD ||
+    Expr *base;
+    if (accept(p, '@'))
+        base = dereference(p, t, operand(p, PREC_PREFIX_DEREF, depth + 1));
+    else
+        base = primary(p, depth);
+    if (minimum > PREC_POSTFIX)
+        return base;
+    while (p->token.kind == '.' || p->token.kind == '@' ||
            p->token.kind == '[' || p->token.kind == '(') {
         Token op = take(p);
         Expr *access;
+        if (op.kind == '@') {
+            base = dereference(p, op, base);
+            continue;
+        }
         if (op.kind == '(') {
             Expr *call = node(p, CALL, base->token);
             call->call.callee = base;
@@ -448,15 +465,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             newlines(p);
             expect(p, ']', "expected ']' after index");
         } else {
-            const char *message = "expected a field name after '.'";
-            if (op.kind == TOK_POINTER_FIELD) {
-                Expr *deref = node(p, DEREFERENCE, op);
-                deref->operands.right = base;
-                include_child(p, deref, base);
-                base = deref;
-                message = "expected a field name after '@.'";
-            }
-            Token field = expect(p, TOK_NAME, message);
+            Token field = expect(p, TOK_NAME, "expected a field name after '.'");
             access = node(p, FIELD, field);
         }
         access->operands.left = base;
@@ -469,7 +478,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
 static int precedence(int op)
 {
     switch (op) {
-    case '=': case TOK_COMPOUND_ASSIGN: case TOK_POINTER_STORE: return PREC_ASSIGN;
+    case '=': case TOK_COMPOUND_ASSIGN: return PREC_ASSIGN;
     case TOK_IF: return PREC_IF;
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
@@ -541,14 +550,8 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         if (level == PREC_ASSIGN) {
             if (left->contains_assignment || right->contains_assignment)
                 fail(p, op, "assignments cannot be nested");
-            if (op.kind == TOK_POINTER_STORE) {
-                Expr *target = node(p, DEREFERENCE, op);
-                target->operands.right = left;
-                include_child(p, target, left);
-                left = target;
-            } else if (left->kind != NAME_REF && left->kind != FIELD && left->kind != INDEX) {
-                fail(p, op, "expected a writable name, field, or array element on the left of an assignment");
-            }
+            if (left->kind != NAME_REF && left->kind != FIELD && left->kind != INDEX && left->kind != DEREFERENCE)
+                fail(p, op, "expected a writable name, field, array element, or dereference on the left of an assignment");
             kind = ASSIGN;
         }
         Expr *expr = node(p, kind, op);

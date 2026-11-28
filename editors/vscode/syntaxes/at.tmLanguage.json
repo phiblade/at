@@ -134,7 +134,7 @@
     },
     "builtin-type": { "name": "support.type.builtin.at", "match": "\\b(?:I64|Bool|U8|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|ordinal|range)\\b" },
     "variant-operator": { "name": "keyword.operator.type.variant.at", "match": "[|]" },
-    "pointer-operator": { "name": "keyword.operator.pointer.at", "match": "@[.=]?|[&~]" },
+    "pointer-operator": { "name": "keyword.operator.pointer.at", "match": "[@&~]" },
     "comment": {
       "name": "comment.line.number-sign.at",
       "match": "#.*$"

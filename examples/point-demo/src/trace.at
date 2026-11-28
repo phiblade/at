@@ -40,7 +40,7 @@ function decodeNewestFirst(code: ~I64, newest: @~I64, count: I64) => I64:
 	written
 
 function takeNewest(code: @~I64) => I64:
-	match *code:
+	match @code:
 		0: () => 0
 		_: (packed) =>
 			sample: ~I64 := packed

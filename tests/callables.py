@@ -58,7 +58,7 @@ with TemporaryDirectory() as tmp:
             else: false
         borrow := (p: @~I64): @I64 => p
         n: ~I64 := 42
-        v := choose(*borrow(&n))
+        v := choose(borrow(&n)@)
         v if v is I64 else 0
     """)
 
@@ -166,11 +166,19 @@ with TemporaryDirectory() as tmp:
         function add(x: I64): x + 1
         function double(x: I64): x * 2
         function replace(slot: @~Step):
-            slot @= double
+            slot@ = double
             41
         f: ~Step := add
         first := f(replace(&f))
         42 if first == 42 and f(21) == 42
+    """)
+
+    check("""
+        type Step = (I64) => I64
+        function step(x: I64): x + 1
+        f: Step := step
+        p := &f
+        42 if @p(41) == 42 and p@(41) == 42
     """)
 
     # A computed callee runs once, before either argument. Its forwarded

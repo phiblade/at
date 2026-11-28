@@ -278,7 +278,7 @@ with TemporaryDirectory() as temp:
                 true: p
                 false: 0
         n: ~I64 := 40
-        pair(*choose(&n, true)).x + pair(0).y
+        pair(choose(&n, true)@).x + pair(0).y
     """)
     check("""
         function recursive(n: I64):
@@ -326,7 +326,7 @@ with TemporaryDirectory() as temp:
         ("match true: _: (a) => a = false", "requires writable storage"),
         ("match false: _: x := 2", "match arm must end with a value"),
         ("match 1:\n  _: v := 2; v\n  *: v", "unknown name"),
-        ("p := match 2: _: (v) => &v\n*p", "address of a local"),
+        ("p := match 2: _: (v) => &v\n@p", "address of a local"),
         ("x := match true:\n  true: 42\n  false: false\nx + 1", "expected type 'I64', got 'variant'"),
         ("function f() => @I64:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
     ]:

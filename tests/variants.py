@@ -127,7 +127,7 @@ with TemporaryDirectory() as tmp:
         values: ~Bool | I64[] := [choose(&n), choose(&n), 0]
         values[2] = true
         p := &values[2]
-        p @= false
+        p@ = false
         42 if inspect(values[0]) == 40 and inspect(values[1]) == 2 and inspect(values[2]) == 0 and n == 2
     """)
 
@@ -351,7 +351,7 @@ with TemporaryDirectory() as tmp:
         function f(n: I64):
             v := g(n - 1) if n else true
             p := &v
-            *p
+            @p
         function g(n: I64): f(n - 1) if n else "x"
         function tag(v: Bool | @U8) => I64:
             match v:
@@ -494,7 +494,7 @@ with TemporaryDirectory() as tmp:
         function inspect(x: Full) => I64:
             if x is Overlap: number(x)
             else: 1 if x else 0
-        function byPointer(p: @Result) => I64: number(*p)
+        function byPointer(p: @Result) => I64: number(@p)
         function snapshot(x: Full) => I64:
             if x is Result:
                 r := x
@@ -535,7 +535,7 @@ with TemporaryDirectory() as tmp:
         struct Cell: v: ~Value
         function set(p: CellPtr, n: I64): p@.v = n
         function number(p: @Value) => I64:
-            v := *p
+            v := @p
             v if v is I64 else 0
         type := 1
         cells: ~Cell[] := [{false}]

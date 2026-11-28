@@ -6,7 +6,7 @@ function distanceSquared(a: @point.Point, b: @point.Point) => I64:
 	measure(a, b, squaredLength)
 
 function measure(a: @point.Point, b: @point.Point, metric: Metric) => I64:
-	delta := displacement(*a, *b)
+	delta := displacement(@a, @b)
 	metric(..delta)
 
 function displacement(a: point.Point, b: point.Point) => point.Offset:

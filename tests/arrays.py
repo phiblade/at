@@ -62,7 +62,7 @@ with TemporaryDirectory() as temp:
         type Byte = U8
         struct Packet: marker: Byte
         function highest() => Byte: 255
-        function store(p: @~Byte, b: Byte) => Byte: p @= b
+        function store(p: @~Byte, b: Byte) => Byte: p@ = b
         low: Byte := 0
         buffer: ~Byte[] := [low, 65, +255]
         buffer[0] = 42
@@ -98,11 +98,11 @@ with TemporaryDirectory() as temp:
         for item: @I64 in items:
             if item == &items[0]: saved = item
         items[0] = 42
-        *saved
+        @saved
     """)
     check("""
         flags: ~Bool[] := [false, true]
-        for flags: @~Bool in flags: flags @= not *flags
+        for flags: @~Bool in flags: flags@ = not @flags
         42 if flags[0] and not flags[1]
     """)
     check("""
@@ -118,7 +118,7 @@ with TemporaryDirectory() as temp:
         ("a := [1]; for p: @~I64 in a: 0", "writable pointer requires writable storage"),
         ("for p: @~I64 in [1]: 0", "writable pointer requires writable storage"),
         ("a: ~I64[] := [1]; for p: @~I64 in (a if true else a): 0", "requires writable storage"),
-        ("a: ~I64[] := [1]; for p: @I64 in a: p @= 0", "assignment requires writable storage"),
+        ("a: ~I64[] := [1]; for p: @I64 in a: p@ = 0", "assignment requires writable storage"),
         ("a: ~I64[] := [1]; for p: @~I64 in a: p = 0", "assignment requires writable storage"),
         ("struct S: x: I64\na: ~S[] := [{1}]; for p: @~S in a: p@.x = 0", "requires writable storage"),
         ("a := [true]; for p: @I64 in a: 0", "expected pointer of type '@I64'"),
@@ -209,11 +209,11 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         function forward(p: @Bool): saved := p; score(saved)
-        function score(flags: @Bool): 42 if *flags
+        function score(flags: @Bool): 42 if @flags
         flags := [true]
         forward(flags)
     """)
-    (root / "lib.at").write_text("struct Box: n: ~I64\nfunction read(p: @Box): (*p).n\n")
+    (root / "lib.at").write_text("struct Box: n: ~I64\nfunction read(p: @Box): (@p).n\n")
     check("""
         import lib
         function second(boxes: @lib.Box): boxes[1].n
@@ -227,16 +227,16 @@ with TemporaryDirectory() as temp:
         part + n * 20
     """)
     check("""
-        function bumpFirst(p: @~I64): p @= *p + 1
+        function bumpFirst(p: @~I64): p@ = @p + 1
         numbers: ~I64[] := [41]
         bumpFirst(numbers)
         numbers[0]
     """)
     check("""
-        function read(p: @I64): *p
+        function read(p: @I64): @p
         function update(p: @~I64, q: @I64):
             alias := p
-            stored := alias @= read(p) + 1
+            stored := alias@ = read(p) + 1
             p[1] += stored
             read(p if false else q) + p[1]
         a: ~I64[] := [19, 2]
@@ -251,7 +251,7 @@ with TemporaryDirectory() as temp:
         update(boxes) + boxes[1].n
     """)
     check("""
-        function set(flag: @~Bool): flag @= true
+        function set(flag: @~Bool): flag@ = true
         flags: ~Bool[] := [false]
         42 if set(flags) and flags[0]
     """)
@@ -266,7 +266,7 @@ with TemporaryDirectory() as temp:
         stored + values[1] + calls[0] * 2
     """)
     check("""
-        function bump(p: @~I64): p @= *p + 1
+        function bump(p: @~I64): p@ = @p + 1
         count: ~I64 := 40
         alias := &count
         bump(alias)
@@ -279,9 +279,9 @@ with TemporaryDirectory() as temp:
         p: ~@~I64 := &a
         original: @I64 := p
         selected := p = &b
-        selected @= 1
-        p @= b + 21
-        *original + b
+        selected@ = 1
+        p@ = b + 21
+        @original + b
     """)
     check("""
         import lib
@@ -297,7 +297,7 @@ with TemporaryDirectory() as temp:
     check("""
         flag: ~Bool := false
         fixed: @~Bool := &flag
-        fixed @= true
+        fixed@ = true
         p: ~@I64 := [1, 2]
         first := p[0] + p[1]
         p = [0, 39] if flag else [0, 0]
@@ -307,14 +307,14 @@ with TemporaryDirectory() as temp:
     """)
     # Read the base pointer before the index expression rebinds it.
     check("""
-        function zero(p: @I64): *p - *p
+        function zero(p: @I64): @p - @p
         a := 20; b := 22
         p: ~@I64 := &a
         old := p[zero((p = &b))]
-        old + *p
+        old + @p
     """)
     check("""
-        function readOr(p: @I64, fallback: I64) => I64: fallback if p == 0 else *p
+        function readOr(p: @I64, fallback: I64) => I64: fallback if p == 0 else @p
         a: ~I64 := 0; b: ~I64 := 0
         p: ~@~I64 := &a
         view: @I64 := p
@@ -353,11 +353,11 @@ with TemporaryDirectory() as temp:
     """)
     # A later operand can redirect p after the left operand captured its address.
     check("""
-        function offset(view: @I64): *view - 20
+        function offset(view: @I64): @view - 20
         values := [10, 21, 42]
         p: ~@I64 := values
         chosen := p + offset((p = &values[1]))
-        42 if chosen == p and *chosen == 21 and *(p + -1) == 10
+        42 if chosen == p and @chosen == 21 and (p + -1)@ == 10
     """)
     check("""
         function span(p: @I64, q: @I64): advanced := p + stride(); advanced - q
@@ -365,12 +365,12 @@ with TemporaryDirectory() as temp:
         values := [10, 20, 42]
         p: @I64 := values
         fromEnd := (0 if false else p) + (true if false else 2)
-        42 if *fromEnd == 42 and span(p, &values[1]) == 1
+        42 if @fromEnd == 42 and span(p, &values[1]) == 1
     """)
     check("""
-        function set(p: @~Bool): p @= true
+        function set(p: @~Bool): p@ = true
         function change(flag: ~Bool): set(&flag); flag
-        function read(p: @Bool): *p
+        function read(p: @Bool): @p
         function original(flag: Bool): read(&flag)
         flag := false
         42 if change(flag) and not original(flag)
@@ -379,14 +379,14 @@ with TemporaryDirectory() as temp:
         import lib
         struct Outer: box: ~lib.Box
         function bump(p: @~I64): p[0] += 1
-        function update(p: @~Outer): bump(&(*p).box.n)
+        function update(p: @~Outer): bump(&(@p).box.n)
         obj: ~Outer := {{41}}
         update(&obj)
         lib.read(&obj.box)
     """)
     check("""
         function nextIndex(calls: @~I64): calls[0] += 1
-        function bump(p: @~I64): p @= *p + 1
+        function bump(p: @~I64): p@ = @p + 1
         function update(p: @~I64): bump(&p[0])
         calls: ~I64 := 0
         values: ~I64[] := [0, 40, 0]
@@ -396,7 +396,7 @@ with TemporaryDirectory() as temp:
     # A later call can now mutate a named operand or initializer through its address.
     check("""
         struct Pair: a: I64; b: I64
-        function set(p: @~I64): p @= 1
+        function set(p: @~I64): p@ = 1
         function sum(a: I64, b: I64): a + b
         n: ~I64 := 41
         a := n + set(&n)
@@ -418,7 +418,7 @@ with TemporaryDirectory() as temp:
         values: ~I64[] := [7, 40]
         second(values)[0] += 2
         found := choose(readOnly(second(values)), true)
-        42 if found == &values[1] and *found == 42 and choose(found, false) == 0
+        42 if found == &values[1] and @found == 42 and choose(found, false) == 0
     """)
     assert "static const int64_t * at_fn_readOnly(" in (root / "main.c").read_text()
     check("""
@@ -431,10 +431,10 @@ with TemporaryDirectory() as temp:
         boxes[1].n
     """)
     check("""
-        function relay(p: @Bool): alias: @Bool := p; &*alias
+        function relay(p: @Bool): alias: @Bool := p; &@alias
         function absent() => @Bool: 0
         flag := true
-        42 if *relay(&flag) and absent() == 0
+        42 if relay(&flag)@ and absent() == 0
     """)
     check("""
         function select(p: @I64) => @I64:
@@ -443,7 +443,28 @@ with TemporaryDirectory() as temp:
             cursor = p
             cursor
         value := 42
-        *select(&value)
+        select(&value)@
+    """)
+    # Prefix @ binds before a subscript. Postfix @ follows the lookup result.
+    check("""
+        range Labels: First = "A"; Second = "*"
+        slots := Labels
+        i := Second
+        p := &slots
+        word := @p[i]
+        42 if word@ == 42 and slots[i]@ == 42
+    """)
+    # Both spellings name writable storage. A computed target runs once and
+    # a compound update captures its old value before the RHS writes to it.
+    check("""
+        function select(p: @~I64, calls: @~I64): @calls += 1; p
+        function replace(p: @~I64): p@=100; 2
+        x: ~I64 := 0
+        calls: ~I64 := 0
+        p := &x
+        @p = 40
+        result := select(p, &calls)@ += replace(p)
+        42 if x == 42 and result == 42 and calls == 1
     """)
     local_address = "cannot return the address of a local"
     param_address = "cannot return the address of a value parameter"
@@ -457,7 +478,7 @@ with TemporaryDirectory() as temp:
         ("function f(): a := [1]; p: @I64 := a; p", "cannot return a pointer to local array storage"),
         ("function f(p: @I64) => @~I64: p", "requires writable storage"),
         ("function f(p: @I64) => @Bool: p", "expected pointer of type '@Bool'"),
-        ("function f(p: @~I64) => @I64: p\nn: ~I64 := 1; f(&n) @= 2", "requires writable storage"),
+        ("function f(p: @~I64) => @I64: p\nn: ~I64 := 1; f(&n)@ = 2", "requires writable storage"),
         ("function f() => @I64: 1", "expected pointer of type '@I64'"),
         ("function f() => @I64 0", "expected ':' after result type"),
     ]:
@@ -473,58 +494,61 @@ with TemporaryDirectory() as temp:
         ("p: @I64 := 0; values := [1]; p == values", "pointers to the same type"),
         ("p: @I64 := 0; p < 0", "unexpected pointer value"),
         ("a: ~I64 := 1; p: @~I64 := &a; p = &a; 0", "assignment requires writable storage"),
-        ("a: ~I64 := 1; p: ~@I64 := &a; p @= 2", "assignment requires writable storage"),
+        ("a: ~I64 := 1; p: ~@I64 := &a; p@ = 2", "assignment requires writable storage"),
         ("a := 1; p: @~I64 := &a", "requires writable storage"),
         ("a := [1]; p: ~@~I64 := 0; p = a; 0", "requires writable storage"),
         ("a: ~I64 := 1; p: ~@I64 := &a; q: @~I64 := (p = &a)", "requires writable storage"),
         ("b: ~Bool := true; p: ~@~I64 := 0; p = &b; 0", "expected pointer of type '@~I64'"),
         ("p: @I64 := 1", "expected pointer of type '@I64'"),
         ("p: ~@I64 := 0; p = 42; 0", "expected pointer of type '@I64'"),
-        ("function f(p: @~I64): p @= 1\nn := 0; f(&n)", "requires writable storage"),
-        ("function f(p: @~I64): *p\nfunction g(n: I64): f(&n)", "requires writable storage"),
-        ("function f(p: @~I64): *p\na := [0]; f(&a[0])", "requires writable storage"),
-        ("function f(p: @~I64): *p\nfunction g(q: @I64): f(&q[0])", "requires writable storage"),
-        ("struct S: n: ~I64\ns := S{0}; p := &s.n; p @= 1", "requires writable storage"),
-        ("struct S: n: I64\ns: ~S := {0}; p := &s.n; p @= 1", "requires writable storage"),
+        ("function f(p: @~I64): p@ = 1\nn := 0; f(&n)", "requires writable storage"),
+        ("function f(p: @~I64): @p\nfunction g(n: I64): f(&n)", "requires writable storage"),
+        ("function f(p: @~I64): @p\na := [0]; f(&a[0])", "requires writable storage"),
+        ("function f(p: @~I64): @p\nfunction g(q: @I64): f(&q[0])", "requires writable storage"),
+        ("struct S: n: ~I64\ns := S{0}; p := &s.n; p@ = 1", "requires writable storage"),
+        ("struct S: n: I64\ns: ~S := {0}; p := &s.n; p@ = 1", "requires writable storage"),
         ("a := [1]; p := &a[1]", "array index out of bounds"),
         ("x := 1; p := &(x + 1)", "address of a temporary"),
         ("struct S: n: I64\nfunction make(): S{1}\np := &make().n", "address of a temporary"),
         ("p := &[1][0]", "address of a temporary"),
         ("a := [1]; p := &a", "pointers to whole arrays"),
         ("n := 1; p := &n; q := &p", "pointers to pointers"),
-        ("function f(p: @~I64): p @= 1\na := [0]; f(a)", "requires writable storage"),
+        ("function f(p: @~I64): p@ = 1\na := [0]; f(a)", "requires writable storage"),
         ("function f(p: @~I64): p[0] += 1\nf([0])", "requires writable storage"),
-        ("function f(p: @~I64): p @= 1\nfunction g(q: @I64): f(q)", "requires writable storage"),
-        ("function f(p: @~I64): p @= 1\nfunction g(p: @~I64, q: @I64): f(p if true else q)",
+        ("function f(p: @~I64): p@ = 1\nfunction g(q: @I64): f(q)", "requires writable storage"),
+        ("function f(p: @~I64): p@ = 1\nfunction g(p: @~I64, q: @I64): f(p if true else q)",
          "requires writable storage"),
-        ("function f(p: @I64): p @= 1", "assignment requires writable storage"),
+        ("function f(p: @I64): p@ = 1", "assignment requires writable storage"),
         ("function f(p: @~I64, q: @~I64): p = q", "assignment requires writable storage"),
-        ("function f(p: @~I64): *p = 3", "expected a writable name"),
-        ("function f(p: @~I64): p @= (p[0] += 1)", "assignments cannot be nested"),
-        ("function f(p: @~I64): (p @= 1) @= 2", "assignments cannot be nested"),
-        ("function f(p: @~Bool): p @= 42", "expected type 'Bool'"),
+        ("function f(p: @~I64): *p = 3", "expected an expression"),
+        ("function f(p: @I64): @p += 3", "requires writable storage"),
+        ("function f(p: @I64): p@ *= 3", "requires writable storage"),
+        ("function getPoint(p: @I64): p\nx := 42; @getPoint(&x)", "dereference requires a pointer"),
+        ("function f(p: @~I64): p@ = (p[0] += 1)", "assignments cannot be nested"),
+        ("function f(p: @~I64): (p@ = 1)@ = 2", "assignments cannot be nested"),
+        ("function f(p: @~Bool): p@ = 42", "expected type 'Bool'"),
         ("function f(p: @~Bool): p[0] += 1", "expected type 'Bool'"),
-        ("function f(p: @~I64): *p\na: ~Bool[] := [true]; f(a)", "expected pointer of type '@~I64'"),
-        ("function f(): 5 @= 1", "dereference requires a pointer"),
+        ("function f(p: @~I64): @p\na: ~Bool[] := [true]; f(a)", "expected pointer of type '@~I64'"),
+        ("function f(): 5@ = 1", "dereference requires a pointer"),
         ("struct S: n: I64\nfunction f(p: @~S): p[0].n = 2", "assignment requires writable storage"),
-        ("struct S: n: ~I64\nfunction f(p: @~S): p @= S{0}", "assignment requires a scalar target"),
+        ("struct S: n: ~I64\nfunction f(p: @~S): p@ = S{0}", "assignment requires a scalar target"),
         ("function f(p: @I64): p[0] = 1", "assignment requires writable storage"),
         ("struct Box: n: ~I64\nfunction f(p: @Box): p[0].n += 2", "assignment requires writable storage"),
         ("function f(p: @I64, q: @I64): p = q", "assignment requires writable storage"),
-        ("function f(p: @I64): *p\na := [true]; f(a)", "pointer"),
-        ("function f(p: @I64): *p\nf(42)", "pointer"),
-        ("function f(p: @I64): *p\nfunction g(q: @Bool): f(q)", "pointer"),
+        ("function f(p: @I64): @p\na := [true]; f(a)", "pointer"),
+        ("function f(p: @I64): @p\nf(42)", "pointer"),
+        ("function f(p: @I64): @p\nfunction g(q: @Bool): f(q)", "pointer"),
         ("function f(p: @I64): p + p", "cannot add two pointers"),
         ("function f(p: @I64): 1 - p", "cannot subtract a pointer from an integer"),
         ("function f(p: @I64, q: @Bool): p - q", "pointers to the same type"),
         ("p: ~@I64 := 0; p *= 2; 0", "pointer compound assignment"),
         ("p: ~@I64 := 0; p += p; 0", "unexpected pointer value"),
         ("p: @I64 := 0; p -= 1; 0", "assignment requires writable storage"),
-        ("function f(p: @I64): (p + 1) @= 5", "requires writable storage"),
-        ("function f(p: @I64, q: @~I64): ((p if false else q) + 1) @= 5", "requires writable storage"),
+        ("function f(p: @I64): (p + 1)@ = 5", "requires writable storage"),
+        ("function f(p: @I64, q: @~I64): ((p if false else q) + 1)@ = 5", "requires writable storage"),
         ("struct S: x: I64\nfunction f(p: @I64): p + S{1}", "expected type 'I64'"),
         ("function f(p: @I64): -p", "unexpected pointer value"),
-        ("function f(): *42", "dereference requires a pointer"),
+        ("function f(): @42", "dereference requires a pointer"),
         ("for x in 5: 0", "'in' iteration requires an array"),
         ("for x in [42]: x = 1", "assignment requires writable storage"),
         ("struct Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",

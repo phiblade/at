@@ -123,7 +123,7 @@ function divides(n: I64, d: I64) => Bool:
 
 ```text
 function popDigit(number: @~I64) => I64:
-	match *number:
+	match @number:
 		0: 0
 		_: (n) => n % 10
 		*: number[0] /= 10
@@ -250,7 +250,7 @@ To work on the elements in place, bind a pointer in the loop header.
 ```text
 values: ~I64[] := [19, 21]
 for p: @~I64 in values:
-	p @= *p + 1
+	p@ += 1
 values[0] + values[1]  # 42
 ```
 
@@ -271,26 +271,26 @@ sum(numbers, 3)
 
 This returns `42`. Passing a named array to an `@T` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
 
-`*values` reads the first element. The function can forward the pointer to another `@I64` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+`@values` reads the first element. The function can forward the pointer to another `@I64` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
 
 ## Write through a pointer
 
 ```text
 function bump(p: @~I64):
-	p @= *p + 1
+	@p += 1
 
 count: ~I64 := 41
 bump(&count)
 count  # 42
 ```
 
-`@~I64` keeps the pointer fixed and grants write access to its elements. `p @= value` stores into the first element and yields the stored value. Use `p[i] = value` or `p[i] += amount` to update an indexed element. A compound update evaluates the target and reads its old value before evaluating the right operand.
+`@~I64` keeps the pointer fixed and grants write access to its elements. Both `@p` and `p@` designate the first element. Write `@p = value` or `p@ += amount` to update it. A compound update evaluates the target and reads its old value before evaluating the right operand.
 
 `&count` takes the address of the caller's variable. You can also take the address of a value parameter, a struct field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
 
 `&` preserves permissions. If `count` is declared with `count := 41`, its address has type `@I64` and calling `bump(&count)` is a compile error. A reader accepting `@I64` can use either kind of address.
 
-For a pointer to a struct, `p@.field` is shorthand for `(*p).field`. An `@Point` can read `p@.x`. An `@~Point` can also update it if `x` is writable. Use `&p@.x` to pass the address of that field.
+Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. For a pointer to a struct, `p@.field` and `@p.field` both mean `(@p).field`. Use `&p@.x` to pass the address of that field.
 
 ## Return a pointer
 
@@ -300,7 +300,7 @@ function last(values: @I64, count: I64) => @I64:
 
 numbers := [10, 42]
 p := last(numbers, 2)
-*p if p != 0  # 42
+@p if p != 0  # 42
 ```
 
 The result points into `numbers`, which must stay alive while `p` is used. An explicit `@T` result gives callers read-only access even when the function receives writable storage. Use `@~T` to preserve write access, or omit the annotation to infer the result type. The compiler rejects direct returns such as `&local` and `&valueParameter`.
@@ -313,17 +313,17 @@ b: ~I64 := 0
 p: ~@~I64 := &a
 original: @I64 := p
 p = &b
-p @= 22
-*original + b  # 42
+p@ = 22
+@original + b  # 42
 ```
 
-The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `@` lets `p @= 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
+The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `@` lets `p@ = 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
 
 `==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
 
 ```text
 function readOr(p: @I64, fallback: I64) => I64:
-	fallback if p == 0 else *p
+	fallback if p == 0 else @p
 ```
 
 ## Walk an array with a pointer
@@ -334,7 +334,7 @@ p: ~@I64 := values
 end := p + 3
 total: ~I64 := 0
 while p != end:
-	total += *p
+	total += @p
 	p += 1
 total  # 42
 ```
