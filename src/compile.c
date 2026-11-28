@@ -1250,7 +1250,7 @@ static void alias_definition(Parser *p)
                 tail = &param->next;
             } while (more_items(p, ')'));
         }
-        expect(p, ':', "expected ':' before callable result type");
+        expect(p, TOK_ARROW, "expected '=>' before callable result type");
     }
     alias->target = parse_storage_type(p);
     alias->pending_parameter = alias->parameters;

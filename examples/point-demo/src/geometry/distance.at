@@ -1,6 +1,6 @@
 import point
 
-type Metric = (I64, I64): I64
+type Metric = (I64, I64) => I64
 
 function distanceSquared(a: @point.Point, b: @point.Point) => I64:
 	measure(a, b, squaredLength)

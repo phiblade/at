@@ -55,10 +55,10 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 
 ## Pass a function
 
-A callable type lists its positional parameter types and result. A named function supplies its address when used as a value.
+A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.
 
 ```text
-type Transform = (I64): I64
+type Transform = (I64) => I64
 
 function twice(f: Transform, x: I64) => I64: f(f(x))
 function increment(x: I64): x + 1

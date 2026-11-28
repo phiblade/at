@@ -24,13 +24,13 @@ with TemporaryDirectory() as tmp:
         assert subprocess.run([root / 'run'], timeout=5).returncode == 42, source
 
     (root / 'ops.at').write_text(dedent("""
-        type Step = (I64): I64
+        type Step = (I64) => I64
         function increment(x: I64): x + 1
         function twice(f: Step, x: I64): f(f(x))
     """))
     check("""
         import ops
-        type AlsoStep = (I64): I64
+        type AlsoStep = (I64) => I64
         function pick(useLocal: Bool): local if useLocal else ops.increment
         function local(x: ~I64): x += 2
         first: AlsoStep := pick(false)
@@ -40,8 +40,8 @@ with TemporaryDirectory() as tmp:
 
     # A forward-inferred callee supplies the type of a bare struct literal.
     check("""
-        type Factory = (): Reader
-        type Reader = (Point): I64
+        type Factory = () => Reader
+        type Reader = (Point) => I64
         struct Point: x: I64
         function use():
             f := choose()
@@ -54,7 +54,7 @@ with TemporaryDirectory() as tmp:
 
     # Save the target before evaluating arguments that mutate it.
     check("""
-        type Step = (I64): I64
+        type Step = (I64) => I64
         function add(x: I64): x + 1
         function double(x: I64): x * 2
         function replace(slot: @~Step):
@@ -81,7 +81,7 @@ with TemporaryDirectory() as tmp:
 
     # A callback signature can mention the struct that stores it by value.
     check("""
-        type Visit = (Item): I64
+        type Visit = (Item) => I64
         struct Item: n: I64; visitor: Visit
         function read(item: Item): item.n
         item := Item{42, read}
@@ -89,9 +89,9 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Fold = (Result, I64): Result
+        type Fold = (Result, I64) => Result
         type Result = I64 | Bool
-        type Higher = (Fold): Fold
+        type Higher = (Fold) => Fold
         struct Args: result: Result; extra: I64
         function identity(op: Fold): op
         function add(v: Result, n: I64) => Result: v + n if v is I64 else false
@@ -102,7 +102,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Step = (I64): I64
+        type Step = (I64) => I64
         function inc(x: I64): x + 1
         function run(v: Step | I64): v(41) if v is Step else v
         off: Step := 0
@@ -110,16 +110,17 @@ with TemporaryDirectory() as tmp:
     """)
 
     for source, message in [
-        ('type F = (I64): Bool\nfunction n(x: I64): x\nf: F := n', 'incompatible function signature'),
-        ('type F = (I64): I64\nfunction n(x: Bool): 42\nf: F := n', 'incompatible function signature'),
-        ('type F = (): I64\nfunction n(x: I64): 42\nf: F := n', 'incompatible function signature'),
-        ('type F = (@I64): I64\nfunction n(p: @~I64): p[0] += 1\nf: F := n', 'incompatible function signature'),
-        ('type F = (I64): I64\nfunction bad(f: F): f()', 'too few arguments'),
-        ('type F = (): I64\nfunction bad(f: F): f(1)', 'too many arguments'),
-        ('type F = (Bool): I64\nfunction bad(f: F): f(42)', "expected type 'Bool'"),
-        ('type Factory = (F): I64\ntype F = (): Factory', 'cyclic type alias'),
-        ('type F = (): I64\nfunction bad(f: F): f + 1', "expected type 'I64'"),
-        ('type F = (): I64\nfunction bad(f: F): f = 0', 'assignment requires writable storage'),
+        ('type F = (I64): I64', "expected '=>' before callable result type"),
+        ('type F = (I64) => Bool\nfunction n(x: I64): x\nf: F := n', 'incompatible function signature'),
+        ('type F = (I64) => I64\nfunction n(x: Bool): 42\nf: F := n', 'incompatible function signature'),
+        ('type F = () => I64\nfunction n(x: I64): 42\nf: F := n', 'incompatible function signature'),
+        ('type F = (@I64) => I64\nfunction n(p: @~I64): p[0] += 1\nf: F := n', 'incompatible function signature'),
+        ('type F = (I64) => I64\nfunction bad(f: F): f()', 'too few arguments'),
+        ('type F = () => I64\nfunction bad(f: F): f(1)', 'too many arguments'),
+        ('type F = (Bool) => I64\nfunction bad(f: F): f(42)', "expected type 'Bool'"),
+        ('type Factory = (F) => I64\ntype F = () => Factory', 'cyclic type alias'),
+        ('type F = () => I64\nfunction bad(f: F): f + 1', "expected type 'I64'"),
+        ('type F = () => I64\nfunction bad(f: F): f = 0', 'assignment requires writable storage'),
         ('function bad(): op := later(); op()\nfunction later(): ops.increment\nimport ops', 'too few arguments'),
         ('function self(): self', 'cannot infer recursive type'),
     ]:

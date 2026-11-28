@@ -23,7 +23,7 @@
             { "include": "#type-expression" }
           ]
         },
-        { "name": "punctuation.separator.return-type.at", "match": ":" },
+        { "include": "#arrow" },
         { "include": "#type-expression" }
       ]
     },
@@ -97,7 +97,7 @@
     { "name": "variable.other.property.at", "match": "(?<!\\.\\.)(?<=\\.)[a-zA-Z_][a-zA-Z_0-9]*" },
     { "include": "#variant-operator" },
     { "name": "keyword.operator.spread.at", "match": "\\.\\." },
-    { "name": "keyword.operator.arrow.at", "match": "=>" },
+    { "include": "#arrow" },
     { "include": "#pointer-operator" },
     { "name": "keyword.operator.comparison.at", "match": "==|!=|[<>]=?" },
     { "name": "keyword.operator.assignment.at", "match": ":=|[-+*/%]?=" },
@@ -109,6 +109,7 @@
     }
   ],
   "repository": {
+    "arrow": { "name": "keyword.operator.arrow.at", "match": "=>" },
     "type-expression": {
       "patterns": [
         {

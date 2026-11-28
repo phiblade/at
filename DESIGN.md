@@ -321,11 +321,11 @@ Returning a fresh value may construct it directly in caller-provided storage, av
 
 Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
 
-Callable type aliases list positional parameters and a result. The planned labeled form exposes parameter names for labeled calls.
+Callable type aliases use `(parameter types) => result type`. The planned labeled form exposes parameter names for labeled calls.
 
 ```text
-type Operation = (I64, I64): I64
-type LabeledOperation = (left: I64, right: I64): I64
+type Operation = (I64, I64) => I64
+type LabeledOperation = (left: I64, right: I64) => I64
 ```
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
@@ -339,8 +339,8 @@ An exception payload is an ordinary struct. `throw err` raises a checked excepti
 A function can declare its contract with `throws`. When omitted, the compiler infers the checked exceptions and panics that escape the body. Propagated failures contribute to the caller's contract. A callable type spells out its allowed failures, with a trailing `!` on each type that can escape as a panic. Assignment checks this contract along with the parameter and result types.
 
 ```text
-type Reader = (I64): I64 throws ReadError
-type CachedReader = (I64): I64 throws ReadError, BrokenCache!
+type Reader = (I64) => I64 throws ReadError
+type CachedReader = (I64) => I64 throws ReadError, BrokenCache!
 ```
 
 | Call | Behavior |
