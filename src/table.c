@@ -42,8 +42,7 @@ void emit_member_text(FILE *out, const RangeEntry *entry)
 
 void emit_tables(FILE *out, const Program *program)
 {
-    fputs("struct at_value { unsigned tag; union { int64_t number; const uint8_t *text; } data; };\n"
-          "struct at_table { int64_t start, step; uint64_t count; const struct at_value *items; };\n"
+    fputs("struct at_table { int64_t start, step; uint64_t count; const struct at_value *items; };\n"
           "static inline uint64_t at_slot(struct at_table t, int64_t k)\n"
           "{\n"
           "    if (!t.count || (t.step > 0 ? k < t.start : k > t.start)) return UINT64_MAX;\n"
@@ -71,7 +70,7 @@ void emit_tables(FILE *out, const Program *program)
         }
         fprintf(out, "static const struct at_value at_items_%zu[] = {\n", t->id);
         for (RangeEntry *e = t->entries; e; e = e->next) {
-            fprintf(out, "    {%u, {", range_tag(e->value->type));
+            fprintf(out, "    {%u, {", value_tag(e->value->type));
             if (e->value->type == &text_type) {
                 fputs(".text = ", out);
                 emit_member_text(out, e);

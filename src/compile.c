@@ -23,11 +23,11 @@ typedef struct Scope {
     Statement *current;
 } Scope;
 
-typedef struct PendingFieldStore {
+typedef struct PendingStore {
     Expr *assignment;
     const Scope *scope;
-    struct PendingFieldStore *next;
-} PendingFieldStore;
+    struct PendingStore *next;
+} PendingStore;
 
 typedef struct UnusedLocal {
     Statement *binding;
@@ -39,6 +39,9 @@ typedef struct UnusedLocal {
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     Type type;
+    TypeRef ref;
+    Alternative alternative;
+    VariantConversion conversion;
     Expr expr;
     Conditional branch;
     Match match;
@@ -53,7 +56,7 @@ typedef union {
     Structure structure;
     Import import;
     Scope scope;
-    PendingFieldStore store;
+    PendingStore store;
     UnusedLocal unused;
 } Node;
 typedef struct Block {
@@ -74,8 +77,9 @@ typedef struct {
     Token token;
     size_t next_local_id;
     Type *pointers;
-    Type *variants[RANGE_ALL + 1];
-    PendingFieldStore *pending_stores;
+    Type *range_values[RANGE_ALL + 1];
+    unsigned next_tag;
+    PendingStore *pending_stores;
     UnusedLocal *unused_locals;
     jmp_buf failed;
 } Parser;
@@ -461,7 +465,7 @@ static TypeRef parse_type(Parser *p)
 }
 
 /* A storage annotation accepts one pointer layer around a named type. */
-static TypeRef parse_storage_type(Parser *p)
+static TypeRef parse_single_type(Parser *p)
 {
     PointerAccess access = NO_POINTER;
     if (accept(p, '@'))
@@ -469,6 +473,17 @@ static TypeRef parse_storage_type(Parser *p)
     TypeRef type = parse_type(p);
     type.pointer_access = access;
     return type;
+}
+
+static TypeRef parse_storage_type(Parser *p)
+{
+    TypeRef first = parse_single_type(p);
+    TypeRef *part = &first;
+    while (accept(p, '|')) {
+        part = part->next = &allocate(p)->ref;
+        *part = parse_single_type(p);
+    }
+    return first;
 }
 
 static Type *builtin_type(Token name)
@@ -585,18 +600,63 @@ static RangeEntry *find_entry(Parser *p, Token name, RangeTable **owner)
     return NULL;
 }
 
+static bool has_alternative(const Alternative *list, Type *type)
+{
+    for (; list; list = list->next)
+        if (list->type == type)
+            return true;
+    return false;
+}
+
+static void add_alternative(Parser *p, Alternative **list, Type *type)
+{
+    Alternative *item = &allocate(p)->alternative;
+    item->type = type;
+    item->next = *list;
+    *list = item;
+}
+
+/* Intern sets across files and range declarations, independent of spelling order. */
+static Type *variant_type(Parser *p, Alternative *list)
+{
+    Program *program = &p->unit->program;
+    for (Type *v = program->variants; v; v = v->next) {
+        Alternative *a = list, *b = v->alternatives;
+        while (a && b && has_alternative(v->alternatives, a->type)) {
+            a = a->next;
+            b = b->next;
+        }
+        if (!a && !b)
+            return v;
+    }
+    Type *v = &allocate(p)->type;
+    v->name = (Token){.text = "variant", .length = 7};
+    v->alternatives = list;
+    v->next = program->variants;
+    v->variant_id = v->next ? v->next->variant_id + 1 : 1;
+    program->variants = v;
+    for (Alternative *a = list; a; a = a->next) {
+        if (!value_tag(a->type))
+            a->type->tag = TAG_FIRST_USER + p->next_tag++;
+        if (value_tag(a->type) >= TAG_TABLE)
+            v->custom_layout = true;
+    }
+    return v;
+}
+
 static Type *table_value_type(Parser *p, unsigned tags)
 {
     if (tags == RANGE_INTEGER) return &i64_type;
     if (tags == RANGE_BOOL) return &bool_type;
     if (tags == RANGE_TEXT) return &text_type;
-    if (!p->variants[tags]) {
-        Type *type = &allocate(p)->type;
-        type->name = (Token){.text = "range value", .length = 11};
-        type->alternatives = tags;
-        p->variants[tags] = type;
+    if (!p->range_values[tags]) {
+        Alternative *list = NULL;
+        if (tags & RANGE_INTEGER) add_alternative(p, &list, &i64_type);
+        if (tags & RANGE_BOOL) add_alternative(p, &list, &bool_type);
+        if (tags & RANGE_TEXT) add_alternative(p, &list, &text_type);
+        p->range_values[tags] = variant_type(p, list);
     }
-    return p->variants[tags];
+    return p->range_values[tags];
 }
 
 static void check_package_name(Parser *p, Token name)
@@ -681,7 +741,7 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
             e->value = node(p, LITERAL, member);
             e->value->value = key;
         }
-        tags |= range_tag(e->value->type);
+        tags |= value_tag(e->value->type);
         if (end_statement(p)) {
             if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
                 break;
@@ -792,7 +852,7 @@ static Loop *parse_loop(Parser *p, unsigned depth)
                 fail(p, p->token, "key/value iteration uses inferred bindings");
             if (p->token.kind != '@')
                 fail(p, p->token, "expected '@T' or '@~T' for a reference loop variable");
-            iteration->variable.type = parse_storage_type(p);
+            iteration->variable.type = parse_single_type(p);
         }
         if (accept_word(p, "from")) {
             if (iteration->value_variable)
@@ -894,7 +954,7 @@ static Expr *match_label(Parser *p)
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
     if (label.kind == '@' || label.kind == TOK_NAME) {
         Expr *pattern = node(p, TYPE_PATTERN, label);
-        pattern->pattern = parse_storage_type(p);
+        pattern->pattern = parse_single_type(p);
         return pattern;
     }
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -922,7 +982,7 @@ static bool starts_arm_lambda(const Parser *p)
         return false;
     Token t = next_token(&peek);
     while (t.kind == TOK_NAME || t.kind == ':' || t.kind == '@' || t.kind == '~' ||
-           t.kind == '.' || t.kind == ',' || t.kind == TOK_NEWLINE)
+           t.kind == '.' || t.kind == ',' || t.kind == '|' || t.kind == TOK_NEWLINE)
         t = next_token(&peek);
     return t.kind == ')' && next_token(&peek).kind == TOK_ARROW;
 }
@@ -1034,7 +1094,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
             (*tail)->type = parse_storage_type(p);
-            if ((*tail)->writable && (*tail)->type.pointer_access)
+            if ((*tail)->writable && !(*tail)->type.next && (*tail)->type.pointer_access)
                 fail(p, param, "rebinding pointer parameters is not supported yet");
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
@@ -1222,28 +1282,34 @@ static void check_writable_type(Parser *p, const TypeRef *type, bool writable)
         fail(p, type->name, "ordinals are read-only");
 }
 
-static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
+static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
 {
-    if (s->complete)
+    if ((!type->record && !type->custom_layout) || type->complete)
         return tail;
-    s->visiting = true;
-    for (Member *m = s->fields; m; m = m->next) {
-        p->file = s->file;
-        resolve_storage_type(p, &m->type);
-        check_writable_type(p, &m->type, m->writable);
-        Structure *nested = m->type.resolved->record;
-        if (nested) {
-            if (nested->visiting)
-                fail(p, m->type.name, "recursive struct has no finite by-value layout");
-            tail = resolve_layout(p, nested, tail);
+    if (type->visiting)
+        fail(p, where, "recursive struct has no finite by-value layout");
+    type->visiting = true;
+    if (type->record) {
+        Structure *s = type->record;
+        for (Member *m = s->fields; m; m = m->next) {
+            p->file = s->file;
+            resolve_storage_type(p, &m->type);
+            check_writable_type(p, &m->type, m->writable);
+            tail = resolve_layout(p, m->type.resolved, m->type.name, tail);
+            if (needs_initializer(m->type.resolved))
+                s->needs_initializer = true;
         }
-        if (needs_initializer(m->type.resolved))
-            s->needs_initializer = true;
+    } else {
+        SourceFile *file = p->file;
+        for (Alternative *a = type->alternatives; a; a = a->next) {
+            p->file = file;
+            tail = resolve_layout(p, a->type, where, tail);
+        }
     }
-    s->visiting = false;
-    s->complete = true;
-    *tail = s;
-    return &s->next_layout;
+    type->visiting = false;
+    type->complete = true;
+    *tail = type;
+    return &type->next_layout;
 }
 
 static bool resolve_table_constant(Parser *p, Expr *expr)
@@ -1342,10 +1408,20 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
 
 static void resolve_storage_type(Parser *p, TypeRef *type)
 {
-    resolve_type(p, type);
-    check_writable_type(p, type, type->pointer_access == WRITE_POINTER);
-    if (type->pointer_access)
-        type->resolved = pointer_type(p, type->resolved, type->pointer_access);
+    Alternative *list = NULL;
+    for (TypeRef *part = type; part; part = part->next) {
+        resolve_type(p, part);
+        check_writable_type(p, part, part->pointer_access == WRITE_POINTER);
+        if (part->pointer_access)
+            part->resolved = pointer_type(p, part->resolved, part->pointer_access);
+        if (type->next) {
+            if (has_alternative(list, part->resolved))
+                fail(p, part->name, "duplicate variant alternative");
+            add_alternative(p, &list, part->resolved);
+        }
+    }
+    if (list)
+        type->resolved = variant_type(p, list);
 }
 
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
@@ -1408,6 +1484,15 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
     TypeRef *type = &expr->construct.type;
     resolve_type(p, type);
     expr->type = type->name.text ? type->resolved : expr->expected;
+    if (!type->name.text && expr->expected && expr->expected->alternatives) {
+        expr->type = NULL;
+        for (Alternative *a = expr->expected->alternatives; a; a = a->next) {
+            if (!a->type->record) continue;
+            if (expr->type)
+                fail(p, expr->token, "name the struct when several variant alternatives are structs");
+            expr->type = a->type;
+        }
+    }
     if (!expr->type || !expr->type->record)
         fail(p, expr->token, "initializer needs a struct type");
     Expr *first = expr->construct.items;
@@ -1499,7 +1584,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (!first)
             fail(p, expr->token, "zero-length arrays are not supported yet");
         Type *element = expected ? expected->element : NULL;
-        if (expected && !element) {
+        if (expected && !element && !expected->alternatives) {
             element = expected->pointee;
             if (!element)
                 fail(p, expr->token, "expected a scalar or struct value, got an array literal");
@@ -1539,8 +1624,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
             target->binding->reassigned = true;
         expr->type_source = target;
-        if (expr->token.kind == '=' && target->kind == FIELD && !target->type_known) {
-            PendingFieldStore *store = &allocate(p)->store;
+        if (expr->token.kind != TOK_COMPOUND_ASSIGN && !target->type_known) {
+            PendingStore *store = &allocate(p)->store;
             store->assignment = expr;
             store->scope = save_scope(p, scope);
             store->next = p->pending_stores;
@@ -1550,7 +1635,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *context = NULL;
         if (expr->token.kind == TOK_COMPOUND_ASSIGN)
             context = &i64_type;
-        else if (target->type && target->type->pointee)
+        else if (target->type && (target->type->pointee || target->type->alternatives))
             context = target->type;
         resolve(p, scope, expr->operands.right, context);
         break;
@@ -1559,6 +1644,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Conditional *branch = expr->branch;
         Scope nested = {.parent = scope, .function = scope->function};
         Type *condition_context = retains_condition(expr) && !expr->discarded ? expected : &i64_type;
+        /* A short-circuit tests the scalar, then tags it only if retained. */
+        if (condition_context && condition_context->alternatives)
+            condition_context = NULL;
         resolve(p, scope, branch->condition, condition_context);
         resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
         if (branch->no.first)
@@ -1903,6 +1991,28 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         (found == &bool_type || found == &u8_type || is_ordinal(found))) ||
         (wanted == &ordinal_type && is_ordinal(found)) || (wanted == &range_type && is_table(found)))
         return;
+    if (wanted->alternatives) {
+        if (!found->alternatives) {
+            if (!variant_member(wanted, found))
+                fail(p, where, "value does not match any variant alternative");
+            return;
+        }
+        for (Alternative *a = found->alternatives; a; a = a->next)
+            if (!variant_contains(wanted, a->type))
+                fail(p, where, "destination variant does not admit every source alternative");
+        if (found->custom_layout || wanted->custom_layout) {
+            VariantConversion **list = &p->unit->program.conversions;
+            for (VariantConversion *c = *list; c; c = c->next)
+                if (c->from == found && c->to == wanted)
+                    return;
+            VariantConversion *c = &allocate(p)->conversion;
+            c->from = found;
+            c->to = wanted;
+            c->next = *list;
+            *list = c;
+        }
+        return;
+    }
     if (wanted->pointee) {
         if (wanted->pointee == found->pointee) {
             if (wanted->pointer_access == WRITE_POINTER)
@@ -1940,9 +2050,42 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     fail(p, where, message);
 }
 
-static void check_expected_type(Parser *p, const Expr *expr)
+static void check_value_type(Parser *p, Expr *expr, Type *wanted)
 {
-    Type *wanted = expr->expected;
+    if (wanted->alternatives && !expr->type->alternatives) {
+        Type *member = variant_member(wanted, expr->type);
+        int64_t key;
+        if ((!member || member == &i64_type) && is_ordinal(expr->type) && known_integer(expr, &key)) {
+            for (Alternative *a = wanted->alternatives; a; a = a->next)
+                if (a->type->keys && range_slot(a->type->keys, key, NULL)) {
+                    member = a->type;
+                    break;
+                }
+        }
+        if (!member && (expr->type->element || is_zero_literal(expr))) {
+            Type *pointer = NULL;
+            for (Alternative *a = wanted->alternatives; a; a = a->next) {
+                Type *t = a->type;
+                if (!t->pointee) continue;
+                if (expr->type->element) {
+                    if (t->pointee != expr->type->element ||
+                        (t->pointer_access == WRITE_POINTER && !expr->writable))
+                        continue;
+                    if (!pointer || t->pointer_access == WRITE_POINTER)
+                        pointer = t;
+                } else {
+                    if (pointer)
+                        fail(p, expr->token, "null matches several variant alternatives (give it a pointer type)");
+                    pointer = t;
+                }
+            }
+            member = pointer;
+        }
+        if (!member)
+            fail(p, expr->token, "value does not match any variant alternative");
+        expr->injection = member;
+        return;
+    }
     int64_t key;
     if (wanted->keys && is_ordinal(expr->type) && known_integer(expr, &key) &&
         range_slot(wanted->keys, key, NULL))
@@ -2011,6 +2154,14 @@ static void check_spread(Parser *p, const Expr *call)
         fail(p, where, "too few arguments from struct spread");
 }
 
+static bool carries_pointer(const Type *type)
+{
+    if (type->pointee) return true;
+    for (Alternative *a = type->alternatives; a; a = a->next)
+        if (a->type->pointee) return true;
+    return false;
+}
+
 static void queue_pointer_source(Expr **pending, Expr *source)
 {
     if (source && !source->return_checked) {
@@ -2031,6 +2182,8 @@ static void check_pointer_return(Parser *p, Expr *result)
         pending = e->next_return_check;
         if (e->type->element)
             fail(p, e->token, "cannot return a pointer to local array storage");
+        if (!carries_pointer(e->type))
+            continue;
         if (e->kind == ADDRESS_OF) {
             Expr *base = storage_base(e->operands.right);
             if (base->kind == NAME_REF)
@@ -2071,54 +2224,33 @@ static bool covers_key(const Match *match, int64_t key)
     return false;
 }
 
-static void check_match(Parser *p, Expr *expr)
+static bool accepts_pattern(const Type *subject, const Expr *label)
 {
-    Match *match = expr->match;
-    Type *subject = match->subject->type;
-    if (!range_tag(subject) && !subject->alternatives && !is_ordinal(subject))
-        fail(p, match->subject->token, "match requires I64, Bool, ordinal, @U8, or a mixed range value");
-    bool wildcard = false, covers_true = false, covers_false = false;
-    unsigned covered_tags = 0;
-    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
-        if (!arm->labels && !arm->guard)
-            wildcard = true;
+    if (is_ordinal(subject) && is_ordinal(label->type))
+        return label->kind == TYPE_PATTERN || !subject->keys || range_slot(subject->keys, label->value, NULL);
+    return subject == label->type;
+}
+
+static void check_coverage(Parser *p, const Expr *expr, Type *type)
+{
+    bool covers_true = false, covers_false = false;
+    for (MatchArm *arm = expr->match->arms; arm; arm = arm->next) {
+        if (arm->guard) continue;
+        if (!arm->labels) return;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            bool ordinal = is_ordinal(subject) && is_ordinal(label->type);
-            if (!ordinal && label->type != subject && !(subject->alternatives & range_tag(label->type)))
-                fail(p, label->token, "match pattern must have the subject's type");
-            if (ordinal && subject->keys && label->kind == LITERAL &&
-                !range_slot(subject->keys, label->value, NULL))
-                fail(p, label->token, "ordinal is outside the subject's range");
-            if (!arm->guard && label->kind == TYPE_PATTERN) {
-                covered_tags |= range_tag(label->type);
-                if (label->type == subject || (ordinal && label->type == &ordinal_type))
-                    wildcard = true;
-            } else if (!arm->guard && label->type == &bool_type) {
-                if (label->value)
-                    covers_true = true;
-                else
-                    covers_false = true;
+            if (label->kind == TYPE_PATTERN &&
+                (label->type == type || (label->type == &ordinal_type && is_ordinal(type))))
+                return;
+            if (type == &bool_type && label->type == type && label->kind == LITERAL) {
+                if (label->value) covers_true = true;
+                else covers_false = true;
             }
         }
-        if (arm->parameter && arm->parameter->type.resolved)
-            check_type(p, arm->parameter->name, arm->parameter->type.resolved,
-                       arm->input_type ? arm->input_type : subject);
-        Expr *value = body_result(&arm->body);
-        if (arm->lambda && value->type->pointee)
-            check_pointer_return(p, value);
-        /* Context can widen scalars and weaken pointers. Array temporaries still
-           need one concrete storage type across all arms before any decay. */
-        if (!expr->discarded && value->type != expr->type &&
-            (!expr->expected || value->type->element || expr->type->element))
-            fail(p, value->token, "match arms with different result types need a common result annotation or variant support");
     }
-    if (covers_true && covers_false) covered_tags |= RANGE_BOOL;
-    if (wildcard || (subject->alternatives && !(subject->alternatives & ~covered_tags)) ||
-        (range_tag(subject) & covered_tags))
-        return;
-    if (subject->keys) {
-        for (RangeEntry *e = subject->keys->entries; e; e = e->next)
-            if (!covers_key(match, e->key)) {
+    if (covers_true && covers_false) return;
+    if (type->keys) {
+        for (RangeEntry *e = type->keys->entries; e; e = e->next)
+            if (!covers_key(expr->match, e->key)) {
                 char message[192];
                 snprintf(message, sizeof message, "match does not cover '%.*s'",
                          (int)(e->name.length < 150 ? e->name.length : 150), e->name.text);
@@ -2126,7 +2258,52 @@ static void check_match(Parser *p, Expr *expr)
             }
         return;
     }
+    if (expr->match->subject->type->alternatives) {
+        Token name = type->pointee ? type->pointee->name : type->name;
+        const char *prefix = !type->pointee ? "" : type->pointer_access == WRITE_POINTER ? "@~" : "@";
+        char message[220];
+        snprintf(message, sizeof message, "match must cover all possible values (missing coverage for '%s%.*s')",
+                 prefix, (int)(name.length < 140 ? name.length : 140), name.text);
+        fail(p, expr->token, message);
+    }
     fail(p, expr->token, "match must cover all possible values or provide an '_' arm");
+}
+
+static void check_match(Parser *p, Expr *expr)
+{
+    Match *match = expr->match;
+    Type *subject = match->subject->type;
+    if (!subject->alternatives && (!value_tag(subject) || value_tag(subject) >= TAG_TABLE))
+        fail(p, match->subject->token, "match requires a scalar or variant subject");
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        for (Expr *label = arm->labels; label; label = label->next_argument) {
+            bool accepts = accepts_pattern(subject, label);
+            for (Alternative *a = subject->alternatives; a && !accepts; a = a->next)
+                accepts = accepts_pattern(a->type, label);
+            if (!accepts) {
+                if (subject->keys && is_ordinal(label->type))
+                    fail(p, label->token, "ordinal is outside the subject's range");
+                fail(p, label->token, "match pattern must have the subject's type");
+            }
+        }
+        if (arm->parameter && arm->parameter->type.resolved)
+            check_type(p, arm->parameter->name, arm->parameter->type.resolved,
+                       arm->input_type ? arm->input_type : subject);
+        Expr *value = body_result(&arm->body);
+        if (arm->lambda && carries_pointer(value->type))
+            check_pointer_return(p, value);
+        /* Context can widen scalars and weaken pointers. Array temporaries still
+           need one concrete storage type across all arms before any decay. */
+        if (!expr->discarded && value->type != expr->type &&
+            (!expr->expected || (value->type->element && !expr->type->alternatives) || expr->type->element))
+            fail(p, value->token, "match arms with different result types need an explicit common result type");
+    }
+    if (subject->alternatives) {
+        for (Alternative *a = subject->alternatives; a; a = a->next)
+            check_coverage(p, expr, a->type);
+    } else {
+        check_coverage(p, expr, subject);
+    }
 }
 
 static bool check_files(Parser *p) {
@@ -2149,10 +2326,10 @@ static bool check_files(Parser *p) {
         for (Import *i = file->imports; i; i = i->next)
             check_package_name(p, i->name);
     }
-    Structure **tail = &program->layouts;
+    Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Structure *s = file->structures; s; s = s->next)
-            tail = resolve_layout(p, s, tail);
+            tail = resolve_layout(p, &s->type, s->type.name, tail);
         p->file = file;
         for (Function *f = file->functions; f; f = f->next) {
             for (Member *m = f->parameters; m; m = m->next) {
@@ -2170,13 +2347,13 @@ static bool check_files(Parser *p) {
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
     while (p->pending_stores) {
-        PendingFieldStore *store = p->pending_stores;
+        PendingStore *store = p->pending_stores;
         p->pending_stores = store->next;
         Expr *assignment = store->assignment;
         Expr *target = assignment->operands.left;
         infer_type(p, target);
         p->file = assignment->file;
-        resolve(p, store->scope, assignment->operands.right, target->type->pointee ? target->type : NULL);
+        resolve(p, store->scope, assignment->operands.right, (target->type->pointee || target->type->alternatives) ? target->type : NULL);
     }
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)
@@ -2189,7 +2366,7 @@ static bool check_files(Parser *p) {
             infer_type(p, e);
             p->file = file;
             if (e->expected)
-                check_expected_type(p, e);
+                check_value_type(p, e, e->expected);
             if (e->kind == COMPARE && is_equality(e->token.kind))
                 common_scalar_type(p, e->token, e->operands.left, e->operands.right);
             if (e->kind == CALL && e->call.spread.kind)
@@ -2204,6 +2381,8 @@ static bool check_files(Parser *p) {
                 if (!e->operands.left->writable)
                     fail(p, e->operands.left->token, "assignment requires writable storage");
                 if (e->token.kind == TOK_COMPOUND_ASSIGN) {
+                    if (e->type->alternatives)
+                        fail(p, e->token, "compound assignment requires a numeric or pointer target");
                     if (!e->type->pointee)
                         check_type(p, e->token, e->type, &i64_type);
                     else if (*e->token.text != '+' && *e->token.text != '-')
@@ -2211,7 +2390,7 @@ static bool check_files(Parser *p) {
                 } else if (!e->operands.right->expected)
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
-            if (e->kind == ARRAY_LITERAL && !e->expected) {
+            if (e->kind == ARRAY_LITERAL && (!e->expected || e->expected->alternatives)) {
                 for (Expr *item = e->array.items; item; item = item->next_argument)
                     if (item->type != e->type->element)
                         fail(p, item->token, "inferred array elements must have the same type");
@@ -2220,8 +2399,12 @@ static bool check_files(Parser *p) {
                 if (!e->discarded && !e->branch->no.first && !retains_condition(e) &&
                     needs_initializer(e->type))
                     fail(p, e->token, "this result type requires an explicit else");
-                if (retains_condition(e))
-                    check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
+                if (retains_condition(e)) {
+                    Expr *condition = e->branch->condition;
+                    check_type(p, condition->token, &i64_type, condition->type);
+                    if (!e->discarded && e->type->alternatives)
+                        check_value_type(p, condition, e->type);
+                }
                 Expr *no = alternative_value(e);
                 Expr *yes = body_result(&e->branch->yes);
                 if (!e->branch->scalar_operand && !e->discarded && no && no->type != yes->type) {
@@ -2229,7 +2412,7 @@ static bool check_files(Parser *p) {
                         fail(p, no->token, "conditional branches must supply the same array length");
                     bool both_pointers = yes->type->pointee && no->type->pointee;
                     if (!e->expected || (e->expected->pointee && !both_pointers))
-                        fail(p, no->token, "conditional branches with different types need a result annotation or variant support");
+                        fail(p, no->token, "conditional branches with different types need an explicit common result type");
                 }
             }
         }
@@ -2239,10 +2422,12 @@ static bool check_files(Parser *p) {
                 f->result.resolved = result->type;
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
-            if (f->result.resolved->pointee)
+            if (carries_pointer(f->result.resolved))
                 check_pointer_return(p, result);
         }
     }
+    for (Type *v = program->variants; v; v = v->next)
+        tail = resolve_layout(p, v, v->name, tail);
     return true;
 }
 

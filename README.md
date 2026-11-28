@@ -78,7 +78,7 @@ function divides(n: I64, d: I64) => Bool:
 
 ## Choose a value with `match`
 
-`match` evaluates an `I64` or `Bool` subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
+`match` evaluates its subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
 
 ```text
 function popDigit(number: @~I64) => I64:
@@ -89,6 +89,27 @@ function popDigit(number: @~I64) => I64:
 ```
 
 For a number holding `42`, this returns `2` and leaves `4` in the caller’s storage. The optional final `*:` runs after the selected arm’s result has been saved. It can use enclosing locals. Ordinary arms must cover all values, including when the result is discarded.
+
+## Declare a variant
+
+A `|` annotation lists the types a value can hold. It works on locals, function parameters, and results. A `match` checks the active type before comparing a value pattern.
+
+```text
+range Foo from 0 to 10 by 2: Bar; Baz
+
+function isBaz(value: ordinal | I64) => Bool:
+	match value:
+		Baz: true
+		_: false
+
+function keyOrNumber(asKey: Bool) => I64 | ordinal:
+	Baz if asKey else Baz + 0
+
+v: ordinal | I64 := keyOrNumber(true)
+42 if isBaz(v) and not isBaz(keyOrNumber(false))
+```
+
+Both calls to `keyOrNumber` produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
 
 ## Repeat with `while` and `do`
 

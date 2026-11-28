@@ -1,13 +1,5 @@
 #include "program.h"
 
-unsigned range_tag(const Type *type)
-{
-    if (type == &text_type) return RANGE_TEXT;
-    if (type == &bool_type) return RANGE_BOOL;
-    if (type == &i64_type) return RANGE_INTEGER;
-    return 0;
-}
-
 bool range_slot(const RangeTable *table, int64_t key, size_t *slot)
 {
     bool up = table->step > 0;

@@ -298,7 +298,7 @@ with TemporaryDirectory() as temp:
         ("match 1:\n  1: 0\n  *: 1\n  _: 2", "cleanup must be the final arm"),
         ("match 1:\n  true: 1\n  _: 0", "pattern must have the subject's type"),
         ("match true:\n  1: 1\n  _: 0", "pattern must have the subject's type"),
-        ("struct S: n: I64\nmatch S{42}: _: 0", "match requires I64, Bool, ordinal, @U8, or a mixed range value"),
+        ("struct S: n: I64\nmatch S{42}: _: 0", "match requires a scalar or variant subject"),
         ("match 1: _: (a, b) => 0", "zero or one parameter"),
         ("match 1: _: (b: Bool) => b", "expected type 'Bool'"),
         ("x := 10\nmatch 1: _: () => x", "unknown name"),

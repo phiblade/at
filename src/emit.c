@@ -31,6 +31,8 @@ static void emit_type(FILE *out, const Type *type)
         name(out, "", type->name);
     } else if (is_table(type)) {
         fputs("struct at_table", out);
+    } else if (type->custom_layout) {
+        fprintf(out, "struct at_variant_%zu", type->variant_id);
     } else if (type->alternatives) {
         fputs("struct at_value", out);
     } else if (type == &u8_type) {
@@ -70,15 +72,46 @@ static void signature(FILE *out, const Function *f)
 
 static bool array_decays(const Expr *expr)
 {
-    return expr->type->element && expr->expected && expr->expected->pointee;
+    Type *destination = expr->injection ? expr->injection : expr->expected;
+    return expr->type->element && destination && destination->pointee;
 }
 
 static void emit_value(FILE *out, const Expr *expr);
 
+static void payload_name(FILE *out, const Type *type)
+{
+    unsigned tag = value_tag(type);
+    if (tag == RANGE_TEXT) fputs("text", out);
+    else if (tag < TAG_TABLE) fputs("number", out);
+    else fprintf(out, "member_%u", tag);
+}
+
 static void emit_payload(FILE *out, const Type *type)
 {
-    if (!type->alternatives)
-        fputs(type == &text_type ? ".data.text" : ".data.number", out);
+    if (!type->alternatives) {
+        fputs(".data.", out);
+        payload_name(out, type);
+    }
+}
+
+/* Wrap one already type-checked expression, field, or narrowed match input. */
+static const char *begin_conversion(FILE *out, const Type *to, const Type *from)
+{
+    if (!to || !to->alternatives || to == from)
+        return "";
+    if (from->alternatives) {
+        if (!from->custom_layout && !to->custom_layout)
+            return "";
+        fprintf(out, "at_convert_%zu_%zu(", from->variant_id, to->variant_id);
+        return ")";
+    }
+    Type *member = variant_member(to, from);
+    fputc('(', out);
+    emit_type(out, to);
+    fprintf(out, "){.tag = %u, .data.", value_tag(member));
+    payload_name(out, member);
+    fputs(" = ", out);
+    return "}";
 }
 
 static void emit_expr(FILE *out, const Expr *expr)
@@ -178,7 +211,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_type(out, expr->type);
         fputs("){{", out);
         for (Expr *item = expr->array.items; item; item = item->next_argument) {
-            emit_expr(out, item);
+            emit_value(out, item);
             if (item->next_argument)
                 fputs(", ", out);
         }
@@ -207,9 +240,13 @@ static void emit_expr(FILE *out, const Expr *expr)
         if (expr->call.spread.kind) {
             Expr *source = expr->call.arguments;
             /* emit_inputs has already captured any computed operand. */
+            Member *param = expr->call.target->parameters;
             for (Member *field = source->type->record->fields; field; field = field->next) {
+                const char *end = begin_conversion(out, param->type.resolved, field->type.resolved);
                 emit_expr(out, source);
                 name(out, ".at_field_", field->name);
+                fputs(end, out);
+                param = param->next;
                 if (field->next)
                     fputs(", ", out);
             }
@@ -225,12 +262,25 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
 }
 
-/* Use the array's element storage when the destination expects a pointer. */
+static void emit_as(FILE *out, const Expr *expr, const Type *destination)
+{
+    Type *source = expr->injection && destination && destination->alternatives ? expr->injection : expr->type;
+    const char *end = begin_conversion(out, destination, source);
+    if (expr->array_backing) {
+        fprintf(out, "((at_backing_%zu = ", expr->array_backing);
+        emit_expr(out, expr);
+        fprintf(out, "), at_backing_%zu.items)", expr->array_backing);
+    } else {
+        emit_expr(out, expr);
+        if (expr->type->element && ((destination && destination->pointee) || source->pointee))
+            fputs(".items", out);
+    }
+    fputs(end, out);
+}
+
 static void emit_value(FILE *out, const Expr *expr)
 {
-    emit_expr(out, expr);
-    if (array_decays(expr))
-        fputs(".items", out);
+    emit_as(out, expr, expr->expected);
 }
 
 typedef struct {
@@ -278,7 +328,10 @@ static void emit_body_result(Writer *w, const Body *arm, size_t result)
         emit_inputs(w, value);
         statement_line(w, value->token);
         fprintf(w->out, "at_tmp_%zu = ", result);
-        emit_expr(w->out, value);
+        if (value->expected && value->expected->alternatives)
+            emit_value(w->out, value);
+        else
+            emit_expr(w->out, value);
         fputs(";\n", w->out);
     }
 }
@@ -294,17 +347,18 @@ static void emit_arm(Writer *w, const Body *arm, size_t result)
 
 static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
 {
-    bool tagged = subject->type->alternatives != 0;
+    bool tagged = subject->type->alternatives != NULL;
     if (tagged) {
         fputc('(', out);
         emit_expr(out, subject);
-        fprintf(out, ".tag == %u", range_tag(label->type));
-        if (label->kind != TYPE_PATTERN) fputs(" && ", out);
+        fprintf(out, ".tag == %u", value_tag(label->type));
+        if (label->kind != TYPE_PATTERN || label->type->keys) fputs(" && ", out);
     }
     if (label->kind == TYPE_PATTERN) {
-        if (!tagged && label->type->keys) {
+        if (label->type->keys) {
             fprintf(out, "at_slot(at_table_%zu, ", label->type->keys->id);
             emit_expr(out, subject);
+            if (tagged) emit_payload(out, label->type);
             fputs(") != UINT64_MAX", out);
         } else if (!tagged) {
             fputc('1', out);
@@ -360,9 +414,12 @@ static void emit_match(Writer *w, Expr *expr)
             fputs(" const ", out);
             variable_name(out, param->local_id, param->name);
             fputs(" = ", out);
+            Type *input = arm->input_type ? arm->input_type : match->subject->type;
+            const char *end = begin_conversion(out, param->type.resolved, input);
             emit_expr(out, match->subject);
             if (match->subject->type->alternatives && arm->input_type)
                 emit_payload(out, arm->input_type);
+            fputs(end, out);
             fputs(";\n", out);
         }
         emit_body_result(w, &arm->body, expr->temporary);
@@ -388,7 +445,11 @@ static void emit_conditional(Writer *w, Expr *expr)
     Conditional *branch = expr->branch;
     FILE *out = w->out;
     bool keep_left = retains_condition(expr) && !expr->discarded;
-    emit_inputs(w, branch->condition);
+    bool tagged_left = keep_left && expr->type->alternatives;
+    if (tagged_left)
+        emit_temporary(w, branch->condition, true);
+    else
+        emit_inputs(w, branch->condition);
     if (!expr->discarded) {
         expr->temporary = ++w->counter;
         statement_line(w, expr->token);
@@ -396,7 +457,8 @@ static void emit_conditional(Writer *w, Expr *expr)
         fprintf(out, " at_tmp_%zu", expr->temporary);
         if (keep_left) {
             fputs(" = ", out);
-            emit_expr(out, branch->condition);
+            if (tagged_left) emit_as(out, branch->condition, expr->type);
+            else emit_expr(out, branch->condition);
         } else if (!branch->no.first) {
             fputs(" = {0}", out);
         }
@@ -406,7 +468,7 @@ static void emit_conditional(Writer *w, Expr *expr)
     fputs("if (", out);
     if (expr->token.kind == TOK_OR)
         fputc('!', out);
-    if (keep_left)
+    if (keep_left && !tagged_left)
         fprintf(out, "at_tmp_%zu", expr->temporary);
     else
         emit_expr(out, branch->condition);
@@ -449,12 +511,37 @@ static bool may_write(const Expr *expr)
     return expr->contains_assignment || expr->contains_call;
 }
 
+/* A computed array borrowed by a result must outlive the generated C arm.
+   Reserve its storage outside the entire choice, but initialize only the taken arm. */
+static void reserve_branch_arrays(Writer *w, Expr *expr)
+{
+    if (!expr) return;
+    if (expr->type->element && expr->injection && expr->kind != NAME_REF) {
+        if (!expr->array_backing) {
+            expr->array_backing = ++w->counter;
+            statement_line(w, expr->token);
+            emit_type(w->out, expr->type);
+            fprintf(w->out, " at_backing_%zu;\n", expr->array_backing);
+        }
+    } else if (expr->type->alternatives) {
+        if (expr->kind == CONDITIONAL) {
+            reserve_branch_arrays(w, body_result(&expr->branch->yes));
+            reserve_branch_arrays(w, body_result(&expr->branch->no));
+        } else if (expr->kind == MATCH) {
+            for (MatchArm *arm = expr->match->arms; arm; arm = arm->next)
+                reserve_branch_arrays(w, body_result(&arm->body));
+        }
+    }
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
     if (expr->kind == MATCH) {
+        reserve_branch_arrays(w, expr);
         emit_match(w, expr);
     } else if (expr->kind == CONDITIONAL) {
+        reserve_branch_arrays(w, expr);
         emit_conditional(w, expr);
     } else if (expr->kind == ASSIGN) {
         /* Prepare the target before any RHS side effects. */
@@ -682,14 +769,68 @@ static void emit_function(FILE *out, Function *f) {
     Expr *result = emit_statements(&w, &f->body, true);
     emit_inputs(&w, result);
     fprintf(out, "#line %zu\n    return ", result->token.line);
-    emit_expr(out, result);
+    emit_value(out, result);
     fputs(";\n}\n", out);
 }
 
+static void emit_variant_layout(FILE *out, const Type *v)
+{
+    emit_type(out, v);
+    fputs(" { unsigned tag; union {\n", out);
+    bool number = false;
+    for (Alternative *a = v->alternatives; a; a = a->next) {
+        Type *t = a->type;
+        if (value_tag(t) < TAG_TABLE && t != &text_type) {
+            if (number) continue;
+            number = true;
+            t = &i64_type;
+        }
+        fputs("    ", out);
+        emit_type(out, t);
+        fputc(' ', out);
+        payload_name(out, t);
+        fputs(";\n", out);
+    }
+    fputs("} data; };\n", out);
+}
+
+static void emit_variant_conversion(FILE *out, const VariantConversion *c)
+{
+    fputs("static inline ", out);
+    emit_type(out, c->to);
+    fprintf(out, " at_convert_%zu_%zu(", c->from->variant_id, c->to->variant_id);
+    emit_type(out, c->from);
+    fputs(" v) {\n    switch (v.tag) {\n", out);
+    bool ordinal = false;
+    for (Alternative *a = c->from->alternatives; a; a = a->next) {
+        if (is_ordinal(a->type)) {
+            if (ordinal) continue;
+            ordinal = true;
+        }
+        fprintf(out, "    case %u: return (", value_tag(a->type));
+        emit_type(out, c->to);
+        fputs("){.tag = v.tag, .data.", out);
+        payload_name(out, a->type);
+        fputs(" = v", out);
+        emit_payload(out, a->type);
+        fputs("};\n", out);
+    }
+    fputs("    default: abort();\n    }\n}\n", out);
+}
+
 void emit_program(FILE *out, Program *program) {
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (Expr *e = file->checks; e; e = e->next_check) {
+            e->temporary = 0;
+            e->array_backing = 0;
+        }
     fputs("#include <stdint.h>\n#include <limits.h>\n", out);
     if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
+    else if (program->conversions)
+        fputs("#include <stdlib.h>\n", out);
+    if (program->variants || program->tables || program->uses_range_type)
+        fputs("struct at_value { unsigned tag; union { int64_t number; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
         emit_tables(out, program);
     if (program->runtime_step_check)
@@ -697,7 +838,12 @@ void emit_program(FILE *out, Program *program) {
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"
               "    exit(EXIT_FAILURE);\n}\n", out);
     fputc('\n', out);
-    for (Structure *s = program->layouts; s; s = s->next_layout) {
+    for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
+        if (layout->custom_layout) {
+            emit_variant_layout(out, layout);
+            continue;
+        }
+        Structure *s = layout->record;
         source_file(out, s->file->path);
         fprintf(out, "#line %zu\n", s->type.name.line);
         emit_type(out, &s->type);
@@ -710,6 +856,8 @@ void emit_program(FILE *out, Program *program) {
         }
         fputs("};\n", out);
     }
+    for (VariantConversion *c = program->conversions; c; c = c->next)
+        emit_variant_conversion(out, c);
     for (Type *t = program->arrays; t; t = t->next) {
         if (unsized_array(t))
             continue;

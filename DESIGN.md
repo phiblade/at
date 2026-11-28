@@ -446,20 +446,26 @@ Members share storage. The programmer tracks which member can be read.
 
 ## Variants and type tests
 
-`A | B` is a tagged variant that stores one active alternative and its type information.
+`A | B` is an anonymous, closed variant. Each value carries one active tag and its payload by value. Local bindings, parameters, function results, and struct fields accept variant annotations. A declaration can list more than two alternatives. Ordering is immaterial and a repeated type is an error.
 
 ```text
-value: I64 | F64 := 42
+range Status: Ok; Missing
 
-if value is I64:
-	value + 1
-else:
-	value + 1.0
+function reply(found: Bool) => I64 | Status:
+	0 if found else Missing
+
+function exitCode(result: Status | I64) => I64:
+	match result:
+		I64: (code) => code
+		Ok: 0
+		Missing: 1
 ```
 
-`is` tests the active type and narrows the value in the matching branch. Branches and `match` arms with differing result types infer variants.
+An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed range lookup has the same type as an explicit variant of its value types.
 
-Each variant has a closed set of alternatives. Representation, alternative normalization, and qualifier interactions remain open.
+The C11 backend stores the tag alongside a union. Numeric tags can share integer storage. A variant containing a struct stores that struct inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
+
+A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal. An explicit result annotation lets branches supply different alternatives. General inference of mixed branch results and `is` type tests are planned.
 
 ## Range tables
 
@@ -493,7 +499,7 @@ The compiler accepts signed integer literals in the header and integer, Boolean,
 result := 5 if condition else 10
 ```
 
-An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Mixed range values require an explicit initializer. The zero-value rule for general variants remains open.
+An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
 
 `match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, Boolean, ordinal, and associated-value patterns. A type pattern on a mixed range value narrows the input to a one-parameter lambda. Character constants are planned.
 
@@ -508,9 +514,9 @@ Multiple comma-separated labels can share an arm. An optional `if` guard runs on
 
 Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
 
-Different arm result types infer a variant in the full design. The current compiler requires a common result type for value-producing matches.
+A value-producing match needs a common result type, which may be an explicitly annotated variant. Inference of new variants from arm results is planned.
 
-A type annotation such as `key: Foo` restricts an ordinal to the declared keys of `Foo`. The compiler can check a match on that type for exhaustiveness by checking coverage of each declared key. Value patterns preserve the subject's type. With the planned general variant annotation `ordinal | I64`, passing `Baz` selects a `Baz:` arm and passing `Baz + 0` selects a `2:` arm.
+A type annotation such as `key: Foo` restricts an ordinal to the declared keys of `Foo`. The compiler can check a match on that type for exhaustiveness by checking coverage of each declared key. Value patterns preserve the subject's type. With the variant annotation `ordinal | I64`, passing `Baz` selects a `Baz:` arm and passing `Baz + 0` selects a `2:` arm.
 
 ## Loops
 
@@ -771,7 +777,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
 - Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
-- Zero initialization of general variants remains open.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.

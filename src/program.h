@@ -15,12 +15,22 @@ typedef struct RangeTable RangeTable;
 typedef struct RangeEntry RangeEntry;
 typedef enum { NO_POINTER, READ_POINTER, WRITE_POINTER } PointerAccess;
 
+typedef struct Alternative {
+    struct Type *type;
+    struct Alternative *next;
+} Alternative;
+
 typedef struct Type {
     Token name;
     Structure *record;
     RangeTable *keys;    /* Ordinals known to belong to this table. */
     RangeTable *table;   /* A range descriptor with a known shape. */
-    unsigned alternatives; /* Scalar tags of a mixed table result. */
+    Alternative *alternatives;
+    size_t variant_id;
+    unsigned tag;
+    bool custom_layout;
+    bool visiting, complete;
+    struct Type *next_layout;
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
     struct Type *pointee;
     PointerAccess pointer_access;
@@ -36,11 +46,13 @@ static inline bool unsized_array(const Type *type) {
 extern Type i64_type;
 extern Type bool_type;
 extern Type ordinal_type, range_type, u8_type, text_type;
-enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7 };
+enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7,
+       TAG_ORDINAL = 8, TAG_BYTE, TAG_TABLE, TAG_FIRST_USER };
 static inline bool is_ordinal(const Type *t) { return t == &ordinal_type || t->keys; }
 static inline bool is_table(const Type *t) { return t == &range_type || t->table; }
 
-typedef struct {
+typedef struct TypeRef {
+    struct TypeRef *next;
     Token name;
     Token qualifier;
     PointerAccess pointer_access;
@@ -59,10 +71,7 @@ struct Structure {
     SourceFile *file;
     Member *fields;
     bool needs_initializer;
-    bool visiting;
-    bool complete;
     Structure *next;
-    Structure *next_layout;
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
@@ -77,6 +86,7 @@ typedef struct Expr {
     bool contains_call;
     bool grouped;
     size_t temporary;
+    size_t array_backing; /* An array borrowed by a variant across a branch boundary. */
     size_t known_slot; /* One plus a statically known range-table index. */
     SourceFile *file;
     Type *type;
@@ -85,6 +95,7 @@ typedef struct Expr {
     struct Expr *next_check;
     struct Expr *next_return_check;
     Type *expected;
+    Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool discarded;
     bool inferring;
     bool type_known;
@@ -131,7 +142,13 @@ struct RangeTable {
 };
 
 bool range_slot(const RangeTable *table, int64_t key, size_t *slot);
-unsigned range_tag(const Type *type);
+unsigned value_tag(const Type *type);
+Type *variant_member(const Type *variant, const Type *value);
+bool variant_contains(const Type *variant, const Type *value);
+typedef struct VariantConversion {
+    Type *from, *to;
+    struct VariantConversion *next;
+} VariantConversion;
 
 typedef struct Statement {
     Token name; /* Present for a local declaration. */
@@ -240,7 +257,9 @@ typedef struct {
     SourceFile *files; /* The entry file is first. */
     SourceFile *last_file;
     Body entry;
-    Structure *layouts; /* Dependencies precede their containing structs. */
+    Type *layouts; /* By-value dependencies precede their containing aggregates. */
+    Type *variants;
+    VariantConversion *conversions;
     Type *arrays;
     RangeTable *tables;
     bool uses_range_type;
