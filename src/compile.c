@@ -1169,11 +1169,19 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     p->lambdas = f;
     parse_parameters(p, f);
     expect(p, TOK_ARROW, "expected '=>' before lambda body");
-    Expr *body = expression(p, 1, depth + 1);
-    append_statement(p, &f->body)->expr = body;
+    if (p->token.kind == TOK_NEWLINE) {
+        ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
+        parse_suite(p, &f->body, indent, depth + 1, "expected an indented lambda body");
+        /* Hand a dedented delimiter back to the enclosing group or list. */
+        int next = after_newlines(p).kind;
+        if (next == ',' || next == ')' || next == ']' || next == '}')
+            newlines(p);
+    } else {
+        append_statement(p, &f->body)->expr = expression(p, 1, depth + 1);
+    }
     Expr *value = node(p, FUNCTION_REF, opening);
     value->function = f;
-    include_child(p, value, body);
+    include_body(p, value, &f->body);
     return value;
 }
 
@@ -1343,11 +1351,16 @@ typedef struct {
     Member *parameter;
 } Binding;
 
+static bool is_function_scope(const Scope *scope)
+{
+    return scope->function && (!scope->parent || scope->function != scope->parent->function);
+}
+
 static Binding find_binding(Parser *p, const Scope *scope, Token name)
 {
     for (const Scope *s = scope; s; s = s->parent) {
         Binding binding = {.local = find_own_local(s, name)};
-        if (!binding.local && s->function && (!s->parent || s->function != s->parent->function))
+        if (!binding.local && is_function_scope(s))
             binding.parameter = find_member(s->function->parameters, name);
         if (binding.local || binding.parameter) {
             if (s->function != scope->function)
@@ -1890,7 +1903,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         /* Bind the body at its declaration, before resolving this function value. */
         Function *f = expr->function;
         Scope lambda = {.function = f, .parent = scope};
-        resolve(p, &lambda, body_result(&f->body), NULL);
+        resolve_body(p, &f->body, lambda, NULL, true);
         function_reference(p, expr, f);
         break;
     }
@@ -2488,7 +2501,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         }
         if (s->name.text) {
             if (find_own_local(&scope, s->name) ||
-                (!scope.parent && scope.function && find_member(scope.function->parameters, s->name)))
+                (is_function_scope(&scope) && find_member(scope.function->parameters, s->name)))
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
         }
@@ -2519,8 +2532,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     }
     if (use_result && !result && (scope.parent || scope.function)) {
         Token where = body->last->loop ? body->last->loop->keyword : body->last->name;
-        fail(p, where, scope.parent ? "conditional branch must end with a value" :
-             "function must end with an expression that produces a value");
+        fail(p, where, is_function_scope(&scope) ? "function must end with an expression that produces a value" :
+             "conditional branch must end with a value");
     }
     for (Statement *s = body->first; s; s = s->next)
         if (s->name.text)

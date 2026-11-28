@@ -300,7 +300,7 @@ function add(a: I64, b: I64) => I64:
 	a + b
 ```
 
-Lambda expressions use `=>` before their body. The compiler accepts typed parameters and a single inline expression, and infers the result. A binding can store a lambda value.
+Lambda expressions take typed parameters and use `=>` before their body. The body is either one inline expression or an indented sequence of statements starting on the next line. The indentation of the line where the parameter list opens sets the baseline. A binding can store a lambda value.
 
 ```text
 square := (x: I64) => x * x
@@ -780,7 +780,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - Foreign function declarations and opaque types.
-- Indented bodies and explicit result annotations for lambda values are deferred.
+- Explicit result annotations for lambda values are deferred.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

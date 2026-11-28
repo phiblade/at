@@ -70,6 +70,46 @@ with TemporaryDirectory() as tmp:
         answer
     """)
 
+    # The loop and final if are part of the callback. Forming it leaves n alone.
+    check("""
+        n: ~I64 := 40
+        bump := (p: @~I64) =>
+            for i from 0 to 2:
+                p[0] += 1
+            if p[0] == 42:
+                p[0]
+            else: 0
+        42 if n == 40 and bump(&n) == 42 and n == 42
+    """)
+
+    # A dedented comma resumes the argument list. A closing parenthesis can
+    # also end a grouped lambda and immediately call the resulting function.
+    check("""
+        import ops
+        start := ((
+            n: I64,
+        ) =>
+            base := n * 2
+            base
+        )(20)
+        ops.twice(
+            (n: I64) =>
+                next := n + 1
+                next
+            , start)
+    """)
+
+    # A lambda returned by a function gets its own locals, with nested scopes
+    # free to shadow a parameter. The final assignment supplies the result.
+    check("""
+        function make(): (x: ~I64) =>
+            step := if x > 0:
+                x := 2
+                x
+            x += step
+        make()(40)
+    """)
+
     # A forward-inferred callee supplies the type of a bare struct literal.
     check("""
         type Factory = () => Reader
@@ -144,7 +184,14 @@ with TemporaryDirectory() as tmp:
     for source, message in [
         ('f := (x) => x', "expected ':' after parameter name"),
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
-        ('f := () =>\n  42', 'expected an expression'),
+        ('f := () =>\n42', 'expected an indented lambda body'),
+        ('f := () =>\n  # empty', 'expected an indented lambda body'),
+        ('f := () =>\n  x := 42', 'function must end with an expression'),
+        ('f := () =>\n  while false: 42', 'function must end with an expression'),
+        ('f := (x: I64) =>\n  x := 1\n  x', 'duplicate local name'),
+        ('f := () =>\n  n := 42\n  &n', 'cannot return the address of a local'),
+        ('f := () =>\n  x := 42\n  () =>\n    x', 'lambda cannot capture'),
+        ('f := () =>\n  n := 42\n  n\nn', 'unknown name'),
         ('n := 42\nf := () => n', 'lambda cannot capture'),
         ('function outer(n: I64): () => n', 'lambda cannot capture'),
         ('function f(): 0\nfunction outer(f: I64): () => f()', 'lambda cannot capture'),
