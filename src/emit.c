@@ -227,6 +227,13 @@ static void emit_expr(FILE *out, const Expr *expr)
     case CONDITIONAL:
     case MATCH:
         abort(); /* Its branch result must already be in a temporary. */
+    case INTEGER_CAST:
+        fputs("((", out);
+        emit_type(out, expr->type);
+        fputs(")", out);
+        emit_expr(out, expr->operands.right);
+        fputc(')', out);
+        break;
     case ADDRESS_OF:
         fputs("(&", out);
         emit_expr(out, expr->operands.right);
@@ -671,6 +678,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, false);
+    } else if (expr->kind == INTEGER_CAST) {
+        emit_inputs(w, expr->operands.right);
     } else if (expr->kind == ADDRESS_OF) {
         /* Prepare indices in place so the address refers to the original object. */
         emit_inputs(w, expr->operands.right);

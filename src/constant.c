@@ -63,6 +63,25 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
     case LITERAL:
         *value = expr->value;
         return true;
+    case INTEGER_CAST: {
+        const Expr *arg = expr->operands.right;
+        if (expr->type == &u8_type && arg->kind == WIDE_INTEGER) {
+            *value = (uint8_t)arg->magnitude;
+            return true;
+        }
+        if (!fold_integer(arg, &right, require_constant))
+            return false;
+        if (expr->type == &u8_type) {
+            *value = (uint8_t)right;
+            return true;
+        }
+        /* Leave target-dependent native widths and signed narrowing to C. */
+        if (expr->type == &i64_type || (expr->type == &c_int_type && right >= -32767 && right <= 32767)) {
+            *value = right;
+            return true;
+        }
+        return false;
+    }
     case NAME_REF:
         if (!expr->binding || !expr->binding->integer_known)
             return false;

@@ -26,7 +26,7 @@ manhattan: distance.Metric := (dx: I64, dy: I64) =>
 	y := -dy if dy < 0 else dy
 	x + y
 blocksToOrigin := distance.measure(&start, &origin, manhattan)
-expectedBlocks := cstdlib.abs(east) + cstdlib.abs(north)
+expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
 # Each city block measures half a mile on this map.
 milesPerBlock: Float := 0.5
 milesToOrigin: ~Double := 0.0

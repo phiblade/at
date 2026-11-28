@@ -57,6 +57,38 @@ with TemporaryDirectory() as tmp:
     run()
     build("import cstdlib\nn: I64 := 42\ncstdlib.abs(n)", error="expected type 'CInt'")
 
+    (root / 'units.at').write_text('type Byte = U8\n')
+    build("""
+        import units
+        type Count = CInt
+        range Codes from 300 to 301:
+            Start
+        function bump(p: @~I64): p@ += 1
+        function choose(v: U8 | I64): v is U8
+        n: ~I64 := 299
+        byte := units.Byte(bump(&n))
+        cells: I64[U8(258)] := [41, 42]
+        42 if byte == 44 and n == 300 and cells[1] == 42 and choose(U8(Start)) and Count(byte) == 44
+    """)
+    run()
+    build("""
+        type Unary = (I64) => I64
+        function narrow(): U8(later())
+        function later(): -1
+        function use(U8: Unary): U8(300)
+        identity := (x: I64) => x
+        wide: CULongLong := 18446744073709551615
+        42 if use(identity) == 300 and narrow() == 255 and U8(wide) == U8(18446744073709551615)
+    """)
+    run()
+    for source in ('U8()', 'U8(1, 2)', 'U8(..[1])'):
+        build(source, error='integer cast requires one positional operand')
+    for operand in ('1.5', 'true', '"text"', '[1]', '(x: I64) => x'):
+        build(f'U8({operand})', error='integer cast requires an integer operand')
+    build('x: Bool | I64 := 1\nU8(x)', error='integer cast requires an integer operand')
+    build('F64(42)', error='cast destination must be an integer type')
+    build('x: U8 := 300\nx', error='outside U8 range')
+
     # The compiler running the generated program determines native int width.
     int_bits = ctypes.sizeof(ctypes.c_int) * 8
     if int_bits < 64:
@@ -124,7 +156,16 @@ with TemporaryDirectory() as tmp:
         checks.extend([f'f{at_name}: Callback{at_name} := {name}',
                        f'x{at_name}: {at_name} := {literal}',
                        f'y{at_name}: {abi} := f{at_name}(x{at_name})'])
+        if at_name not in ('Bool', 'Float', 'Double'):
+            # Compare out-of-range signed casts and unsigned wrapping with this target's C.
+            header.append(f'{c_type} cast{at_name}(unsigned long long x);')
+            definitions.append(f'{c_type} cast{at_name}(unsigned long long x) {{ return ({c_type})x; }}')
+            declarations.append(f'function cast{at_name}(x: CULongLong) => {abi}')
     result = ' and '.join(f'x{t} == y{t}' for t, _, _, _ in scalars)
+    checks.append('wide: CULongLong := 18446744073709551615')
+    for at_name, abi, _, _ in scalars:
+        if at_name not in ('Bool', 'Float', 'Double'):
+            result += f' and {at_name}(wide) == cast{at_name}(wide) and {abi}(-1) == {at_name}(-1)'
     (root / 'scalars.h').write_text('\n'.join(header))
     (root / 'scalars.c').write_text('\n'.join(definitions))
     subprocess.run([cc, '-std=c11', '-c', 'scalars.c', '-o', 'scalars.o'], cwd=root, check=True)

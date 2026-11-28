@@ -256,14 +256,14 @@ String == and != compare pointer addresses. Text comparison is a library operati
 
 `sizeof(...)` reports the byte size of a type or expression. Its operand is not evaluated; `sizeof(Point)` and `sizeof(point)` are the type and expression forms. Fixed-array size is known at compile time.
 
-Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Potentially lossy conversions require explicit function-style casts:
+Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Explicit integer casts use `Type(value)` and evaluate the operand once. An unsigned destination reduces the value modulo one more than its maximum. An out-of-range conversion to a signed destination follows the target C11 implementation. An ordinal may supply its integer value. The compiler accepts casts between its implemented integer types, including their aliases.
 
 ```text
-small := I16(value)
-decimal := F64(integer)
+small := U8(300)        # 44
+native := CInt(value)
 ```
 
-Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
+Floating-point conversions such as `F64(integer)` are planned. Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
 
 C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
 

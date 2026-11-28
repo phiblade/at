@@ -2,7 +2,8 @@ import cstdio
 
 function writeDigits(count: I64) => Bool:
 	prefixOK := count < 10 or writeDigits(count / 10)
-	prefixOK and cstdio.putchar("0123456789"[count % 10]) >= 0
+	digit := count % 10
+	prefixOK and cstdio.putchar(CInt(b"0" + digit)) >= 0
 
 lines: ~I64 := 0
 do:

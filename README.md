@@ -58,6 +58,8 @@ Expressions support decimal integer and floating-point literals, parameters, loc
 
 Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
+Use `Type(value)` to convert an integer explicitly. For example, `U8(300)` gives `44` and `U8(-1)` gives `255`. Out-of-range conversions to signed types follow the target C compiler. The supported destinations are `I64`, `U8`, the native and C ABI integer types, and aliases of those types. An ordinal can supply the integer value.
+
 Byte literals have type `U8` on their own. Write `b"A"` for ASCII 65, `b"\n"` for a line feed, and `b"\xFF"` for 255. Each literal must decode to exactly one byte.
 
 ```text

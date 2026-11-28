@@ -1690,8 +1690,13 @@ static bool refine_name(Expr *name, Expr *condition, bool truth)
     return true;
 }
 
-/* A local or parameter shadows a function or import of the same name. */
-static Function *named_function(Parser *p, const Scope *scope, Expr *expr, bool calling)
+static bool integer_type(const Type *type)
+{
+    return type == &i64_type || type == &u8_type || (native_info(type) && !is_float(type));
+}
+
+/* A value binding wins over a type name in call position. */
+static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type **cast_type)
 {
     Expr *base = expr->kind == FIELD ? expr->operands.left : expr;
     if (base->kind != NAME_REF)
@@ -1699,20 +1704,27 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, bool 
     Binding binding = find_binding(p, scope, base->token);
     if (binding.local || binding.parameter)
         return NULL;
+    SourceFile *file = p->file;
     if (expr->kind == FIELD) {
-        Import *import = find_import(p->file, base->token);
+        Import *import = find_import(file, base->token);
         if (!import) {
-            if (calling) unbound(p, scope, base->token, "unknown import namespace");
+            if (cast_type) unbound(p, scope, base->token, "unknown import namespace");
             return NULL;
         }
         import->used = true;
-        Function *f = find_function(import->file, expr->token);
-        if (!f) fail(p, expr->token, "unknown function in imported file");
-        return f;
+        file = import->file;
     }
-    Function *f = find_function(p->file, expr->token);
-    if (calling && !f) unbound(p, scope, expr->token, "unknown function");
-    return f;
+    Function *f = find_function(file, expr->token);
+    if (f) return f;
+    if (cast_type) {
+        TypeAlias *alias = find_alias(file, expr->token);
+        if (alias) *cast_type = alias->resolved;
+        else if (expr->kind == NAME_REF) *cast_type = builtin_type(expr->token);
+        if (*cast_type) return NULL;
+    }
+    if (expr->kind == FIELD) fail(p, expr->token, "unknown function in imported file");
+    if (cast_type) unbound(p, scope, expr->token, "unknown function");
+    return NULL;
 }
 
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
@@ -2041,7 +2053,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         function_reference(p, expr, f);
         break;
     }
-    case TYPE_PATTERN: case TABLE_REF:
+    case TYPE_PATTERN: case TABLE_REF: case INTEGER_CAST:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
         if (is_float(expected))
@@ -2128,7 +2140,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type_source = expr->operands.right;
         break;
     case FIELD: {
-        Function *f = named_function(p, scope, expr, false);
+        Function *f = named_function(p, scope, expr, NULL);
         if (f) {
             function_reference(p, expr, f);
             break;
@@ -2243,7 +2255,24 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case CALL: {
         Expr *callee = expr->call.callee;
-        Function *f = named_function(p, scope, callee, true);
+        Type *cast_type = NULL;
+        Function *f = named_function(p, scope, callee, &cast_type);
+        if (cast_type) {
+            Expr *arg = expr->call.arguments;
+            if (!integer_type(cast_type))
+                fail(p, callee->token, "cast destination must be an integer type");
+            if (!arg || arg->next_argument || expr->call.spread.kind)
+                fail(p, callee->token, "integer cast requires one positional operand");
+            expr->kind = INTEGER_CAST;
+            expr->type = cast_type;
+            expr->operands.left = NULL;
+            expr->operands.right = arg;
+            /* Keep the source value intact until the target C cast, even for UINT64_MAX. */
+            Type *source = arg->kind == WIDE_INTEGER ? &native_types[N_ULLONG].type : NULL;
+            constant = resolve(p, scope, arg, source) || arg->kind == WIDE_INTEGER;
+            expr->contains_call = arg->contains_call;
+            break;
+        }
         if (f) {
             expr->call.target = f;
             if (f->result.resolved)
@@ -3172,6 +3201,11 @@ static bool check_files(Parser *p) {
             }
             if (e->expected && !(e->truth_test && native_info(e->type)))
                 check_value_type(p, e, e->expected);
+            if (e->kind == INTEGER_CAST) {
+                Expr *arg = e->operands.right;
+                if (!integer_type(arg->type) && !is_ordinal(arg->type))
+                    fail(p, arg->token, "integer cast requires an integer operand");
+            }
             if (e->kind == COMPARE) {
                 Type *common = is_equality(e->token.kind)
                     ? common_scalar_type(p, e->token, e->operands.left, e->operands.right)
