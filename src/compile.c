@@ -127,6 +127,8 @@ static Token take(Parser *p)
 {
     Token old = p->token;
     p->token = next_token(&p->lexer);
+    if (p->token.kind == TOK_UNTERMINATED_BYTE)
+        fail(p, p->token, "unterminated byte literal");
     return old;
 }
 
@@ -219,6 +221,46 @@ static Expr *integer(Parser *p, bool negative)
     return expr;
 }
 
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static Expr *byte_literal(Parser *p)
+{
+    Token t = take(p);
+    const char *s = t.text + 2;
+    const char *end = t.text + t.length - 1; /* Closing quote. */
+    int value;
+    if (s == end || (unsigned char)*s > 0x7f)
+        fail(p, t, "byte literal must contain exactly one byte");
+    if (*s != '\\') {
+        value = (unsigned char)*s++;
+    } else if (s[1] == 'x') {
+        if (end - s < 4)
+            fail(p, t, "expected two hex digits after '\\x'");
+        int high = hex_digit(s[2]), low = hex_digit(s[3]);
+        if (high < 0 || low < 0)
+            fail(p, t, "expected two hex digits after '\\x'");
+        value = high * 16 + low;
+        s += 4;
+    } else {
+        value = simple_escape(s[1]);
+        if (value < 0)
+            fail(p, t, "unknown byte escape");
+        s += 2;
+    }
+    if (s != end)
+        fail(p, t, "byte literal must contain exactly one byte");
+    Expr *expr = node(p, LITERAL, t);
+    expr->type = &u8_type;
+    expr->value = value;
+    return expr;
+}
+
 static Expr *expression(Parser *p, int minimum, unsigned depth);
 static TypeRef parse_single_type(Parser *p);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
@@ -281,9 +323,11 @@ static Expr *lambda_expression(Parser *p, unsigned depth);
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
+    if (t.kind == TOK_BYTE)
+        return byte_literal(p);
     if (accept(p, TOK_TEXT)) {
         for (size_t i = 1; i + 1 < t.length; ++i)
-            if (t.text[i] == '\\' && !strchr("nrt0\\\"", t.text[++i]))
+            if (t.text[i] == '\\' && simple_escape(t.text[++i]) < 0)
                 fail(p, t, "unknown string escape");
         Expr *expr = node(p, TEXT_LITERAL, t);
         expr->type = &text_type;
@@ -1027,6 +1071,8 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 static Expr *match_label(Parser *p)
 {
     Token label = p->token;
+    if (label.kind == TOK_BYTE)
+        return byte_literal(p);
     if (accept(p, '$'))
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
     if (label.kind == '@' || label.kind == TOK_NAME) {
@@ -1346,7 +1392,7 @@ static void alias_definition(Parser *p)
 
 static void parse_file(Parser *p)
 {
-    p->token = next_token(&p->lexer);
+    take(p);
     newlines(p);
     ptrdiff_t top_indent = column(p->token);
     bool line_start = true;
@@ -2857,20 +2903,22 @@ static bool accepts_subject_pattern(const Type *subject, const Expr *label)
 
 static void check_coverage(Parser *p, const Expr *expr, Type *type)
 {
-    bool covers_true = false, covers_false = false;
+    bool seen[UINT8_MAX + 1u] = {0};
+    unsigned remaining = 0;
+    if (type == &bool_type) remaining = 2;
+    if (type == &u8_type) remaining = UINT8_MAX + 1u;
     for (MatchArm *arm = expr->match->arms; arm; arm = arm->next) {
         if (arm->guard) continue;
         if (!arm->labels) return;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
             if (label->kind == TYPE_PATTERN && type_pattern_covers(label->type, type))
                 return;
-            if (type == &bool_type && label->type == type && label->kind == LITERAL) {
-                if (label->value) covers_true = true;
-                else covers_false = true;
+            if (remaining && label->type == type && label->kind == LITERAL && !seen[label->value]) {
+                seen[label->value] = true;
+                if (--remaining == 0) return;
             }
         }
     }
-    if (covers_true && covers_false) return;
     if (type->keys) {
         for (RangeEntry *e = type->keys->entries; e; e = e->next)
             if (!covers_key(expr->match, e->key)) {

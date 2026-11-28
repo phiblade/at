@@ -219,7 +219,7 @@ newline := c"\n"
 byte := b"a"
 ```
 
-A character literal must contain one scalar; a byte literal must fit one byte. C-style escapes, Rust-style Unicode escapes such as \u{732B}, and byte escapes \xNN are provisionally accepted.
+A byte literal has type `U8` and must decode to exactly one byte. It accepts a literal ASCII character, the escapes `\n`, `\r`, `\t`, `\0`, `\\`, and `\"`, or `\x` followed by exactly two hexadecimal digits. The planned `Char` literal holds one Unicode scalar. Its proposed escapes include `\u{732B}`.
 
 ## Strings
 
@@ -516,7 +516,7 @@ result := 5 if condition else 10
 
 An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
 
-`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, Boolean, ordinal, and associated-value patterns. A type pattern on a mixed range value narrows the input to a one-parameter lambda. Character constants are planned.
+`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed range value narrows the input to a one-parameter lambda. Unicode character patterns are planned.
 
 ```text
 digit := match *number:

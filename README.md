@@ -51,6 +51,18 @@ Expressions support decimal `I64` literals, parameters, locals, calls, parenthes
 
 Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
+Byte literals have type `U8` on their own. Write `b"A"` for ASCII 65, `b"\n"` for a line feed, and `b"\xFF"` for 255. Each literal must decode to exactly one byte.
+
+```text
+input := [b"A", b"\n", b"B", b"\n"]
+lines: ~I64 := 0
+for byte in input:
+	lines += match byte:
+		b"\n": 1
+		_: 0
+lines  # 2
+```
+
 A function's final statement must produce its result. A `:=` declaration has no value. Assignment to a writable name or field yields the stored value and can end a function. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.

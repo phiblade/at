@@ -7,15 +7,8 @@ void emit_text(FILE *out, Token text)
     fputc('"', out);
     for (size_t i = 1; i + 1 < text.length; ++i) {
         unsigned char c = (unsigned char)text.text[i];
-        if (c == '\\') {
-            c = (unsigned char)text.text[++i];
-            switch (c) {
-            case 'n': c = '\n'; break;
-            case 'r': c = '\r'; break;
-            case 't': c = '\t'; break;
-            case '0': c = '\0'; break;
-            }
-        }
+        if (c == '\\')
+            c = (unsigned char)simple_escape(text.text[++i]);
         if (c < 32 || c > 126 || c == '"' || c == '\\' || c == '?')
             fprintf(out, "\\%03o", c);
         else

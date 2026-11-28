@@ -33,6 +33,27 @@ with TemporaryDirectory() as temp:
                 port
         portOrDefault(0) - 8080 + portOrDefault(42)
     """)
+    check(r'''
+        function classify(value: U8 | I64):
+            match value:
+                b"\n", b"\r": (byte) => byte == 10
+                10: false
+                _: false
+        b := [b"A", b"\n", b"\xFF", b"\x0a"]
+        lines: ~I64 := 0
+        for byte in b:
+            if classify(byte): lines += 1
+        escapes := b"\0" == 0 and b"\t" == 9 and b"\\" == 92 and b"\"" == 34
+        42 if lines == 2 and b[0] == 65 and b[2] == 255 and escapes and not classify(10)
+    ''')
+    labels = [f'b"\\x{n:02x}"' for n in range(256)]
+    check('match b"*": ' + ', '.join(labels) + ': (byte) => byte')
+    check('match b"*": ' + ', '.join(labels[1:] + labels[-1:]) + ': 42',
+          error="cover all possible values")
+    check('match b"*":\n  ' + ', '.join(labels[1:]) + ': 42\n  b"\\0" if true: 0',
+          error="cover all possible values")
+    check('match 65: b"A": 42', error="match pattern must have the subject's type")
+
     # The condition runs once. Skipped operands include both a call and a mutation.
     check("""
         function divide(x: I64): 1 / x

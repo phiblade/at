@@ -23,6 +23,19 @@ static bool digit(char c)
     return c >= '0' && c <= '9';
 }
 
+/* Shared by quoted strings and byte literals. */
+int simple_escape(char c)
+{
+    switch (c) {
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case '0': return 0;
+    case '"': case '\\': return c;
+    default: return -1;
+    }
+}
+
 Token next_token(Lexer *lexer)
 {
     const char *s = lexer->cursor;
@@ -60,16 +73,20 @@ Token next_token(Lexer *lexer)
         default: token.kind = TOK_COMPOUND_ASSIGN; break;
         }
         s += 2;
-    } else if (*s == '"') {
-        ++s;
+    } else if (*s == '"' || (*s == 'b' && s[1] == '"')) {
+        bool byte = *s == 'b';
+        s += byte ? 2 : 1;
         while (*s && *s != '\n' && *s != '\r' && *s != '"') {
             if (*s == '\\' && s[1] && s[1] != '\n' && s[1] != '\r')
                 ++s;
             ++s;
         }
-        token.kind = *s == '"' ? TOK_TEXT : '"';
-        if (*s == '"')
+        if (*s == '"') {
+            token.kind = byte ? TOK_BYTE : TOK_TEXT;
             ++s;
+        } else {
+            token.kind = byte ? TOK_UNTERMINATED_BYTE : '"';
+        }
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;

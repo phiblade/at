@@ -48,6 +48,17 @@ with TemporaryDirectory() as temp:
         ("(40 + 2", "1:8", "expected ')'"),
         ("40 2", "1:4", "unexpected text"),
         ("9" * 20, "1:19", "integer literal exceeds I64 range"),
+        ('b""', "1:1", "byte literal must contain exactly one byte"),
+        ('b"ab"', "1:1", "byte literal must contain exactly one byte"),
+        ('b"é"', "1:1", "byte literal must contain exactly one byte"),
+        (r'b"\nA"', "1:1", "byte literal must contain exactly one byte"),
+        (r'b"\x0"', "1:1", "expected two hex digits"),
+        (r'b"\xGG"', "1:1", "expected two hex digits"),
+        (r'b"\x00F"', "1:1", "byte literal must contain exactly one byte"),
+        (r'b"\q"', "1:1", "unknown byte escape"),
+        (r'b"\"', "1:1", "unterminated byte literal"),
+        ('x := b"x\n42', "1:6", "unterminated byte literal"),
+        ('match b"A": b"AB": 1', "1:13", "byte literal must contain exactly one byte"),
     ]:
         entry.write_text(source)
         failure = run(root, at, status=1)

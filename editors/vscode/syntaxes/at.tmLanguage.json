@@ -54,6 +54,12 @@
       ]
     },
     {
+      "name": "constant.character.byte.at",
+      "begin": "\\bb\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.at", "match": "\\\\(?:x[0-9A-Fa-f]{2}|.)" }]
+    },
+    {
       "name": "string.quoted.double.at",
       "begin": "\"",
       "end": "\"|$",
