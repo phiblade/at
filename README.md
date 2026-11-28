@@ -19,6 +19,13 @@ Run `meson setup build` once per checkout. After editing the compiler, repeat th
 
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
+The count-lines example uses C stdio to stream bytes from standard input and print the number of newline bytes, like `wc -l`. [Example source](examples/count-lines/main.at)
+
+```sh
+./build/at examples/count-lines/main.at -o build/count-lines
+printf 'one\ntwo\nthree' | ./build/count-lines  # prints 2
+```
+
 ## Compile a program
 
 Save this program as `main.at`.

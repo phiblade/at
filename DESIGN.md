@@ -683,6 +683,19 @@ sizeof(array) % cursorStride == 0
 
 Construction over larger backing arrays and casts from raw pointers remain open.
 
+### Open proposal for pointer type spelling
+
+The compiler currently accepts prefix pointer types. The proposed suffix spelling reads from the base type outward. Each `@` adds a pointer layer, and `~` goes immediately before the type or pointer layer it makes writable.
+
+| Current | Proposed | Can reassign the pointer | Can write through it |
+| --- | --- | --- | --- |
+| `@Point` | `Point@` | No | No |
+| `@~Point` | `~Point@` | No | Yes |
+| `~@Point` | `Point~@` | Yes | No |
+| `~@~Point` | `~Point~@` | Yes | Yes |
+
+For a double pointer `p`, `Point~@@` would allow `p@ = &otherPoint`, while `Point@~@` would allow `p = &otherPointer`. With `~Point@@`, a writable field of the underlying point could be updated through `p@@.x`. The same left-to-right reading would give `I64@[4]` for an array of four pointers and `I64[4]@` for a pointer to an array of four integers. These nested forms are design examples. The existing expression forms `@p` and `p@` both dereference a pointer.
+
 ## Allocation and runtime libraries
 
 There is no garbage collection, ownership system, automatic destruction, or defer statement. Allocation and cleanup are explicit. Dangling references, double frees, and invalid memory access remain programmer responsibilities.

@@ -19,3 +19,5 @@ test('local arrays', python, args: [files('tests/arrays.py'), at])
 
 test('point demo', python,
      args: [files('tests/point_demo.py'), at, files('examples/point-demo/src/main.at')])
+test('count lines', python,
+     args: [files('tests/count_lines.py'), at, files('examples/count-lines/main.at')])
