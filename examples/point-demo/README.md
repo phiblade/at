@@ -9,7 +9,7 @@ Run these commands from the repository root after building the compiler.
 ```sh
 ./build/at examples/point-demo/src/main.at -o build/point-demo
 ./build/point-demo
-echo $?  # 0 if all checks pass, 1 on a mismatch
+echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
 Meson builds and runs these same sources with `meson test -C build 'point demo'`. The standalone compiler takes the entry file directly. The manifest records the `src` root for planned project builds.
@@ -21,6 +21,7 @@ Meson builds and runs these same sources with `meson test -C build 'point demo'`
 | Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
 | Record distances with `sample += 1` and `@=`. The difference `sample - first` counts steps between slots. Redirect `sample` to the decoded buffer, compare the starting addresses, and walk the copy backward from one past its end. | [main.at](src/main.at) |
 | Compare readings through `@I64` references. To trace the route home, use `@~geo.Offset` references to reverse each displacement in the original array, then visit the steps in reverse order. | [main.at](src/main.at) |
+| Iterate over the `Checkpoint` range table. A values-only loop packs the expected trace, and a key/value loop checks each reading at its ordinal. `$LastTurn` is the expected final distance. The final key-only loop checks failures in priority order with an exhaustive `match` and uses the first failing ordinal as the exit status. | [main.at](src/main.at) |
 | See how `trace.Samples` pairs a read-only pointer with a count. `trace.encode(..view)` spreads both fields into a call. `trace.last(view)` returns the address of the newest sample in the original buffer, or `0` for an empty view. | [trace.at](src/trace.at), [main.at](src/main.at) |
 | Translate a point in place. `shift(&point@.x, step.dx)` updates the original coordinate through `*axis` and `@=`. The second coordinate uses `point@.y += step.dy`. | [point.at](src/geometry/point.at) |
 | Read points through `@Point`, pass and return structs by value, and spread a computed displacement into positional arguments with `..`. Both helpers are declared after their first calls. | [distance.at](src/geometry/distance.at) |

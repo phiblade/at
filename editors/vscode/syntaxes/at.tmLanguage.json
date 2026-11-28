@@ -18,9 +18,28 @@
         "2": { "name": "entity.name.type.struct.at" }
       }
     },
+    {
+      "begin": "^([ \\t]*)(range)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)",
+      "beginCaptures": {
+        "2": { "name": "storage.type.range.at" },
+        "3": { "name": "entity.name.type.range.at" }
+      },
+      "end": "(?=[:#]|$)",
+      "patterns": [
+        { "name": "keyword.control.loop.at", "match": "\\b(?:from|to|by)\\b" },
+        { "include": "$self" }
+      ]
+    },
+    {
+      "name": "string.quoted.double.at",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.at", "match": "\\\\." }]
+    },
+    { "name": "constant.other.associated.at", "match": "\\$[a-zA-Z_][a-zA-Z_0-9]*" },
     { "include": "#imports" },
     {
-      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(@)[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:(I64|Bool)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]+(in)\\b",
+      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(@)[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:(I64|Bool|U8|ordinal|range)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]+(in)\\b",
       "captures": {
         "1": { "name": "keyword.control.at" },
         "2": { "name": "variable.other.at" },
@@ -32,13 +51,22 @@
         "8": { "name": "keyword.control.loop.at" }
       }
     },
-    { "include": "#for-header" },
+    {
+      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)(?:[ \\t]*,[ \\t]*([a-zA-Z_][a-zA-Z_0-9]*))?[ \\t]+(in)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.at" },
+        "2": { "name": "variable.other.at" },
+        "3": { "name": "variable.other.at" },
+        "4": { "name": "keyword.control.loop.at" }
+      }
+    },
+    { "include": "#range-loop" },
     { "name": "keyword.control.at", "match": "\\b(?:if|else|while|do|for|match)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:if\\b|:(?!=)))" },
     { "name": "keyword.operator.logical.at", "match": "\\b(?:and|or|not)\\b" },
     { "name": "constant.language.boolean.at", "match": "\\b(?:true|false)\\b" },
     { "name": "constant.numeric.integer.decimal.at", "match": "\\b[0-9]+\\b" },
-    { "name": "support.type.builtin.at", "match": "\\b(?:I64|Bool)\\b" },
+    { "name": "support.type.builtin.at", "match": "\\b(?:I64|Bool|U8|ordinal|range)\\b" },
     { "name": "entity.name.function.at", "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\()" },
     { "name": "entity.name.type.struct.at", "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\{)" },
     { "name": "entity.name.type.at", "match": "\\b[A-Z][a-zA-Z_0-9]*\\b" },
@@ -75,8 +103,8 @@
         }
       ]
     },
-    "for-header": {
-      "begin": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+(in)\\b[ \\t]*",
+    "range-loop": {
+      "begin": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+(from)\\b[ \\t]*",
       "beginCaptures": {
         "1": { "name": "keyword.control.at" },
         "2": { "name": "variable.other.at" },

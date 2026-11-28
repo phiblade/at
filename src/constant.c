@@ -1,5 +1,27 @@
 #include "program.h"
 
+unsigned range_tag(const Type *type)
+{
+    if (type == &text_type) return RANGE_TEXT;
+    if (type == &bool_type) return RANGE_BOOL;
+    if (type == &i64_type) return RANGE_INTEGER;
+    return 0;
+}
+
+bool range_slot(const RangeTable *table, int64_t key, size_t *slot)
+{
+    bool up = table->step > 0;
+    if (up ? key < table->start : key > table->start)
+        return false;
+    uint64_t distance = up ? (uint64_t)key - (uint64_t)table->start :
+                             (uint64_t)table->start - (uint64_t)key;
+    uint64_t stride = up ? (uint64_t)table->step : 0 - (uint64_t)table->step;
+    if (distance % stride || distance / stride >= table->count)
+        return false;
+    if (slot) *slot = (size_t)(distance / stride);
+    return true;
+}
+
 /* Only evaluate arithmetic whose result is defined for I64. */
 static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
 {

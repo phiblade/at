@@ -31,9 +31,19 @@ with TemporaryDirectory() as temp:
         struct Bounds: from: I64; to: I64; by: I64
         function sum(in: Bounds) => I64:
             total: ~I64 := 0
-            for by in in.from to in.to by in.by: total += by
+            for by from in.from to in.to by in.by: total += by
             total
         42 if sum({2, 14, 2}) == 42 and sum({12, 0, -2}) == 42
+    """)
+    run()
+
+    # The header words are contextual; the old domain keyword is available as a name.
+    build("""
+        from := [20, 22]
+        total: ~I64 := 0
+        for domain in from: total += domain
+        for from from 0 to 1: total += from
+        total
     """)
     run()
 
@@ -42,7 +52,7 @@ with TemporaryDirectory() as temp:
         n: ~I64 := 2
         by: ~I64 := 0
         total: ~I64 := 0
-        for n in n to (n = n + 12) by (by = by + n / 7):
+        for n from n to (n = n + 12) by (by = by + n / 7):
             total = total + n
             by = 0
         42 if total == 42 and n == 14 and by == 0
@@ -51,8 +61,8 @@ with TemporaryDirectory() as temp:
     build("""
         n: ~I64 := 40
         result := n + if true:
-            for i in (n = 1) to 3:
-                for i in i to 2: n = n + i
+            for i from (n = 1) to 3:
+                for i from i to 2: n = n + i
             n
         result
     """)
@@ -60,7 +70,7 @@ with TemporaryDirectory() as temp:
     build("""
         function count(start: I64, stop: I64, step: I64):
             hits: ~I64 := 0
-            for i in start to stop by step: hits = hits + 1
+            for i from start to stop by step: hits = hits + 1
             hits
         hi := 9223372036854775807
         lo := -9223372036854775808
@@ -73,32 +83,34 @@ with TemporaryDirectory() as temp:
     subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors", "-O2",
                     root / "main.c", "-o", root / "strict"], check=True)
     run(program="strict")
-    build("for i in 0 to 3: i")
+    build("for i from 0 to 3: i")
     run(0)
 
     # The range is empty, but a dynamic zero step must still fail before the body.
-    (root / "lib.at").write_text("function count(by: I64):\n  for i in 0 to 0 by by: i\n  42\n")
+    (root / "lib.at").write_text("function count(by: I64):\n  for i from 0 to 0 by by: i\n  42\n")
     build("import lib\nlib.count(0)")
     run(1, "lib.at:2: range step must be nonzero")
 
     for step in ["0", "-0", "(6 % 3)", "not 1", "3 <= 2", "1 if false", "0 and (1 / 0)",
                  "to - by", "(-9223372036854775808 / 2) + 4611686018427387904"]:
-        build(f"to := 3 * -2\nby := to\nfor i in 0 to 10 by {step}: i", "range step must be nonzero")
+        build(f"to := 3 * -2\nby := to\nfor i from 0 to 10 by {step}: i", "range step must be nonzero")
 
     for source, error in [
-        ("for 1 in 0 to 1: 0", "expected a loop variable"),
-        ("for i 0 to 1: i", "expected 'in'"),
-        ("for i in 0 1: i", "expected 'to'"),
-        ("for i in 0 to 3 by: i", "expected an expression"),
-        ("for i in 0 to 3\n  i", "expected ':'"),
-        ("for i in 0 to 3:\ni", "expected an indented for body"),
-        ("for i in 0 to 3: i = 1", "assignment requires writable storage"),
-        ("for i in 0 to 3: i := 1", "duplicate local name"),
-        ("for i in i to 3: i", "unknown name"),
-        ("for i in 0 to 3: i\ni", "unknown name"),
-        ("function f(): for i in 0 to 3: i", "function must end with an expression"),
-        ("struct S: n: I64\nfor i in S{1} to 3: i", "expected type 'I64', got 'S'"),
-        ("struct S: n: I64\nfor i in 0 to S{1}: i", "expected type 'I64', got 'S'"),
-        ("struct S: n: I64\nfor i in 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
+        ("for 1 from 0 to 1: 0", "expected a loop variable"),
+        ("for i 0 to 1: i", "expected 'from' or 'in'"),
+        ("for i in 0 to 1: i", "integer ranges use 'from'"),
+        ("for i from 0: i", "expected 'to'"),
+        ("for i from 0 1: i", "expected 'to'"),
+        ("for i from 0 to 3 by: i", "expected an expression"),
+        ("for i from 0 to 3\n  i", "expected ':'"),
+        ("for i from 0 to 3:\ni", "expected an indented for body"),
+        ("for i from 0 to 3: i = 1", "assignment requires writable storage"),
+        ("for i from 0 to 3: i := 1", "duplicate local name"),
+        ("for i from i to 3: i", "unknown name"),
+        ("for i from 0 to 3: i\ni", "unknown name"),
+        ("function f(): for i from 0 to 3: i", "function must end with an expression"),
+        ("struct S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
+        ("struct S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
+        ("struct S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
     ]:
         build(source, error)

@@ -2,13 +2,23 @@ import geometry.point as geo,
 	geometry.distance,
 	trace
 
+range Checkpoint:
+	Departure = 25
+	FirstTurn = 52
+	LastTurn = 65
+
+# Failure ordinals double as shell exit codes, in priority order.
+range Failure from 1 to 3:
+	RouteMismatch
+	TraceMismatch
+
 origin: geo.Point := {}
 position: ~geo.Point := {y = 4, x = 3}
 start := position
 steps: ~geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
 
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
-stepCount := 2
+stepCount := LastTurn - Departure
 sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~@~I64 := samples
@@ -25,25 +35,35 @@ code := trace.encode(..view)
 newest: ~I64[] := samples
 sample = &newest[0]
 written := trace.decodeNewestFirst(code, sample, sampleCount)
-expected := [25, 52, 65]
+expectedCode: ~I64 := 0
+for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 separateBuffers := first != sample
 reverse: ~@I64 := sample + sampleCount
 last := trace.last(view)
-matches: ~Bool := last != 0 and *last == newest[0]
+matches: ~Bool := last != 0 and *last == $LastTurn and newest[0] == *last
 for reading: @I64 in samples:
 	reverse -= 1
-	if *reading != expected[reading - first] or *reverse != *reading:
+	if *reverse != *reading:
 		matches = false
+
+for k, distance in Checkpoint:
+	if samples[k] != distance: matches = false
 
 # Turn each step around in place, then take the steps in reverse order.
 for step: @~geo.Offset in steps:
 	step@.dx = -step@.dx
 	step@.dy = -step@.dy
-for j in stepCount - 1 to -1 by -1:
+for j from stepCount - 1 to -1 by -1:
 	geo.translate(&position, steps[j])
 
 home := distance.distanceSquared(&position, &start) == 0
-traceOK := separateBuffers and written == sampleCount and code == 255265 and trace.checkDigit(code) == 5
+traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
 emptyRejected := trace.encode(samples, 0) == -1
 nullRejected := trace.encode(0, 1) == -1
-not (home and matches and traceOK and emptyRejected and nullRejected)  # false gives exit status 0.
+status: ~I64 := 0
+for k in Failure:
+	failed := match k:
+		RouteMismatch: not home
+		TraceMismatch: not (matches and traceOK and emptyRejected and nullRejected)
+	if failed and status == 0: status = k
+status

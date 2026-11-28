@@ -11,11 +11,16 @@ typedef struct SourceFile SourceFile;
 typedef struct Function Function;
 
 typedef struct Structure Structure;
+typedef struct RangeTable RangeTable;
+typedef struct RangeEntry RangeEntry;
 typedef enum { NO_POINTER, READ_POINTER, WRITE_POINTER } PointerAccess;
 
 typedef struct Type {
     Token name;
     Structure *record;
+    RangeTable *keys;    /* Ordinals known to belong to this table. */
+    RangeTable *table;   /* A range descriptor with a known shape. */
+    unsigned alternatives; /* Scalar tags of a mixed table result. */
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
     struct Type *pointee;
     PointerAccess pointer_access;
@@ -30,6 +35,10 @@ static inline bool unsized_array(const Type *type) {
 
 extern Type i64_type;
 extern Type bool_type;
+extern Type ordinal_type, range_type, u8_type, text_type;
+enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7 };
+static inline bool is_ordinal(const Type *t) { return t == &ordinal_type || t->keys; }
+static inline bool is_table(const Type *t) { return t == &range_type || t->table; }
 
 typedef struct {
     Token name;
@@ -49,6 +58,7 @@ struct Structure {
     Type type;
     SourceFile *file;
     Member *fields;
+    bool needs_initializer;
     bool visiting;
     bool complete;
     Structure *next;
@@ -56,7 +66,8 @@ struct Structure {
 };
 
 typedef enum { LITERAL, NAME_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH } ExprKind;
+               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
+               TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, ITER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -66,6 +77,7 @@ typedef struct Expr {
     bool contains_call;
     bool grouped;
     size_t temporary;
+    size_t known_slot; /* One plus a statically known range-table index. */
     SourceFile *file;
     Type *type;
     struct Expr *type_source; /* First dependency for type inference. */
@@ -85,6 +97,9 @@ typedef struct Expr {
         struct Statement *binding; /* NULL for a parameter. */
         struct Conditional *branch;
         struct Match *match;
+        RangeTable *range;
+        RangeEntry *entry;
+        TypeRef pattern;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct {
@@ -96,6 +111,27 @@ typedef struct Expr {
         struct { struct Expr *left, *right; } operands;
     };
 } Expr;
+
+struct RangeEntry {
+    Token name;
+    int64_t key;
+    Expr *value;
+    size_t slot;
+    struct RangeEntry *next;
+};
+
+struct RangeTable {
+    SourceFile *file;
+    Type key_type, table_type;
+    Type *value_type;
+    int64_t start, step;
+    size_t count, id;
+    RangeEntry *entries;
+    RangeTable *next;
+};
+
+bool range_slot(const RangeTable *table, int64_t key, size_t *slot);
+unsigned range_tag(const Type *type);
 
 typedef struct Statement {
     Token name; /* Present for a local declaration. */
@@ -121,6 +157,7 @@ typedef struct {
 
 typedef struct {
     Statement variable; /* Initializer is the range start or the current array element. */
+    Statement *value_variable; /* Second binding in a range-table iteration. */
     Expr *stop; /* Present for integer ranges. */
     Expr *step;
     bool runtime_step_check;
@@ -147,6 +184,7 @@ typedef struct MatchArm {
     Expr *guard;
     bool lambda;
     Statement *parameter;
+    Type *input_type; /* Common narrowed type of this arm's patterns. */
     Body body;
     struct MatchArm *next;
 } MatchArm;
@@ -204,11 +242,17 @@ typedef struct {
     Body entry;
     Structure *layouts; /* Dependencies precede their containing structs. */
     Type *arrays;
+    RangeTable *tables;
+    bool uses_range_type;
     bool runtime_exit_check;
     bool runtime_step_check;
 } Program;
 
 void emit_program(FILE *out, Program *program);
+void emit_tables(FILE *out, const Program *program);
+void emit_text(FILE *out, Token text);
+void emit_member_text(FILE *out, const RangeEntry *entry);
+void emit_integer(FILE *out, int64_t value);
 bool known_integer(const Expr *expr, int64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */

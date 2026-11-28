@@ -26,7 +26,7 @@ with TemporaryDirectory() as temp:
         values: ~I64[3] := [10, 20, 10]
         values[1] += 2
         total: ~I64 := 0
-        for i in 0 to 3:
+        for i from 0 to 3:
             total += values[i]
         total
     """)
@@ -112,7 +112,7 @@ with TemporaryDirectory() as temp:
         ("a := [true]; for p: @I64 in a: 0", "expected pointer of type '@I64'"),
         ("import lib\nstruct Box: n: ~I64\na := [Box{1}]; for p: @lib.Box in a: 0", "expected pointer"),
         ("a := [1]; p: @I64 := a; for q: @I64 in p: 0", "reference iteration requires an array"),
-        ("for p: @I64 in 0 to 2: 0", "reference iteration requires an array"),
+        ("for p: @I64 from 0 to 2: 0", "reference iteration requires an array"),
         ("for p: ~@I64 in [42]: 0", "expected '@T' or '@~T'"),
         ("for p: @Missing in [42]: 0", "unknown type"),
     ]:
@@ -152,7 +152,7 @@ with TemporaryDirectory() as temp:
         to := [true, false]
         total: ~I64 := 0
         for to in to:
-            for i in 0 to 2: total += weight(to)
+            for i from 0 to 2: total += weight(to)
         total
     """)
     check("""
@@ -182,7 +182,7 @@ with TemporaryDirectory() as temp:
     check("""
         function sum(values: @I64, count: I64) => I64:
             total: ~I64 := 0
-            for i in 0 to count: total += values[i]
+            for i from 0 to count: total += values[i]
             total
         numbers: ~I64[3] := [10, 20, 12]
         sum(numbers, 3) + sum(0, 0)
@@ -513,7 +513,7 @@ with TemporaryDirectory() as temp:
         ("struct S: x: I64\nfunction f(p: @I64): p + S{1}", "expected type 'I64'"),
         ("function f(p: @I64): -p", "unexpected pointer value"),
         ("function f(): *42", "dereference requires a pointer"),
-        ("for x in 5: 0", "for iteration requires an array or an integer range"),
+        ("for x in 5: 0", "'in' iteration requires an array"),
         ("for x in [42]: x = 1", "assignment requires writable storage"),
         ("struct Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",
          "assignment requires writable storage"),

@@ -11,6 +11,10 @@ enum { MAX_DEPTH = 256 };
 
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
+Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
+Type range_type = {.name = {.text = "range", .length = 5}};
+Type u8_type = {.name = {.text = "U8", .length = 2}};
+Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER};
 
 typedef struct Scope {
     const struct Scope *parent;
@@ -39,6 +43,8 @@ typedef union {
     Conditional branch;
     Match match;
     MatchArm arm;
+    RangeTable table;
+    RangeEntry entry;
     Loop loop;
     ForLoop iteration;
     Statement statement;
@@ -68,6 +74,7 @@ typedef struct {
     Token token;
     size_t next_local_id;
     Type *pointers;
+    Type *variants[RANGE_ALL + 1];
     PendingFieldStore *pending_stores;
     UnusedLocal *unused_locals;
     jmp_buf failed;
@@ -245,6 +252,16 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
+    if (accept(p, TOK_TEXT)) {
+        for (size_t i = 1; i + 1 < t.length; ++i)
+            if (t.text[i] == '\\' && !strchr("nrt0\\\"", t.text[++i]))
+                fail(p, t, "unknown string escape");
+        Expr *expr = node(p, TEXT_LITERAL, t);
+        expr->type = &text_type;
+        return expr;
+    }
+    if (accept(p, '$'))
+        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member after '$'"));
     if (t.kind == TOK_INTEGER)
         return integer(p, false);
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -456,6 +473,9 @@ static TypeRef parse_storage_type(Parser *p)
 
 static Type *builtin_type(Token name)
 {
+    if (token_is(name, "ordinal")) return &ordinal_type;
+    if (token_is(name, "range")) return &range_type;
+    if (token_is(name, "U8")) return &u8_type;
     if (same_name(name, i64_type.name))
         return &i64_type;
     if (same_name(name, bool_type.name))
@@ -546,6 +566,132 @@ static ptrdiff_t column(Token t) {
     return t.text - t.line_start;
 }
 
+static RangeTable *find_table(Parser *p, Token name)
+{
+    for (RangeTable *t = p->unit->program.tables; t; t = t->next)
+        if (same_name(t->key_type.name, name))
+            return t;
+    return NULL;
+}
+
+static RangeEntry *find_entry(Parser *p, Token name, RangeTable **owner)
+{
+    for (RangeTable *t = p->unit->program.tables; t; t = t->next)
+        for (RangeEntry *e = t->entries; e; e = e->next)
+            if (same_name(e->name, name)) {
+                if (owner) *owner = t;
+                return e;
+            }
+    return NULL;
+}
+
+static Type *table_value_type(Parser *p, unsigned tags)
+{
+    if (tags == RANGE_INTEGER) return &i64_type;
+    if (tags == RANGE_BOOL) return &bool_type;
+    if (tags == RANGE_TEXT) return &text_type;
+    if (!p->variants[tags]) {
+        Type *type = &allocate(p)->type;
+        type->name = (Token){.text = "range value", .length = 11};
+        type->alternatives = tags;
+        p->variants[tags] = type;
+    }
+    return p->variants[tags];
+}
+
+static void check_package_name(Parser *p, Token name)
+{
+    if (find_table(p, name) || find_entry(p, name, NULL))
+        fail(p, name, "range name already in use in this package");
+}
+
+static void check_table_name(Parser *p, Token name)
+{
+    if (builtin_type(name))
+        fail(p, name, "range name already in use in this package");
+    check_package_name(p, name);
+}
+
+static int64_t table_integer(Parser *p)
+{
+    bool negative = accept(p, '-');
+    if (!negative) accept(p, '+');
+    if (p->token.kind != TOK_INTEGER)
+        fail(p, p->token, "expected an integer literal in range declaration");
+    return integer(p, negative)->value;
+}
+
+static void range_definition(Parser *p, ptrdiff_t top_indent)
+{
+    take(p);
+    Token name = expect(p, TOK_NAME, "expected a range name");
+    check_table_name(p, name);
+    RangeTable *t = &allocate(p)->table;
+    t->file = p->file;
+    t->key_type.name = name;
+    t->key_type.keys = t;
+    t->table_type.name = range_type.name;
+    t->table_type.table = t;
+    t->next = p->unit->program.tables;
+    t->id = t->next ? t->next->id + 1 : 1;
+    p->unit->program.tables = t;
+    bool bounded = accept_word(p, "from");
+    int64_t stop = 0;
+    t->step = 1;
+    if (bounded) {
+        t->start = table_integer(p);
+        if (!accept_word(p, "to")) fail(p, p->token, "expected 'to' after range start");
+        stop = table_integer(p);
+        if (accept_word(p, "by")) t->step = table_integer(p);
+        if (!t->step) fail(p, name, "range step must be nonzero");
+    }
+    expect(p, ':', "expected ':' after range header");
+    bool indented = accept(p, TOK_NEWLINE);
+    newlines(p);
+    ptrdiff_t indent = column(p->token);
+    if (indented && indent <= top_indent)
+        fail(p, p->token, "expected an indented range member");
+    int64_t key = t->start;
+    unsigned tags = 0;
+    RangeEntry **tail = &t->entries;
+    for (;;) {
+        Token member = expect(p, TOK_NAME, "expected a range member name");
+        check_table_name(p, member);
+        if (t->count) {
+            if ((t->step > 0 && key > INT64_MAX - t->step) ||
+                (t->step < 0 && key < INT64_MIN - t->step))
+                fail(p, member, "range key overflows I64");
+            key += t->step;
+        }
+        if (bounded && (t->step > 0 ? key >= stop : key <= stop))
+            fail(p, member, "range member exceeds the declared bounds");
+        RangeEntry *e = *tail = &allocate(p)->entry;
+        tail = &e->next;
+        e->name = member;
+        e->key = key;
+        e->slot = t->count++;
+        if (accept(p, '=')) {
+            if (p->token.kind == TOK_TEXT || p->token.kind == TOK_TRUE || p->token.kind == TOK_FALSE)
+                e->value = primary(p, 1);
+            else {
+                e->value = node(p, LITERAL, p->token);
+                e->value->value = table_integer(p);
+            }
+        } else {
+            e->value = node(p, LITERAL, member);
+            e->value->value = key;
+        }
+        tags |= range_tag(e->value->type);
+        if (end_statement(p)) {
+            if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
+                break;
+            if (column(p->token) > indent)
+                fail(p, p->token, "unexpected indentation in range");
+        }
+    }
+    t->value_type = table_value_type(p, tags);
+}
+
 static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
 {
     take(p);
@@ -634,18 +780,28 @@ static Loop *parse_loop(Parser *p, unsigned depth)
     if (loop->keyword.kind == TOK_FOR) {
         ForLoop *iteration = loop->iteration = &allocate(p)->iteration;
         iteration->variable.name = expect(p, TOK_NAME, "expected a loop variable after 'for'");
+        if (accept(p, ',')) {
+            iteration->value_variable = &allocate(p)->statement;
+            Token value = expect(p, TOK_NAME, "expected a value binding after ','");
+            iteration->value_variable->name = value;
+            if (!token_is(value, "_") && same_name(value, iteration->variable.name))
+                fail(p, value, "duplicate loop binding");
+        }
         if (accept(p, ':')) {
+            if (iteration->value_variable)
+                fail(p, p->token, "key/value iteration uses inferred bindings");
             if (p->token.kind != '@')
                 fail(p, p->token, "expected '@T' or '@~T' for a reference loop variable");
             iteration->variable.type = parse_storage_type(p);
         }
-        if (!accept_word(p, "in"))
-            fail(p, p->token, "expected 'in' after loop variable");
-        Expr *source = expression(p, 1, depth);
-        if (accept_word(p, "to")) {
+        if (accept_word(p, "from")) {
+            if (iteration->value_variable)
+                fail(p, loop->keyword, "key/value iteration requires 'in' and a range table");
             if (iteration->variable.type.pointer_access)
                 fail(p, iteration->variable.name, "reference iteration requires an array");
-            iteration->variable.expr = source;
+            iteration->variable.expr = expression(p, 1, depth);
+            if (!accept_word(p, "to"))
+                fail(p, p->token, "expected 'to' after range start");
             iteration->stop = expression(p, 1, depth);
             if (accept_word(p, "by"))
                 iteration->step = expression(p, 1, depth);
@@ -653,13 +809,21 @@ static Loop *parse_loop(Parser *p, unsigned depth)
                 iteration->step = node(p, LITERAL, loop->keyword);
                 iteration->step->value = 1;
             }
-        } else {
-            if (p->token.kind != ':')
-                fail(p, p->token, "expected 'to' or ':' after for source");
+        } else if (accept_word(p, "in")) {
+            Expr *source = expression(p, 1, depth);
+            if (p->token.kind == TOK_NAME && token_is(p->token, "to"))
+                fail(p, p->token, "integer ranges use 'from' before the start");
             Expr *element = node(p, ITER_ELEMENT, source->token);
             element->operands.left = source;
             include_child(p, element, source);
             iteration->variable.expr = element;
+            if (iteration->value_variable) {
+                Expr *value = node(p, ITER_VALUE, source->token);
+                value->operands.left = source;
+                iteration->value_variable->expr = value;
+            }
+        } else {
+            fail(p, p->token, "expected 'from' or 'in' after loop variable");
         }
         expect(p, ':', "expected ':' after for header");
         parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
@@ -726,6 +890,13 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 static Expr *match_label(Parser *p)
 {
     Token label = p->token;
+    if (accept(p, '$'))
+        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
+    if (label.kind == '@' || label.kind == TOK_NAME) {
+        Expr *pattern = node(p, TYPE_PATTERN, label);
+        pattern->pattern = parse_storage_type(p);
+        return pattern;
+    }
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
         Expr *value = node(p, LITERAL, label);
         value->type = &bool_type;
@@ -736,7 +907,7 @@ static Expr *match_label(Parser *p)
     if (!negative)
         accept(p, '+');
     if (p->token.kind != TOK_INTEGER)
-        fail(p, p->token, "expected an integer, Boolean, or '_' match pattern");
+        fail(p, p->token, "expected a value, type, or '_' match pattern");
     return integer(p, negative);
 }
 
@@ -947,7 +1118,11 @@ static void parse_file(Parser *p)
     while (p->token.kind != TOK_END) {
         if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
-        if (p->token.kind == TOK_FUNCTION) {
+        Lexer peek = p->lexer;
+        if (token_is(p->token, "range") && next_token(&peek).kind == TOK_NAME) {
+            range_definition(p, top_indent);
+            line_start = true;
+        } else if (p->token.kind == TOK_FUNCTION) {
             *tail = function_definition(p, top_indent);
             tail = &(*tail)->next;
             line_start = end_statement(p);
@@ -993,14 +1168,29 @@ static _Noreturn void unbound(Parser *p, const Scope *scope, Token name, const c
     fail(p, name, message);
 }
 
+static void use_table(Parser *p, RangeTable *table)
+{
+    for (Import *i = p->file->imports; i; i = i->next)
+        if (i->file == table->file)
+            i->used = true;
+}
+
 static void resolve_type(Parser *p, TypeRef *type)
 {
     if (!type->name.text)
         return;
     if (!type->qualifier.text) {
         type->resolved = builtin_type(type->name);
+        if (type->resolved == &range_type)
+            p->unit->program.uses_range_type = true;
         if (type->resolved)
             return;
+        RangeTable *table = find_table(p, type->name);
+        if (table) {
+            use_table(p, table);
+            type->resolved = &table->key_type;
+            return;
+        }
     }
     SourceFile *file = p->file;
     if (type->qualifier.text) {
@@ -1018,6 +1208,20 @@ static void resolve_type(Parser *p, TypeRef *type)
 
 static void resolve_storage_type(Parser *p, TypeRef *type);
 
+static bool needs_initializer(const Type *type)
+{
+    if (type->element)
+        type = type->element;
+    return (type->keys && !range_slot(type->keys, 0, NULL)) ||
+           type->table || type->alternatives || (type->record && type->record->needs_initializer);
+}
+
+static void check_writable_type(Parser *p, const TypeRef *type, bool writable)
+{
+    if (writable && type->resolved && is_ordinal(type->resolved))
+        fail(p, type->name, "ordinals are read-only");
+}
+
 static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
 {
     if (s->complete)
@@ -1026,17 +1230,39 @@ static Structure **resolve_layout(Parser *p, Structure *s, Structure **tail)
     for (Member *m = s->fields; m; m = m->next) {
         p->file = s->file;
         resolve_storage_type(p, &m->type);
+        check_writable_type(p, &m->type, m->writable);
         Structure *nested = m->type.resolved->record;
         if (nested) {
             if (nested->visiting)
                 fail(p, m->type.name, "recursive struct has no finite by-value layout");
             tail = resolve_layout(p, nested, tail);
         }
+        if (needs_initializer(m->type.resolved))
+            s->needs_initializer = true;
     }
     s->visiting = false;
     s->complete = true;
     *tail = s;
     return &s->next_layout;
+}
+
+static bool resolve_table_constant(Parser *p, Expr *expr)
+{
+    RangeTable *owner;
+    RangeEntry *entry = find_entry(p, expr->token, &owner);
+    if (!entry)
+        return false;
+    use_table(p, owner);
+    if (expr->kind == ASSOCIATED && entry->value->type == &text_type) {
+        expr->entry = entry;
+        expr->type = &text_type;
+    } else {
+        bool associated = expr->kind == ASSOCIATED;
+        expr->kind = LITERAL;
+        expr->value = associated ? entry->value->value : entry->key;
+        expr->type = associated ? entry->value->type : &owner->key_type;
+    }
+    return true;
 }
 
 static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
@@ -1053,8 +1279,19 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         return;
     }
     Member *param = scope->function ? find_member(scope->function->parameters, expr->token) : NULL;
-    if (!param)
+    if (!param) {
+        if (resolve_table_constant(p, expr))
+            return;
+        RangeTable *table = find_table(p, expr->token);
+        if (table) {
+            use_table(p, table);
+            expr->kind = TABLE_REF;
+            expr->range = table;
+            expr->type = &table->table_type;
+            return;
+        }
         unbound(p, scope, expr->token, "unknown name");
+    }
     expr->writable = param->writable;
     expr->type = param->type.resolved;
 }
@@ -1090,6 +1327,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
 
 static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
 {
+    if (pointee == &u8_type && access == READ_POINTER)
+        return &text_type;
     for (Type *t = p->pointers; t; t = t->next)
         if (t->pointee == pointee && t->pointer_access == access)
             return t;
@@ -1104,6 +1343,7 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
 static void resolve_storage_type(Parser *p, TypeRef *type)
 {
     resolve_type(p, type);
+    check_writable_type(p, type, type->pointer_access == WRITE_POINTER);
     if (type->pointer_access)
         type->resolved = pointer_type(p, type->resolved, type->pointer_access);
 }
@@ -1190,6 +1430,20 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
     }
     if (first && !first->label.text && field)
         fail(p, expr->token, "too few struct initializers");
+    if (expr->type->record->needs_initializer && (!first || first->label.text)) {
+        for (Member *m = expr->type->record->fields; m; m = m->next) {
+            if (!needs_initializer(m->type.resolved)) continue;
+            Expr *item = first;
+            while (item && !same_name(m->name, item->label))
+                item = item->next_argument;
+            if (!item) {
+                char message[192];
+                snprintf(message, sizeof message, "field '%.*s' requires an explicit initializer",
+                         (int)(m->name.length < 140 ? m->name.length : 140), m->name.text);
+                fail(p, expr->token, message);
+            }
+        }
+    }
 }
 
 /* Bind names and contextual types. The return value identifies literal arithmetic. */
@@ -1201,6 +1455,15 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     expr->expected = expected;
     bool constant = false;
     switch (expr->kind) {
+    case ASSOCIATED:
+        if (!resolve_table_constant(p, expr))
+            fail(p, expr->token, "unknown range member after '$'");
+        constant = expr->kind == LITERAL;
+        break;
+    case TEXT_LITERAL:
+        break;
+    case TYPE_PATTERN: case TABLE_REF:
+        abort(); /* Created by resolution or handled as a pattern. */
     case LITERAL:
         if (expected && expected->pointee && is_zero_literal(expr))
             expr->type = expected;
@@ -1229,6 +1492,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case NAME_REF:
         resolve_name(p, scope, expr);
+        constant = expr->kind == LITERAL;
         break;
     case ARRAY_LITERAL: {
         Expr *first = expr->array.items;
@@ -1248,6 +1512,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->type_source = first;
         break;
     }
+    case ITER_VALUE:
+        /* The key binding has already resolved the shared loop source. */
+        expr->type_source = expr->operands.left;
+        break;
     case ITER_ELEMENT:
     case INDEX:
         /* A reference loop borrows the array with the same permissions as a pointer argument. */
@@ -1315,12 +1583,30 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve(p, scope, match->subject, NULL);
         Scope nested = {.parent = scope, .function = scope->function};
         for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+            Type *narrow = NULL;
+            for (Expr *label = arm->labels; label; label = label->next_argument) {
+                if (label->kind == ASSOCIATED) {
+                    if (!resolve_table_constant(p, label))
+                        fail(p, label->token, "unknown associated value in match");
+                } else if (label->kind == TYPE_PATTERN &&
+                           (label->pattern.pointer_access || !resolve_table_constant(p, label))) {
+                    resolve_storage_type(p, &label->pattern);
+                    label->type = label->pattern.resolved;
+                }
+                if (label == arm->labels) narrow = label->type;
+                else if (narrow != label->type) narrow = NULL;
+            }
+            arm->input_type = narrow;
             if (arm->guard)
                 resolve(p, scope, arm->guard, &i64_type);
             Scope arm_scope = arm->lambda ? (Scope){0} : nested;
             if (arm->parameter) {
                 Statement *param = arm->parameter;
                 resolve_storage_type(p, &param->type);
+                if (!param->type.resolved && narrow) {
+                    param->type.name = param->name;
+                    param->type.resolved = narrow;
+                }
                 param->expr = match->subject;
                 param->local_id = ++p->next_local_id;
                 arm_scope.locals = param;
@@ -1420,6 +1706,8 @@ static void infer_type(Parser *p, Expr *expr)
         } else if (expr->kind == ADDRESS_OF) {
             Expr *target = expr->operands.right;
             Expr *base = storage_base(target);
+            if (base->kind == INDEX && is_table(base->operands.left->type))
+                fail(p, expr->token, "cannot take the address of a range lookup");
             if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
                 fail(p, expr->token, "taking the address of a temporary is not supported yet");
             if (type->element)
@@ -1427,10 +1715,31 @@ static void infer_type(Parser *p, Expr *expr)
             if (type->pointee)
                 fail(p, expr->token, "pointers to pointers are not supported yet");
             type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
+        } else if (expr->kind == ITER_VALUE || (is_table(type) &&
+                   (expr->kind == INDEX || expr->kind == ITER_ELEMENT))) {
+            if (!is_table(type))
+                fail(p, expr->token, "key/value iteration requires a range table");
+            if (expr->kind == ITER_ELEMENT) {
+                if (expr->expected)
+                    fail(p, expr->token, "reference iteration requires an array");
+                type = type->table ? &type->table->key_type : &ordinal_type;
+            } else {
+                RangeTable *table = type->table;
+                type = table ? table->value_type : table_value_type(p, RANGE_ALL);
+                int64_t key;
+                size_t slot;
+                if (table && expr->kind == INDEX && constant_integer(expr->operands.right, &key) &&
+                    range_slot(table, key, &slot)) {
+                    expr->known_slot = slot + 1;
+                    RangeEntry *e = table->entries;
+                    while (e->slot != slot) e = e->next;
+                    type = e->value->type;
+                }
+            }
         } else if (expr->kind == ITER_ELEMENT) {
             if (!type->element)
                 fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
-                                                      "for iteration requires an array or an integer range");
+                                                      "'in' iteration requires an array or range table");
             type = expr->expected ? expr->expected : type->element;
         } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
             if (!type->pointee)
@@ -1443,7 +1752,7 @@ static void infer_type(Parser *p, Expr *expr)
             type = expr->expected;
         } else if (expr->kind == INDEX) {
             if (!type->element)
-                fail(p, expr->token, "indexing requires an array or a pointer");
+                fail(p, expr->token, "indexing requires an array, pointer, or range table");
             int64_t index;
             if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
                 char message[96];
@@ -1463,6 +1772,8 @@ static void infer_type(Parser *p, Expr *expr)
             type = field->type.resolved;
         }
         expr->type = type;
+        if (is_ordinal(type))
+            expr->writable = false;
         expr->type_known = true;
         expr->inferring = false;
         expr->type_source = NULL;
@@ -1513,13 +1824,25 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             resolve(p, scope, iteration->variable.expr, iteration->variable.type.resolved);
         }
         iteration->variable.local_id = ++p->next_local_id;
-        nested.locals = &iteration->variable;
+        if (!iteration->value_variable || !token_is(iteration->variable.name, "_"))
+            nested.locals = &iteration->variable;
+        if (iteration->value_variable) {
+            Statement *value = iteration->value_variable;
+            resolve(p, scope, value->expr, NULL);
+            value->local_id = ++p->next_local_id;
+            if (!token_is(value->name, "_")) {
+                value->previous_binding = nested.locals;
+                nested.locals = value;
+            }
+        }
     } else if (loop->precondition) {
         resolve(p, scope, loop->precondition, &i64_type);
     }
     resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
-    if (iteration)
+    if (iteration && !token_is(iteration->variable.name, "_"))
         warn_unused_local(p, &iteration->variable, "unused loop variable");
+    if (iteration && iteration->value_variable && !token_is(iteration->value_variable->name, "_"))
+        warn_unused_local(p, iteration->value_variable, "unused loop value");
 }
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result)
@@ -1550,6 +1873,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             }
             s->type.resolved = array_type(p, s->type.resolved, length, s->name);
         }
+        check_writable_type(p, &s->type, s->writable);
         bool yields = s->expr == result && use_result;
         s->expr->discarded = !s->name.text && !yields;
         bool constant = resolve(p, &scope, s->expr, yields ? expected : s->type.resolved);
@@ -1575,7 +1899,9 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
 
 static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
-    if (wanted == found || (wanted == &i64_type && found == &bool_type))
+    if (wanted == found || (wanted == &i64_type &&
+        (found == &bool_type || found == &u8_type || is_ordinal(found))) ||
+        (wanted == &ordinal_type && is_ordinal(found)) || (wanted == &range_type && is_table(found)))
         return;
     if (wanted->pointee) {
         if (wanted->pointee == found->pointee) {
@@ -1617,6 +1943,10 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 static void check_expected_type(Parser *p, const Expr *expr)
 {
     Type *wanted = expr->expected;
+    int64_t key;
+    if (wanted->keys && is_ordinal(expr->type) && known_integer(expr, &key) &&
+        range_slot(wanted->keys, key, NULL))
+        return;
     if (wanted->pointee && wanted->pointee == expr->type->element) {
         if (wanted->pointer_access == WRITE_POINTER && !expr->writable)
             fail(p, expr->token, "writable pointer requires writable storage");
@@ -1724,20 +2054,46 @@ static void check_pointer_return(Parser *p, Expr *result)
     }
 }
 
+static bool covers_key(const Match *match, int64_t key)
+{
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        if (arm->guard) continue;
+        for (Expr *label = arm->labels; label; label = label->next_argument) {
+            if (!is_ordinal(label->type)) continue;
+            if (label->kind == TYPE_PATTERN) {
+                if (!label->type->keys || range_slot(label->type->keys, key, NULL))
+                    return true;
+            } else if (label->value == key) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void check_match(Parser *p, Expr *expr)
 {
     Match *match = expr->match;
     Type *subject = match->subject->type;
-    if (subject != &i64_type && subject != &bool_type)
-        fail(p, match->subject->token, "match currently requires an I64 or Bool subject");
+    if (!range_tag(subject) && !subject->alternatives && !is_ordinal(subject))
+        fail(p, match->subject->token, "match requires I64, Bool, ordinal, @U8, or a mixed range value");
     bool wildcard = false, covers_true = false, covers_false = false;
+    unsigned covered_tags = 0;
     for (MatchArm *arm = match->arms; arm; arm = arm->next) {
         if (!arm->labels && !arm->guard)
             wildcard = true;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            if (label->type != subject)
+            bool ordinal = is_ordinal(subject) && is_ordinal(label->type);
+            if (!ordinal && label->type != subject && !(subject->alternatives & range_tag(label->type)))
                 fail(p, label->token, "match pattern must have the subject's type");
-            if (!arm->guard && subject == &bool_type) {
+            if (ordinal && subject->keys && label->kind == LITERAL &&
+                !range_slot(subject->keys, label->value, NULL))
+                fail(p, label->token, "ordinal is outside the subject's range");
+            if (!arm->guard && label->kind == TYPE_PATTERN) {
+                covered_tags |= range_tag(label->type);
+                if (label->type == subject || (ordinal && label->type == &ordinal_type))
+                    wildcard = true;
+            } else if (!arm->guard && label->type == &bool_type) {
                 if (label->value)
                     covers_true = true;
                 else
@@ -1745,7 +2101,8 @@ static void check_match(Parser *p, Expr *expr)
             }
         }
         if (arm->parameter && arm->parameter->type.resolved)
-            check_type(p, arm->parameter->name, arm->parameter->type.resolved, subject);
+            check_type(p, arm->parameter->name, arm->parameter->type.resolved,
+                       arm->input_type ? arm->input_type : subject);
         Expr *value = body_result(&arm->body);
         if (arm->lambda && value->type->pointee)
             check_pointer_return(p, value);
@@ -1755,8 +2112,21 @@ static void check_match(Parser *p, Expr *expr)
             (!expr->expected || value->type->element || expr->type->element))
             fail(p, value->token, "match arms with different result types need a common result annotation or variant support");
     }
-    if (!wildcard && !(covers_true && covers_false))
-        fail(p, expr->token, "match must cover all possible values or provide an '_' arm");
+    if (covers_true && covers_false) covered_tags |= RANGE_BOOL;
+    if (wildcard || (subject->alternatives && !(subject->alternatives & ~covered_tags)) ||
+        (range_tag(subject) & covered_tags))
+        return;
+    if (subject->keys) {
+        for (RangeEntry *e = subject->keys->entries; e; e = e->next)
+            if (!covers_key(match, e->key)) {
+                char message[192];
+                snprintf(message, sizeof message, "match does not cover '%.*s'",
+                         (int)(e->name.length < 150 ? e->name.length : 150), e->name.text);
+                fail(p, expr->token, message);
+            }
+        return;
+    }
+    fail(p, expr->token, "match must cover all possible values or provide an '_' arm");
 }
 
 static bool check_files(Parser *p) {
@@ -1770,14 +2140,25 @@ static bool check_files(Parser *p) {
         p->lexer = (Lexer){text, text, 1};
         parse_file(p);
     }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        for (Function *f = file->functions; f; f = f->next)
+            check_package_name(p, f->name);
+        for (Structure *s = file->structures; s; s = s->next)
+            check_package_name(p, s->type.name);
+        for (Import *i = file->imports; i; i = i->next)
+            check_package_name(p, i->name);
+    }
     Structure **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Structure *s = file->structures; s; s = s->next)
             tail = resolve_layout(p, s, tail);
         p->file = file;
         for (Function *f = file->functions; f; f = f->next) {
-            for (Member *m = f->parameters; m; m = m->next)
+            for (Member *m = f->parameters; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
+                check_writable_type(p, &m->type, m->writable);
+            }
             resolve_storage_type(p, &f->result);
         }
     }
@@ -1818,6 +2199,8 @@ static bool check_files(Parser *p) {
             if (e->kind == ASSIGN) {
                 if (e->type->record || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");
+                if (is_ordinal(e->type))
+                    fail(p, e->token, "ordinals are read-only");
                 if (!e->operands.left->writable)
                     fail(p, e->operands.left->token, "assignment requires writable storage");
                 if (e->token.kind == TOK_COMPOUND_ASSIGN) {
@@ -1834,6 +2217,9 @@ static bool check_files(Parser *p) {
                         fail(p, item->token, "inferred array elements must have the same type");
             }
             if (e->kind == CONDITIONAL) {
+                if (!e->discarded && !e->branch->no.first && !retains_condition(e) &&
+                    needs_initializer(e->type))
+                    fail(p, e->token, "this result type requires an explicit else");
                 if (retains_condition(e))
                     check_type(p, e->branch->condition->token, &i64_type, e->branch->condition->type);
                 Expr *no = alternative_value(e);

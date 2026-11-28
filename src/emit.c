@@ -29,6 +29,12 @@ static void emit_type(FILE *out, const Type *type)
     } else if (type->record) {
         fprintf(out, "struct at_s%zu_", type->record->file->id);
         name(out, "", type->name);
+    } else if (is_table(type)) {
+        fputs("struct at_table", out);
+    } else if (type->alternatives) {
+        fputs("struct at_value", out);
+    } else if (type == &u8_type) {
+        fputs("uint8_t", out);
     } else {
         fputs(type == &bool_type ? "_Bool" : "int64_t", out);
     }
@@ -69,6 +75,12 @@ static bool array_decays(const Expr *expr)
 
 static void emit_value(FILE *out, const Expr *expr);
 
+static void emit_payload(FILE *out, const Type *type)
+{
+    if (!type->alternatives)
+        fputs(type == &text_type ? ".data.text" : ".data.number", out);
+}
+
 static void emit_expr(FILE *out, const Expr *expr)
 {
     if (expr->temporary) {
@@ -77,12 +89,24 @@ static void emit_expr(FILE *out, const Expr *expr)
     }
     switch (expr->kind) {
     case LITERAL:
-        if (expr->value == INT64_MIN)
-            fputs("INT64_MIN", out);
-        else if (expr->value < 0)
-            fprintf(out, "(-INT64_C(%" PRId64 "))", -expr->value);
-        else
-            fprintf(out, "INT64_C(%" PRId64 ")", expr->value);
+        emit_integer(out, expr->value);
+        break;
+    case ASSOCIATED:
+        emit_member_text(out, expr->entry);
+        break;
+    case TEXT_LITERAL:
+        fputs("((const uint8_t *)", out);
+        emit_text(out, expr->token);
+        fputc(')', out);
+        break;
+    case TABLE_REF:
+        fprintf(out, "at_table_%zu", expr->range->id);
+        break;
+    case TYPE_PATTERN:
+        abort(); /* A pattern is only emitted by its match. */
+    case ITER_VALUE:
+        fputs("at_iter.items[at_cursor]", out);
+        emit_payload(out, expr->type);
         break;
     case NAME_REF:
         variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
@@ -121,6 +145,24 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case ITER_ELEMENT:
     case INDEX:
+        if (is_table(expr->operands.left->type)) {
+            if (expr->kind == ITER_ELEMENT) {
+                fputs("at_key", out);
+                break;
+            }
+            if (expr->known_slot) {
+                emit_expr(out, expr->operands.left);
+                fprintf(out, ".items[%zu]", expr->known_slot - 1);
+            } else {
+                fputs("at_lookup(", out);
+                emit_expr(out, expr->operands.left);
+                fputs(", ", out);
+                emit_expr(out, expr->operands.right);
+                fprintf(out, ", __FILE__, %zu)", expr->token.line);
+            }
+            emit_payload(out, expr->type);
+            break;
+        }
         if (expr->kind == ITER_ELEMENT && expr->type->pointee)
             fputc('&', out);
         emit_expr(out, expr->operands.left);
@@ -250,6 +292,32 @@ static void emit_arm(Writer *w, const Body *arm, size_t result)
     fputc('}', w->out);
 }
 
+static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
+{
+    bool tagged = subject->type->alternatives != 0;
+    if (tagged) {
+        fputc('(', out);
+        emit_expr(out, subject);
+        fprintf(out, ".tag == %u", range_tag(label->type));
+        if (label->kind != TYPE_PATTERN) fputs(" && ", out);
+    }
+    if (label->kind == TYPE_PATTERN) {
+        if (!tagged && label->type->keys) {
+            fprintf(out, "at_slot(at_table_%zu, ", label->type->keys->id);
+            emit_expr(out, subject);
+            fputs(") != UINT64_MAX", out);
+        } else if (!tagged) {
+            fputc('1', out);
+        }
+    } else {
+        emit_expr(out, subject);
+        if (tagged) emit_payload(out, label->type);
+        fputs(" == ", out);
+        emit_expr(out, label);
+    }
+    if (tagged) fputc(')', out);
+}
+
 static void emit_match(Writer *w, Expr *expr)
 {
     FILE *out = w->out;
@@ -269,9 +337,7 @@ static void emit_match(Writer *w, Expr *expr)
         if (arm->labels) {
             fputs("if (", out);
             for (Expr *label = arm->labels; label; label = label->next_argument) {
-                emit_expr(out, match->subject);
-                fputs(" == ", out);
-                emit_expr(out, label);
+                emit_pattern(out, match->subject, label);
                 if (label->next_argument)
                     fputs(" || ", out);
             }
@@ -295,6 +361,8 @@ static void emit_match(Writer *w, Expr *expr)
             variable_name(out, param->local_id, param->name);
             fputs(" = ", out);
             emit_expr(out, match->subject);
+            if (match->subject->type->alternatives && arm->input_type)
+                emit_payload(out, arm->input_type);
             fputs(";\n", out);
         }
         emit_body_result(w, &arm->body, expr->temporary);
@@ -408,7 +476,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == INDEX) {
         /* Keep a named array in place so an element store reaches its original storage. */
         Expr *base = expr->operands.left;
-        emit_temporary(w, base, base->type->pointee && may_write(expr->operands.right));
+        emit_temporary(w, base, (base->type->pointee || is_table(base->type)) && may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, true);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
         Expr *first;
@@ -471,11 +539,25 @@ static void emit_for(Writer *w, const Loop *loop)
     const ForLoop *iteration = loop->iteration;
     const Statement *variable = &iteration->variable;
     FILE *out = w->out;
+    bool table = !iteration->stop && is_table(variable->expr->operands.left->type);
     statement_line(w, loop->keyword);
     fputs("{\n", out);
     ++w->indent;
     if (iteration->stop) {
         emit_range_header(w, loop);
+    } else if (table) {
+        Expr *source = variable->expr->operands.left;
+        emit_inputs(w, source);
+        statement_line(w, loop->keyword);
+        fputs("struct at_table at_iter = ", out);
+        emit_expr(out, source);
+        fputs(";\n", out);
+        if (variable->used) {
+            indent_line(w);
+            fputs("int64_t at_key = at_iter.start;\n", out);
+        }
+        indent_line(w);
+        fputs("for (uint64_t at_cursor = 0; at_cursor < at_iter.count; ++at_cursor) {\n", out);
     } else {
         Expr *array = variable->expr->operands.left;
         /* Keep named storage live and capture a computed array before the loop. */
@@ -500,7 +582,21 @@ static void emit_for(Writer *w, const Loop *loop)
             emit_expr(out, variable->expr);
         fputs(";\n", out);
     }
+    const Statement *value = iteration->value_variable;
+    if (value && value->used) {
+        indent_line(w);
+        emit_type(out, value->expr->type);
+        fputs(" const ", out);
+        variable_name(out, value->local_id, value->name);
+        fputs(" = ", out);
+        emit_expr(out, value->expr);
+        fputs(";\n", out);
+    }
     emit_statements(w, &loop->body, false);
+    if (table && variable->used) {
+        indent_line(w);
+        fputs("if (at_cursor + 1 < at_iter.count) at_key += at_iter.step;\n", out);
+    }
     if (iteration->stop)
         emit_range_advance(w, loop->keyword);
     --w->indent;
@@ -592,8 +688,10 @@ static void emit_function(FILE *out, Function *f) {
 
 void emit_program(FILE *out, Program *program) {
     fputs("#include <stdint.h>\n#include <limits.h>\n", out);
-    if (program->runtime_exit_check || program->runtime_step_check)
+    if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
+    if (program->tables || program->uses_range_type)
+        emit_tables(out, program);
     if (program->runtime_step_check)
         fputs("\nstatic void at_zero_step(const char *file, int line)\n{\n"
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"

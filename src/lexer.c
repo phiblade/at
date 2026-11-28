@@ -60,6 +60,16 @@ Token next_token(Lexer *lexer)
         default: token.kind = TOK_COMPOUND_ASSIGN; break;
         }
         s += 2;
+    } else if (*s == '"') {
+        ++s;
+        while (*s && *s != '\n' && *s != '\r' && *s != '"') {
+            if (*s == '\\' && s[1] && s[1] != '\n' && s[1] != '\r')
+                ++s;
+            ++s;
+        }
+        token.kind = *s == '"' ? TOK_TEXT : '"';
+        if (*s == '"')
+            ++s;
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;

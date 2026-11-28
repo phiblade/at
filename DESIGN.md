@@ -2,6 +2,8 @@
 
 `at` is a statically typed language designed for concise source code, fast compilation, C-like runtime performance, and explicit memory management. This draft records the current design and its open questions. The compiler is written in C and translates `.at` files to C11.
 
+Rust is a reference for systems programming features. Where the languages solve the same problem, the goal is for the At version to be easier to read at a glance. Compare syntax using a complete example. For enums, read the declaration, construct a value, then match on it and use the data it carries.
+
 ## Names and source conventions
 
 Source files use `.at` and kebab-case filenames. Types, including built-in types, use PascalCase. Functions, fields, and ordinary names use camelCase. Compiler enforcement of casing remains open.
@@ -264,9 +266,9 @@ C arithmetic and bitwise precedence and Python-style logical precedence are the 
 The compiler evaluates expressions at compile time when a construct requires a known value, such as a fixed array length or a range binding. It resolves calls normally and evaluates a call if its inputs are known and the executed operations are supported at compile time. Failure is a compile error at the use site. Ordinary calls take the runtime compilation path.
 
 ```text
-range Codes((x) => increment(x), 1):
-	$First,
-	$Second
+range Codes:
+	First = increment(1)
+	Second = increment(2)
 ```
 
 ## Call arguments
@@ -459,81 +461,29 @@ else:
 
 Each variant has a closed set of alternatives. Representation, alternative normalization, and qualifier interactions remain open.
 
-## Symbols and domains
+## Range tables
 
-`$` is a compile-time symbol type. Equality compares package and spelling. A bare `$Name` uses the current package by default. `state := $Pending` binds a symbol for equality or matching.
-
-A dependency's symbol can be qualified as `storage.$Missing`, where `storage` is the dependency name or its alias in `at.yml`. An import such as `import storage.$Missing as $StorageMissing` binds another local name for the same symbol.
-
-`domain` provisionally declares a type with a closed set of symbols. Members can come from the current package or a dependency, with newlines or semicolons between entries. An optional `= value` binds an associated value such as a string. A bare entry carries only its symbol identity.
+A `range` declaration defines a table of associated values. The table has type `range` and its member names declare constants of type `ordinal`. Both the table and its members are named at package scope. Member names must be unique in the package.
 
 ```text
-domain FileResult:
-	$Ok = "success"
-	$Missing = "file missing"
-	$Denied
+range Foo from 0 to 10 by 2:
+	Bar = "Hello"
+	Baz = 5
 
-domain LookupOutcome:
-	$Found
-	$Missing
-
-result := LookupOutcome$Missing
-fileMessage := @U8(FileResult$Missing)  # "file missing"
+Bar       # ordinal 0
+Baz       # ordinal 2
+$Bar      # "Hello", with the string literal's type
+$Baz      # 5, an I64
+Foo[Baz]  # lookup at key 2 finds 5
 ```
 
-A symbol can belong to several domains and keeps its identity in each. Its associated value is fixed within each domain and retrieved by explicit conversion to the associated type.
+Each declared member takes the next key in the sequence. The optional `by` defaults to one. With a bare `range Foo:` header, keys start at zero and the declarations determine the length. An entry without an associated value takes its key as its value. For example, declaring `Bar` on its own above would make `$Bar` equal to zero.
 
-To construct a domain or range value in an ordinary expression, write `Type$Name`. The symbol must be a member of that type. For example, `LookupOutcome$Missing` has type `LookupOutcome`. A bare `$Name` in an ordinary expression has type `$` regardless of the expected type.
+Ordinal bindings are read-only. Integer arithmetic on an ordinal produces an `I64`, even when the numeric value stays the same. For example, `Baz + 0` produces the `I64` value 2. Both `Baz = 4` and `Baz += 2` are compile errors.
 
-## Ranges
+A lookup with a known table and constant key has the entry’s type. Dynamic lookup and iteration yield the common value type for homogeneous tables and a tagged variant for mixed tables. Passing a table through a generic `range` parameter erases its specific key set and value types. The values occupy contiguous storage in declaration order. An index selects a slot when its difference from the start is an exact multiple of the step and the resulting slot is within the number of entries. In the example, keys 0 and 2 select slots 0 and 1. Keys 1 and 4 are both out of bounds. The compiler currently emits a source-located runtime error that terminates the program. Catching it depends on exception support.
 
-`range` declares a type whose members are symbols with associated numeric values. Entries are comma-separated. The compiler evaluates the seed, explicit values, and needed step calls at compile time, resolving the entries in declaration order.
-
-Each member uses its explicit `= value` if present. The first member otherwise requires a seed as the second item in the header. Later omissions apply the step lambda to the preceding value.
-
-The step parameter determines how the range's associated values are typed.
-
-- A concrete numeric annotation such as `I64` sets one type for the seed, explicit values, and step results. The ordinary conversion rules apply.
-- A numeric variant annotation such as `I64 | F64` allows members with different numeric types. Each step uses the concrete type of the preceding value for its arithmetic. The result retains its numeric type as an active alternative of the declared variant.
-- With an unannotated parameter, the compiler uses the seed and explicit assignments to infer a common numeric type. Ordinary literal defaults and lossless conversions guide inference.
-
-```text
-range Code((x) => x + 1, 1):
-	$First,
-	$Second,
-	$Third
-```
-
-The members of `Code` get `1`, `2`, and `3` as `I64` values. A range with a numeric variant annotation can change the numeric type used for subsequent steps when an explicit assignment supplies a different alternative.
-
-```text
-range MixedCode((x: I64 | F64) => x + 1, 1):
-	$First,           # I64 1
-	$Second,          # I64 2
-	$Fraction = 2.5,  # F64 2.5
-	$Next             # F64 3.5
-```
-
-```text
-range LookupResult((x) => x + 1):
-	$Found = 0,
-	$Missing = 1
-
-range HttpStatus((x: I64) => x + 1):
-	$Ok = 200,
-	$Missing = 404,
-	$MethodNotAllowed
-
-lookup := LookupResult$Missing
-httpStatus := HttpStatus$Ok
-lookupCode := I64(lookup)  # 1
-httpCode := I64(httpStatus)  # 200
-missingCode := I64(HttpStatus$Missing)  # 404
-```
-
-A range fixes each member's associated value. An explicit conversion retrieves it. Different ranges and domains can bind the same symbol to different values and types.
-
-At runtime, a domain or range value can use a C integer tag local to its type. The backend chooses a width that fits the number of members in that type. It can use those tags for matching and associated-value lookup, while the compiler tracks package-wide symbol identities during compilation.
+The compiler accepts signed integer literals in the header and integer, Boolean, or quoted string literals as values. A string supplies a read-only, null-terminated UTF-8 byte pointer (`@U8`).
 
 ## Conditions and matching
 
@@ -543,9 +493,9 @@ At runtime, a domain or range value can use a C integer tag local to its type. T
 result := 5 if condition else 10
 ```
 
-An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Zero initialization of variants remains open.
+An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Mixed range values require an explicit initializer. The zero-value rule for general variants remains open.
 
-`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler currently accepts integer and Boolean patterns. The design also includes symbols, variant types, and character constants.
+`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, Boolean, ordinal, and associated-value patterns. A type pattern on a mixed range value narrows the input to a one-parameter lambda. Character constants are planned.
 
 ```text
 digit := match *number:
@@ -558,18 +508,9 @@ Multiple comma-separated labels can share an arm. An optional `if` guard runs on
 
 Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
 
-Different arm result types infer a variant in the full design. Until variants are implemented, a value-producing match needs a common result type.
+Different arm result types infer a variant in the full design. The current compiler requires a common result type for value-producing matches.
 
-A `match` subject with a known domain or range type supplies the type for shorthand member labels. For example, `$Ok` stands for `HttpStatus$Ok` when the subject has type `HttpStatus`.
-
-```text
-message := match httpStatus:
-	$Ok: "success"
-	$Missing: "missing"
-	$MethodNotAllowed: "method not allowed"
-```
-
-For domains and ranges, exhaustiveness is checked against their declared symbols. A match on the unrestricted `$` type selects its arm at compile time and requires a fallback arm.
+A type annotation such as `key: Foo` restricts an ordinal to the declared keys of `Foo`. The compiler can check a match on that type for exhaustiveness by checking coverage of each declared key. Value patterns preserve the subject's type. With the planned general variant annotation `ordinal | I64`, passing `Baz` selects a `Baz:` arm and passing `Baz + 0` selects a `2:` arm.
 
 ## Loops
 
@@ -584,13 +525,13 @@ do:
 while condition
 ```
 
-Range loops use `to` for the exclusive stopping bound and optional `by` for the step. The header recognizes `in`, `to`, and `by` contextually. All three can also be used as identifiers.
+Numeric loops use `from` for the start, `to` for the exclusive stop, and optional `by` for the step. Array and range-table loops use `in`. All four header words can also be used as identifiers.
 
 ```text
-for i in 0 to 10:
+for i from 0 to 10:
 	process(i)
 
-for i in 10 to 0 by -1:
+for i from 10 to 0 by -1:
 	process(i)
 ```
 
@@ -604,6 +545,8 @@ With a pointer annotation, the loop binds a fixed pointer to each element. `@T` 
 for item: @~I64 in writableValues:
 	item @= *item * 2  # Changes the array element.
 ```
+
+A range-table loop evaluates its source once and visits only declared entries, in declaration order. `for k in Foo` binds each ordinal, `for k, v in Foo` binds the ordinal and its associated value, and `for _, v in Foo` discards the key. Both bindings are read-only. With the stepped table above, the keys are 0 and 2.
 
 A writable local copy (`for item: ~I64 in values`) is planned. Iteration protocols for library containers remain open.
 
@@ -809,7 +752,7 @@ For a standalone program, `at` compiles `./main.at` into the executable `./main`
 
 The project build interface is open. Earlier proposals include `at build` (`at bd`) and `at build --release` (`at br`). Whether project builds share the compiler executable can be decided after measuring the standalone compiler.
 
-Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Neither profile adds runtime bounds checks or lifetime tracking.
+Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Both profiles use the same indexing rules and omit lifetime tracking.
 
 `assert(condition)` runs in debug builds. Release builds omit the assertion and evaluation of its condition.
 
@@ -828,8 +771,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
 - Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
-- Zero initialization of variants and structs containing nonzeroable members needs a complete validity rule.
-- Domain declaration syntax, exact runtime tag layout, and membership checks for compile-time symbol values remain open.
+- Zero initialization of general variants remains open.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
@@ -837,10 +779,10 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Cross-file initialization dependencies through function calls need a precise rule.
 - alloc permissions, realloc signatures, and entry-file exit conversion need reconciliation with the final type rules.
 
-The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and struct types, forward references, and namespace aliases. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and structs, forward references, and namespace aliases. Exception handling is planned.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

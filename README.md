@@ -65,7 +65,7 @@ function portOrDefault(port: I64) => I64:
 portOrDefault(42)
 ```
 
-Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value.
+Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.
 
 The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. When inferring a conditional's result type, this compiler supports branches of the same type. An explicit result type also permits compatible conversions in each branch.
 
@@ -124,14 +124,38 @@ function digits(n: ~I64) => I64:
 
 ```text
 total: ~I64 := 0
-for n in 2 to 14 by 2:
+for n from 2 to 14 by 2:
 	total += n
 total
 ```
 
 This sums the even numbers from `2` through `12` and returns `42`. The stopping bound is exclusive. The step defaults to `1`, and a negative step counts down. The start, stop, and step evaluate once, in that order. A known zero step is a compile error. A zero discovered at runtime reports the source location and exits before the first iteration.
 
-The loop variable is a read-only `I64` scoped to the body. The header words `in`, `to`, and `by` remain available as ordinary names, so a bound can be written as `bounds.to`.
+The loop variable is a read-only `I64` scoped to the body. The header words `from`, `to`, `by`, and `in` remain available as ordinary names, so a bound can be written as `bounds.to`.
+
+## Iterate over a range table
+
+```text
+range Foo from 0 to 10 by 2:
+	Bar = "Hello"
+	Baz = 5
+
+total: ~I64 := 0
+for k, v in Foo:
+	total += k
+	total += match v:
+		@U8: (text) => text[0]
+		I64: (number) => number
+total  # 79
+```
+
+| Loop header | Bindings on successive iterations |
+| --- | --- |
+| `for k in Foo:` | `0`, `2` |
+| `for k, v in Foo:` | `(0, "Hello")`, `(2, 5)` |
+| `for _, v in Foo:` | `"Hello"`, `5` |
+
+The loop evaluates its source once and visits each declared entry in order. The read-only ordinals `Bar` and `Baz` can be used in arithmetic. `$Bar` and `$Baz` give their associated values. `Foo[2]` gives `5`. Indexing at `1` or `4` reports a bounds error. For a function parameter declared `k: Foo`, a `match k` with arms for `Bar` and `Baz` is exhaustive.
 
 ## Index and iterate over a local array
 
@@ -166,7 +190,7 @@ Each iteration binds `p` to the address of the current element. Use `@T` for rea
 ```text
 function sum(values: @I64, count: I64) => I64:
 	total: ~I64 := 0
-	for i in 0 to count:
+	for i from 0 to count:
 		total += values[i]
 	total
 
@@ -262,7 +286,7 @@ function area(size: Size) => I64:
 area(makeSize(6, 7))
 ```
 
-This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields, which currently initialize to zero. A write to an integer field requires `~` on the containing storage and the field.
+This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields with a valid zero value. An ordinal field whose table excludes zero needs an explicit initializer. A write to an integer field requires `~` on the containing storage and the field.
 
 When a function takes separate parameters, `..` spreads a struct into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
 
@@ -297,4 +321,4 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. Imported files can contain functions, structs, and their own direct file imports. All files compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. Imported files can contain functions, structs, range tables, and their own direct file imports. All files compile into one C11 translation unit.
