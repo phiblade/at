@@ -60,6 +60,9 @@ bool type_pattern_covers_key(const Type *pattern, int64_t key)
 Type *variant_member(const Type *variant, const Type *value)
 {
     Type *same_tag = NULL, *widened = NULL;
+    Type *fixed = NULL;
+    bool ambiguous = false;
+    const IntegerRange *from = fixed_integer_range(value);
     for (Alternative *a = variant->alternatives; a; a = a->next) {
         Type *member = a->type;
         if (member == value)
@@ -67,8 +70,12 @@ Type *variant_member(const Type *variant, const Type *value)
         if (admits(member, value))
             same_tag = member;
         else if (member == &i64_type && (is_ordinal(value) || value == &u8_type || value == &bool_type ||
-                                         (native_info(value) && !is_float(value))))
+                                         (!from && native_info(value) && !is_float(value))))
             widened = member;
+        else if (range_fits(from, fixed_integer_range(member))) {
+            if (fixed) ambiguous = true;
+            fixed = member;
+        }
         else if (member == &c_double_type && value == &c_float_type)
             widened = member;
         else if (member == &c_int_type && !widened && (value == &u8_type || value == &bool_type))
@@ -76,5 +83,6 @@ Type *variant_member(const Type *variant, const Type *value)
         else if (member->pointer_access == READ_POINTER && member->pointee == value->pointee)
             widened = member;
     }
-    return same_tag ? same_tag : widened;
+    if (same_tag || widened) return same_tag ? same_tag : widened;
+    return ambiguous ? NULL : fixed;
 }

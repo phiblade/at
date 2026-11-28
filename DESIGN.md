@@ -188,6 +188,8 @@ Read-only struct fields can be initialized this way too. The object remains unre
 
 Fixed-width integer types are `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, and `U64`. Fixed-width floating-point types are `F32` and `F64`. `Bool` literals are `true` and `false`.
 
+The C11 backend maps each fixed-width integer to its exact-width typedef in `<stdint.h>`. A fixed-width integer widens implicitly to another whose range contains every source value. For example, `U16` widens to `I32`, while `U64` requires an explicit cast to `I64`.
+
 Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
 The compiler accepts decimal integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | @I64`, `0` selects the null pointer.
@@ -265,9 +267,11 @@ native := CInt(value)
 
 Floating-point conversions such as `F64(integer)` are planned. Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
 
+For two different fixed-width integer operands, arithmetic uses the operand type that can represent both ranges. For example, adding a `U16` to a `U32` produces a `U32`. If neither operand type covers the other, the compiler uses `I64` when both ranges fit. Mixing a signed value with a `U64` value requires an explicit conversion. An in-range decimal literal can take its peer's type.
+
 C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
 
-Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler implements arithmetic compound assignments on writable `I64` and native numeric storage. Remainder requires integer operands. There are no `++` or `--` operators.
+Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler implements arithmetic compound assignments on writable native numeric storage and fixed-width integers other than `U8`. Remainder requires integer operands. There are no `++` or `--` operators.
 
 Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 
@@ -624,7 +628,7 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional local arrays of `I64`, `U8`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
+The current compiler supports positive-length, one-dimensional local arrays of fixed-width integers, native scalars, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
 
 ## Pointers and cursors
 

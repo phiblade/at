@@ -53,10 +53,21 @@ static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
     return true;
 }
 
+/* The array length and index evaluator consumes I64. Keep signed narrowing
+   with a target-defined result and unsigned values above INT64_MAX for C. */
+static bool fold_unsigned(uint64_t magnitude, const IntegerRange *range, int64_t *value)
+{
+    magnitude &= range->max;
+    if (magnitude > INT64_MAX) return false;
+    *value = (int64_t)magnitude;
+    return true;
+}
+
 static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant)
 {
     /* Folding native operations with I64 rules would lose their target semantics. */
-    if (native_info(expr->type) && expr->type != &c_int_type)
+    const IntegerRange *range = fixed_integer_range(expr->type);
+    if (!range && native_info(expr->type) && expr->type != &c_int_type)
         return false;
     int64_t left = 0, right;
     switch (expr->kind) {
@@ -65,18 +76,15 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         return true;
     case INTEGER_CAST: {
         const Expr *arg = expr->operands.right;
-        if (expr->type == &u8_type && arg->kind == WIDE_INTEGER) {
-            *value = (uint8_t)arg->magnitude;
-            return true;
-        }
+        if (range && range->min == 0 && arg->kind == WIDE_INTEGER)
+            return fold_unsigned(arg->magnitude, range, value);
         if (!fold_integer(arg, &right, require_constant))
             return false;
-        if (expr->type == &u8_type) {
-            *value = (uint8_t)right;
-            return true;
-        }
+        if (range && range->min == 0)
+            return fold_unsigned((uint64_t)right, range, value);
         /* Leave target-dependent native widths and signed narrowing to C. */
-        if (expr->type == &i64_type || (expr->type == &c_int_type && right >= -32767 && right <= 32767)) {
+        if ((range && right >= range->min && right <= (int64_t)range->max) ||
+            (expr->type == &c_int_type && right >= -32767 && right <= 32767)) {
             *value = right;
             return true;
         }
@@ -101,8 +109,18 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
     case COMPARE: case ARITHMETIC:
         if (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant))
             return false;
-        return fold_integer(expr->operands.right, &right, require_constant) &&
-               calculate(expr->token.kind, left, right, value);
+        if (!fold_integer(expr->operands.right, &right, require_constant))
+            return false;
+        if (range && range->min == 0) {
+            uint64_t a = (uint64_t)left, b = (uint64_t)right;
+            switch (expr->token.kind) {
+            case '+': return fold_unsigned(a + b, range, value);
+            case '-': return fold_unsigned(a - b, range, value);
+            case '*': return fold_unsigned(a * b, range, value);
+            }
+        }
+        if (!calculate(expr->token.kind, left, right, value)) return false;
+        return !range || (*value >= range->min && (*value < 0 || (uint64_t)*value <= range->max));
     case LOGICAL_NOT:
         if (!fold_integer(expr->operands.right, &right, require_constant))
             return false;

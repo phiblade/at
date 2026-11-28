@@ -52,17 +52,28 @@ extern Type bool_type;
 extern Type ordinal_type, range_type, u8_type, text_type;
 enum NativeKind {
     N_CHAR, N_SCHAR, N_UCHAR, N_SHORT, N_USHORT, N_INT, N_UINT,
-    N_LONG, N_ULONG, N_LLONG, N_ULLONG, N_SIZE, N_PTRDIFF, N_FLOAT, N_DOUBLE, N_F32, N_F64, N_COUNT
+    N_LONG, N_ULONG, N_LLONG, N_ULLONG, N_SIZE, N_PTRDIFF,
+    N_I8, N_I16, N_I32, N_U16, N_U32, N_U64, N_FLOAT, N_DOUBLE, N_F32, N_F64, N_COUNT
 };
 enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7,
        TAG_ORDINAL = 8, TAG_BYTE, TAG_NATIVE, TAG_TABLE = TAG_NATIVE + N_COUNT, TAG_FIRST_USER };
 
 typedef struct {
+    int64_t min;
+    uint64_t max;
+} IntegerRange;
+
+typedef struct {
     Type type;
     const char *at_name, *c_name;
     const char *minimum, *maximum; /* Limits from the target C headers for integer types. */
+    IntegerRange fixed; /* Nonzero maximum for exact-width integers. */
 } NativeType;
 extern NativeType native_types[N_COUNT];
+const IntegerRange *fixed_integer_range(const Type *type);
+static inline bool range_fits(const IntegerRange *from, const IntegerRange *to) {
+    return from && to && from->min >= to->min && from->max <= to->max;
+}
 static inline const NativeType *native_info(const Type *t) {
     return t && t->tag >= TAG_NATIVE && t->tag < TAG_TABLE ? &native_types[t->tag - TAG_NATIVE] : NULL;
 }

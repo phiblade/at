@@ -968,7 +968,7 @@ static void emit_callable_types(FILE *out, const Program *program)
 static void emit_native_literal_check(FILE *out, const Expr *e)
 {
     const NativeType *n = native_info(e->injection ? e->injection : e->type);
-    if (!n || (e->kind != LITERAL && e->kind != WIDE_INTEGER) || e->token.kind != TOK_INTEGER)
+    if (!n || n->fixed.max || (e->kind != LITERAL && e->kind != WIDE_INTEGER) || e->token.kind != TOK_INTEGER)
         return;
     bool negative = e->kind == LITERAL && e->value < 0;
     uint64_t magnitude = e->kind == WIDE_INTEGER ? e->magnitude :

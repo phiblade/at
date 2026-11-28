@@ -50,7 +50,7 @@ vertical: distance.Metric := (_: I64, dy: I64) => dy
 rise := distance.measure(&start, &position, vertical)
 
 # Read the saved trace in reverse and retrace the route.
-view := trace.Samples{first, sample - first + 1}
+view := trace.Samples{first, U32(sample - first + 1)}
 encoded: trace.EncodeResult := trace.encode(..view)
 code := encoded if encoded is I64 else -1
 newest: ~I64[] := samples

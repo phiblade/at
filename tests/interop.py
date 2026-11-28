@@ -142,9 +142,12 @@ with TemporaryDirectory() as tmp:
         ('LongLong', 'CLongLong', 'long long', '-42'),
         ('ULongLong', 'CULongLong', 'unsigned long long', '18446744073709551615'),
         ('CSize', 'CSize', 'size_t', '42'), ('CPtrDiff', 'CPtrDiff', 'ptrdiff_t', '-42'),
+        ('I8', 'I8', 'int8_t', '-128'), ('I16', 'I16', 'int16_t', '-32768'),
+        ('I32', 'I32', 'int32_t', '-2147483648'), ('U16', 'U16', 'uint16_t', '65535'),
+        ('U32', 'U32', 'uint32_t', '4294967295'), ('U64', 'U64', 'uint64_t', '18446744073709551615'),
         ('Float', 'CFloat', 'float', '1.25'), ('Double', 'CDouble', 'double', '-4.25'),
     ]
-    header = ['#include <stddef.h>']
+    header = ['#include <stddef.h>', '#include <stdint.h>']
     definitions = ['#include "scalars.h"']
     declarations, checks = [], []
     for at_name, abi, c_type, literal in scalars:
@@ -162,6 +165,7 @@ with TemporaryDirectory() as tmp:
             definitions.append(f'{c_type} cast{at_name}(unsigned long long x) {{ return ({c_type})x; }}')
             declarations.append(f'function cast{at_name}(x: CULongLong) => {abi}')
     result = ' and '.join(f'x{t} == y{t}' for t, _, _, _ in scalars)
+    result += ' and U8(yU64) == 255'
     checks.append('wide: CULongLong := 18446744073709551615')
     for at_name, abi, _, _ in scalars:
         if at_name not in ('Bool', 'Float', 'Double'):
@@ -174,6 +178,47 @@ with TemporaryDirectory() as tmp:
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-include', 'scalars.h', 'main.c',
                     'scalars.o', '-o', 'main'], cwd=root, check=True)
     run()
+
+    build("""
+        function tag(x: U32 | CUInt):
+            match x:
+                U32: 1
+                CUInt: 2
+        function matchMax():
+            match maximum():
+                18446744073709551615: (n) => n + 1 == 0
+                _: false
+        function maximum(): U64(-1)
+        function widen(x: U16) => I32: x
+        function consume(x: I32 | Bool) => I32: x + 1 if x is I32 else 0
+        struct Frame: sequence: U32; delta: I16
+        seq: ~U32 := 4294967295
+        seq += 1
+        frame := Frame{seq, -2}
+        lengths: U16[] := [65535, 42]
+        p: @U16 := lengths
+        count := U16(65535) + 3
+        data: I16[count] := [-32768, 32767]
+        total: U64 := 18446744073709551615 + 1
+        tags := tag(frame.sequence) == 1 and tag(CUInt(0)) == 2
+        fields := seq == 0 and frame.delta == -2 and widen(p[0]) == 65535
+        42 if tags and fields and consume(I16(41)) == 42 and data[1] == 32767 and total == 0 and matchMax()
+    """)
+    run()
+    for bits in (8, 16, 32):
+        for value in (-(2 ** (bits - 1)) - 1, 2 ** (bits - 1)):
+            build(f'n: I{bits} := {value}\n42', error=f'outside I{bits} range')
+    for bits in (16, 32, 64):
+        build(f'n: U{bits} := -1\n42', error=f'outside U{bits} range')
+        if bits < 64:
+            build(f'n: U{bits} := {2 ** bits}\n42', error=f'outside U{bits} range')
+    build('x: U64 := 1\ny: I64 := x\ny', error="expected type 'I64'")
+    build('x: I8 := 1\ny: U32 := x\ny', error="expected type 'U32'")
+    build('x: U16 := 1\ny: U8 := x\ny', error="expected type 'U8'")
+    labels = ', '.join(str(n) for n in range(-128, 127))
+    build(f'function covered(x: I8): match x: {labels}, 127: 42\ncovered(-128)')
+    run()
+    build(f'function missing(x: I8): match x: {labels}, -128: 42', error='must cover all possible values')
 
     build("""
         function sum(x: Int, y: CInt) => Int: x + y

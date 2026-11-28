@@ -6,7 +6,7 @@ type EncodeResult = I64 | EncodeError
 
 struct Samples:
 	data: @I64
-	count: I64
+	count: U32
 
 function last(view: Samples) => @I64:
 	&view.data[view.count - 1] if view.data != 0 and view.count > 0 else 0

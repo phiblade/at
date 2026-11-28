@@ -1899,6 +1899,17 @@ static bool accepts_byte_literal(Parser *p, const Expr *expr)
     return true;
 }
 
+static bool decimal_integer(const Expr *expr)
+{
+    return expr->kind == WIDE_INTEGER || (expr->kind == LITERAL && expr->token.kind == TOK_INTEGER);
+}
+
+static bool literal_fits(const Expr *expr, const IntegerRange *range)
+{
+    if (expr->kind == WIDE_INTEGER) return expr->magnitude <= range->max;
+    return expr->value >= range->min && (expr->value < 0 || (uint64_t)expr->value <= range->max);
+}
+
 static bool infers_branch_type(const Expr *expr)
 {
     return !expr->expected && !expr->discarded &&
@@ -2084,9 +2095,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         mark_scalar_operand(right_operand);
         Type *context = expr->kind == ARITHMETIC && native_info(expected) ? expected : NULL;
         bool left = !left_operand || resolve(p, scope, left_operand,
-            left_operand->kind == REAL_LITERAL || left_operand->kind == LITERAL ? context : NULL);
+            left_operand->kind == REAL_LITERAL || decimal_integer(left_operand) ? context : NULL);
         bool right = resolve(p, scope, right_operand,
-            right_operand->kind == REAL_LITERAL || right_operand->kind == LITERAL ? context : NULL);
+            right_operand->kind == REAL_LITERAL || decimal_integer(right_operand) ? context : NULL);
         if (expr->kind == ARITHMETIC) {
             expr->type_source = left_operand ? left_operand : right_operand;
             expr->second_type_source = left_operand ? right_operand : NULL;
@@ -2199,6 +2210,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Scope nested = {.parent = scope, .function = scope->function};
         for (MatchArm *arm = match->arms; arm; arm = arm->next) {
             Type *narrow = NULL;
+            Expr *deferred_label = NULL;
             for (Expr *label = arm->labels; label; label = label->next_argument) {
                 if (label->kind == ASSOCIATED) {
                     if (!resolve_table_constant(p, label))
@@ -2208,9 +2220,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                     resolve_storage_type(p, &label->pattern);
                     label->type = label->pattern.resolved;
                 }
-                if (label->kind == REAL_LITERAL || label->kind == WIDE_INTEGER ||
-                    (label->kind == LITERAL && label->token.kind == TOK_INTEGER))
+                if (label->kind == REAL_LITERAL || decimal_integer(label)) {
                     resolve(p, scope, label, native_info(match->subject->type) ? match->subject->type : NULL);
+                    if (!match->subject->type_known) {
+                        label->type_source = match->subject;
+                        label->type_known = false;
+                        deferred_label = label;
+                    }
+                }
                 if (label == arm->labels) narrow = label->type;
                 else if (narrow != label->type) narrow = NULL;
             }
@@ -2227,11 +2244,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             if (arm->parameter) {
                 Statement *param = arm->parameter;
                 resolve_storage_type(p, &param->type);
-                if (!param->type.resolved && narrow) {
+                if (!param->type.resolved && narrow && !deferred_label) {
                     param->type.name = param->name;
                     param->type.resolved = narrow;
                 }
-                param->expr = match->subject;
+                param->expr = narrow && deferred_label ? deferred_label : match->subject;
                 param->local_id = ++p->next_local_id;
                 arm_scope.locals = param;
             }
@@ -2268,7 +2285,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->operands.left = NULL;
             expr->operands.right = arg;
             /* Keep the source value intact until the target C cast, even for UINT64_MAX. */
-            Type *source = arg->kind == WIDE_INTEGER ? &native_types[N_ULLONG].type : NULL;
+            Type *source = arg->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL;
             constant = resolve(p, scope, arg, source) || arg->kind == WIDE_INTEGER;
             expr->contains_call = arg->contains_call;
             break;
@@ -2411,7 +2428,13 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     Type *type = expr->type_source->type;
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
         return NULL;
-    if (expr->kind == FUNCTION_REF) {
+    if (expr->kind == REAL_LITERAL || decimal_integer(expr)) {
+        /* A literal pattern follows a forward-inferred scalar subject. On a
+           variant subject its spelling selects the tag, as in a direct match. */
+        if (expr->kind == REAL_LITERAL)
+            return is_float(type) ? type : &native_types[N_F64].type;
+        return native_info(type) && !(is_float(type) && expr->kind == WIDE_INTEGER) ? type : &i64_type;
+    } else if (expr->kind == FUNCTION_REF) {
         type = callable_type(p, expr->function->parameters, type);
     } else if (expr->kind == CALL && !expr->call.target) {
         type = checked_callable(p, expr->call.callee)->call_result;
@@ -2743,7 +2766,16 @@ static void record_conversion(Parser *p, Type *from, Type *to)
 
 static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
-    if (wanted != found && native_info(wanted) && native_info(found) && !is_float(wanted) && !is_float(found)) {
+    if (wanted == found) return;
+    const IntegerRange *to = fixed_integer_range(wanted), *from = fixed_integer_range(found);
+    if (to && from) {
+        if (range_fits(from, to)) return;
+        char message[96];
+        snprintf(message, sizeof message, "expected type '%s', got '%s' (use an explicit cast)",
+                 wanted->name.text, found->name.text);
+        fail(p, where, message);
+    }
+    if (native_info(wanted) && native_info(found) && !is_float(wanted) && !is_float(found)) {
         p->unit->program.native_integer_inputs[wanted->tag - TAG_NATIVE] |= UINT32_C(1) << (found->tag - TAG_NATIVE);
         return;
     }
@@ -2751,8 +2783,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         p->unit->program.widen_to_i64 |= UINT32_C(1) << (found->tag - TAG_NATIVE);
         return;
     }
-    if (wanted == found || (wanted == &i64_type &&
-        (found == &bool_type || found == &u8_type || is_ordinal(found))) ||
+    if ((wanted == &i64_type && (found == &bool_type || is_ordinal(found))) ||
         (wanted == &c_int_type && (found == &bool_type || found == &u8_type)) ||
         (is_float(wanted) && is_float(found) && (!single_precision(wanted) || single_precision(found))) ||
         (wanted == &ordinal_type && is_ordinal(found)) || (wanted == &range_type && is_table(found)))
@@ -2840,12 +2871,13 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
             }
             member = pointer;
         }
-        if (!member && (expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL ||
-                        (expr->kind == LITERAL && expr->token.kind == TOK_INTEGER))) {
+        if (!member && (decimal_integer(expr) || expr->kind == REAL_LITERAL)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next) {
                 if (!native_info(a->type) || (expr->kind == REAL_LITERAL && !is_float(a->type)) ||
                     (expr->kind == WIDE_INTEGER && is_float(a->type))) continue;
-                if (member) fail(p, expr->token, "numeric literal matches several native types (give it a type)");
+                const IntegerRange *range = fixed_integer_range(a->type);
+                if (range && !literal_fits(expr, range)) continue;
+                if (member) fail(p, expr->token, "numeric literal matches several types (give it a type)");
                 member = a->type;
             }
             if (member) expr->type = member;
@@ -2875,8 +2907,7 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
 static bool adapt_literal(Expr *e, Type *target)
 {
     if (e->kind == REAL_LITERAL && !is_float(target)) return false;
-    if (e->kind != REAL_LITERAL && e->kind != WIDE_INTEGER &&
-        !(e->kind == LITERAL && e->token.kind == TOK_INTEGER)) return false;
+    if (e->kind != REAL_LITERAL && !decimal_integer(e)) return false;
     if (e->kind == WIDE_INTEGER && is_float(target)) return false;
     e->type = target;
     return true;
@@ -2888,6 +2919,11 @@ static Type *numeric_type(Parser *p, Expr *left, Expr *right)
     if (native_info(a) && a != &c_int_type && adapt_literal(right, a)) b = a;
     else if (native_info(b) && b != &c_int_type && adapt_literal(left, b)) a = b;
     if (native_info(a) && a == b) return a;
+    if (a != b) {
+        const IntegerRange *ar = fixed_integer_range(a), *br = fixed_integer_range(b);
+        if (range_fits(ar, br)) return b;
+        if (range_fits(br, ar)) return a;
+    }
     if (is_float(a) && is_float(b)) {
         if (single_precision(a) != single_precision(b)) return single_precision(a) ? b : a;
         /* Equal precision with different spellings selects the fixed-width type. */
@@ -3051,16 +3087,19 @@ static void check_coverage(Parser *p, const Expr *expr, Type *type)
     bool seen[UINT8_MAX + 1u] = {0};
     unsigned remaining = 0;
     if (type == &bool_type) remaining = 2;
-    if (type == &u8_type) remaining = UINT8_MAX + 1u;
+    if (type == &u8_type || type == &native_types[N_I8].type) remaining = UINT8_MAX + 1u;
     for (MatchArm *arm = expr->match->arms; arm; arm = arm->next) {
         if (arm->guard) continue;
         if (!arm->labels) return;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
             if (label->kind == TYPE_PATTERN && type_pattern_covers(label->type, type))
                 return;
-            if (remaining && label->type == type && label->kind == LITERAL && !seen[label->value]) {
-                seen[label->value] = true;
-                if (--remaining == 0) return;
+            if (remaining && label->type == type && label->kind == LITERAL) {
+                uint8_t slot = (uint8_t)label->value;
+                if (!seen[slot]) {
+                    seen[slot] = true;
+                    if (--remaining == 0) return;
+                }
             }
         }
     }
@@ -3093,12 +3132,16 @@ static void check_match(Parser *p, Expr *expr)
         fail(p, match->subject->token, "match requires a scalar or variant subject");
     for (MatchArm *arm = match->arms; arm; arm = arm->next) {
         for (Expr *label = arm->labels; label; label = label->next_argument) {
+            if (label == arm->labels) arm->input_type = label->type;
+            else if (label->type != arm->input_type) arm->input_type = NULL;
             if (!accepts_subject_pattern(subject, label)) {
                 if (subject->keys && is_ordinal(label->type))
                     fail(p, label->token, "ordinal is outside the subject's range");
                 fail(p, label->token, "match pattern must have the subject's type");
             }
         }
+        if (arm->parameter && !arm->parameter->type.resolved)
+            arm->parameter->type.resolved = arm->input_type;
         if (arm->parameter && arm->input_type)
             record_conversion(p, subject, arm->input_type);
         if (arm->parameter && arm->parameter->type.resolved)
@@ -3291,7 +3334,15 @@ static bool check_files(Parser *p) {
         p->file = file;
         for (Expr *e = file->checks; e; e = e->next_check) {
             if (e->kind == WIDE_INTEGER && !native_info(e->type))
-                fail(p, e->token, "integer literal exceeds I64 range (give it a native integer type)");
+                fail(p, e->token, "integer literal exceeds I64 range (give it U64 or a fitting native integer type)");
+            if (decimal_integer(e)) {
+                const IntegerRange *range = fixed_integer_range(e->type);
+                if (range && !literal_fits(e, range)) {
+                    char message[80];
+                    snprintf(message, sizeof message, "integer literal outside %s range", e->type->name.text);
+                    fail(p, e->token, message);
+                }
+            }
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
     }
