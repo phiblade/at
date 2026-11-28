@@ -71,15 +71,19 @@ for j from stepCount - 1 to -1 by -1:
 
 home := distance.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
-zeroPacked := match trace.encode([0], 1):
+# The two-digit trace format can store a zero byte. A full-scale byte is too large.
+byteLimits: U8[] := [0, 255]
+zeroPacked := match trace.encode([byteLimits[0]], 1):
 	I64: (packed) => packed == 0
 	EncodeError: false
+large := trace.encode([byteLimits[1]], 1)
+largeRejected := large is EncodeError and large == InvalidReading
 emptyRejected := trace.invalidInput(trace.encode(samples, 0))
 nullRejected := trace.invalidInput(trace.encode(0, 1))
 status: ~I64 := 0
 for k in Failure:
 	failed := match k:
 		RouteMismatch: blocksToOrigin != 7 or rise != 3 or not home
-		TraceMismatch: not (matches and traceOK and zeroPacked and emptyRejected and nullRejected)
+		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
 status

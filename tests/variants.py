@@ -159,6 +159,17 @@ with TemporaryDirectory() as tmp:
                 I64: 0
         42 if encode(forward(Two)) == 1 and encode(Two) == 7 and byte("*"[0]) == 42
     """)
+    check("""
+        function pick(flag: Bool) => U8 | Bool: 255 if flag else false
+        function tag(v: U8 | I64) => I64:
+            match v:
+                U8: 1
+                I64: 2
+        function nullOrByte(v: @I64 | U8) => Bool: v is @I64
+        b: U8 := 42
+        v := pick(true)
+        42 if tag(42) == 2 and tag(b) == 1 and v is U8 and v == 255 and nullOrByte(0)
+    """)
 
     check("""
         function load(v: @~I64 | @I64 | Bool) => I64:
@@ -555,6 +566,7 @@ with TemporaryDirectory() as tmp:
         ("type I64 = Bool", "type alias name already in use"),
         ("range Table: Item\ntype Item = Bool", "name already in use"),
         ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
+        ("v: Bool | U8 := 256", "outside U8 range"),
         ("type P = @I64\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
         ("type P = @I64\ntype Bad = @P", "pointers to pointers"),
         ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive struct has no finite"),

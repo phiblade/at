@@ -1798,6 +1798,16 @@ static bool is_zero_literal(const Expr *expr)
     return expr->kind == LITERAL && expr->type == &i64_type && expr->value == 0;
 }
 
+static bool accepts_byte_literal(Parser *p, const Expr *expr)
+{
+    /* Range members can also resolve to LITERAL, but retain their declared type. */
+    if (expr->kind != LITERAL || expr->token.kind != TOK_INTEGER || expr->type != &i64_type)
+        return false;
+    if (expr->value < 0 || expr->value > UINT8_MAX)
+        fail(p, expr->token, "integer literal outside U8 range (0 to 255)");
+    return true;
+}
+
 static bool infers_branch_type(const Expr *expr)
 {
     return !expr->expected && !expr->discarded &&
@@ -1956,6 +1966,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         abort(); /* Created by resolution or handled as a pattern. */
     case LITERAL:
         if (expected && (expected->pointee || expected->call_result) && is_zero_literal(expr))
+            expr->type = expected;
+        else if (expected == &u8_type && accepts_byte_literal(p, expr))
             expr->type = expected;
         constant = true;
         break;
@@ -2687,6 +2699,8 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
             }
             member = pointer;
         }
+        if (!member && variant_contains(wanted, &u8_type) && accepts_byte_literal(p, expr))
+            member = &u8_type;
         if (!member)
             fail(p, expr->token, "value does not match any variant alternative");
         expr->injection = member;

@@ -43,11 +43,13 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold `I64`, `Bool`, or a named struct by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold `I64`, `U8`, `Bool`, or a named struct by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
 Expressions support decimal `I64` literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+
+Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
 A function's final statement must produce its result. A `:=` declaration has no value. Assignment to a writable name or field yields the stored value and can end a function. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
 
@@ -229,7 +231,7 @@ This program exits with `42`. The loop visits elements in index order. Each iter
 
 Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
-One-dimensional local arrays hold `I64`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
+One-dimensional local arrays hold `I64`, `U8`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
 
 To work on the elements in place, bind a pointer in the loop header.
 

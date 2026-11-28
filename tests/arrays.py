@@ -59,6 +59,18 @@ with TemporaryDirectory() as temp:
         answer()
     """)
     check("""
+        type Byte = U8
+        struct Packet: marker: Byte
+        function highest() => Byte: 255
+        function store(p: @~Byte, b: Byte) => Byte: p @= b
+        low: Byte := 0
+        buffer: ~Byte[] := [low, 65, +255]
+        buffer[0] = 42
+        packet := Packet{65}
+        written := store(&buffer[1], 255)
+        42 if buffer[0] == 42 and packet.marker == 65 and buffer[1] == written and buffer[2] == highest()
+    """)
+    check("""
         function pick() => I64: arr := [forward(), forward()]; arr[1]
         function forward(): p := 42; p
         pick()
@@ -537,6 +549,13 @@ with TemporaryDirectory() as temp:
         ("a: I64[1][1] := [[2]]", "multidimensional arrays"),
         ("a := [1, false]", "inferred array elements must have the same type"),
         ("a: Bool[] := [42]", "expected type 'Bool'"),
+        ("b: U8 := -1", "outside U8 range"),
+        ("a: U8[] := [0, 256]", "outside U8 range"),
+        ("a: ~U8[] := [0]; a[0] = -1", "outside U8 range"),
+        ("function f(b: U8): b\nf(256)", "outside U8 range"),
+        ("function f() => U8: 256", "outside U8 range"),
+        ("n := 65; b: U8 := n", "expected type 'U8'"),
+        ("b: U8 := true", "expected type 'U8'"),
         ("a: I64[] := 1", "expected an array"),
         ("a := 2; a[0]", "indexing requires an array"),
         ("struct S: n: I64\na := [42]; a[S{0}]", "expected type 'I64'"),

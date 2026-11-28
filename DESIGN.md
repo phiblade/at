@@ -190,6 +190,8 @@ Integer types are `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, and `U64`. Floa
 
 Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
+The compiler accepts decimal integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | @I64`, `0` selects the null pointer.
+
 ```text
 small: U8 := 5
 fraction: F32 := 1.5
@@ -602,11 +604,11 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional local arrays of `I64`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
+The current compiler supports positive-length, one-dimensional local arrays of `I64`, `U8`, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
 
 ## Pointers and cursors
 
-The compiler implements fixed pointer parameters for `I64`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. For a struct pointer, `p@.field` means `(*p).field`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
+The compiler implements fixed pointer parameters for `I64`, `U8`, `Bool`, and named structs. Both `@T` and `@~T` permit reads with `*p` or `p[i]`. For a struct pointer, `p@.field` means `(*p).field`. With `@~T`, `p @= value` stores a scalar into the first element and yields the stored value. Indexed stores follow the ordinary scalar and struct-field assignment rules.
 
 Local annotations support all four combinations of pointer and pointee permissions. A local of type `~@T` or `~@~T` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
 
