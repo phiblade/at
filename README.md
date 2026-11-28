@@ -67,6 +67,12 @@ step := increment
 twice(step, 40)  # 42
 ```
 
+A lambda takes typed parameters and infers its result from a single expression. Its body can use its parameters, file-level declarations, and imports. Referencing an enclosing local or parameter is a compile error.
+
+```text
+twice((x: I64) => x + 1, 40)  # 42
+```
+
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 
 ## Choose a value with `if`

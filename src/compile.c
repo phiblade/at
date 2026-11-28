@@ -91,6 +91,7 @@ typedef struct {
     SourceFile *file;
     Lexer lexer;
     Token token;
+    Function *lambdas; /* Appended after the named functions of the current file. */
     size_t next_local_id;
     Type *pointers;
     Type *range_values[RANGE_ALL + 1];
@@ -186,8 +187,11 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
 
 static void include_child(Parser *p, Expr *parent, const Expr *child)
 {
-    parent->contains_assignment |= child->contains_assignment;
-    parent->contains_call |= child->contains_call;
+    /* A lambda's body contributes nesting, but its effects occur only on a call. */
+    if (parent->kind != FUNCTION_REF) {
+        parent->contains_assignment |= child->contains_assignment;
+        parent->contains_call |= child->contains_call;
+    }
     if (child->height >= MAX_DEPTH)
         fail(p, parent->token, "expression is too deeply nested");
     if (parent->height <= child->height)
@@ -271,6 +275,9 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
     return first;
 }
 
+static bool starts_lambda(const Parser *p);
+static Expr *lambda_expression(Parser *p, unsigned depth);
+
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
@@ -303,6 +310,8 @@ static Expr *primary(Parser *p, unsigned depth)
         array->array.items = items(p, array, ']', depth);
         return array;
     }
+    if (t.kind == '(' && starts_lambda(p))
+        return lambda_expression(p, depth);
     if (accept(p, '(')) {
         Expr *inner = expression(p, 1, depth + 1);
         expect(p, ')', "expected ')'");
@@ -562,7 +571,7 @@ static TypeAlias *find_alias(SourceFile *file, Token name)
 
 static Function *find_function(SourceFile *file, Token name)
 {
-    for (Function *f = file->functions; f; f = f->next)
+    for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
         if (same_name(f->name, name))
             return f;
     return NULL;
@@ -1031,8 +1040,8 @@ static Expr *match_label(Parser *p)
     return integer(p, negative);
 }
 
-/* An opening parenthesis can also start an ordinary arm expression. */
-static bool starts_arm_lambda(const Parser *p)
+/* Distinguish a parameter list followed by => from a grouped expression. */
+static bool starts_lambda(const Parser *p)
 {
     Lexer peek = p->lexer;
     Token first = p->token;
@@ -1093,7 +1102,7 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
             fallback = !arm->labels && !arm->guard;
             expect(p, ':', "expected ':' after match pattern");
             ptrdiff_t body_header = indent;
-            if (starts_arm_lambda(p)) {
+            if (starts_lambda(p)) {
                 arm->lambda = true;
                 if (p->token.kind == TOK_NEWLINE) {
                     newlines(p);
@@ -1129,21 +1138,8 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
     return expr;
 }
 
-static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
-    take(p);
-    Token name = expect(p, TOK_NAME, "expected a function name");
-    if (find_function(p->file, name))
-        fail(p, name, "duplicate function name");
-    if (find_import(p->file, name))
-        fail(p, name, "function name conflicts with an import");
-    if (find_structure(p->file, name))
-        fail(p, name, "function name conflicts with a struct");
-    if (find_alias(p->file, name))
-        fail(p, name, "function name conflicts with a type alias");
-    Function *f = &allocate(p)->function;
-    f->name = name;
-    f->file = p->file;
-    expect(p, '(', "expected '(' after function name");
+static void parse_parameters(Parser *p, Function *f)
+{
     Member **tail = &f->parameters;
     newlines(p);
     if (!accept(p, ')')) {
@@ -1161,6 +1157,42 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             tail = &(*tail)->next;
         } while (more_items(p, ')'));
     }
+}
+
+static Expr *lambda_expression(Parser *p, unsigned depth)
+{
+    Token opening = take(p);
+    Function *f = &allocate(p)->function;
+    f->name = opening;
+    f->file = p->file;
+    f->next = p->lambdas;
+    p->lambdas = f;
+    parse_parameters(p, f);
+    expect(p, TOK_ARROW, "expected '=>' before lambda body");
+    Expr *body = expression(p, 1, depth + 1);
+    append_statement(p, &f->body)->expr = body;
+    Expr *value = node(p, FUNCTION_REF, opening);
+    value->function = f;
+    include_child(p, value, body);
+    return value;
+}
+
+static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
+    take(p);
+    Token name = expect(p, TOK_NAME, "expected a function name");
+    if (find_function(p->file, name))
+        fail(p, name, "duplicate function name");
+    if (find_import(p->file, name))
+        fail(p, name, "function name conflicts with an import");
+    if (find_structure(p->file, name))
+        fail(p, name, "function name conflicts with a struct");
+    if (find_alias(p->file, name))
+        fail(p, name, "function name conflicts with a type alias");
+    Function *f = &allocate(p)->function;
+    f->name = name;
+    f->file = p->file;
+    expect(p, '(', "expected '(' after function name");
+    parse_parameters(p, f);
     if (accept(p, TOK_ARROW)) {
         f->result = parse_storage_type(p);
         if (p->token.kind == '[')
@@ -1295,6 +1327,8 @@ static void parse_file(Parser *p)
             line_start = end_statement(p);
         }
     }
+    *tail = p->lambdas;
+    p->lambdas = NULL;
 }
 
 static Statement *find_own_local(const Scope *scope, Token name) {
@@ -1304,19 +1338,29 @@ static Statement *find_own_local(const Scope *scope, Token name) {
     return NULL;
 }
 
-static Statement *find_local(const Scope *scope, Token name)
+typedef struct {
+    Statement *local;
+    Member *parameter;
+} Binding;
+
+static Binding find_binding(Parser *p, const Scope *scope, Token name)
 {
-    for (; scope; scope = scope->parent) {
-        Statement *local = find_own_local(scope, name);
-        if (local)
-            return local;
+    for (const Scope *s = scope; s; s = s->parent) {
+        Binding binding = {.local = find_own_local(s, name)};
+        if (!binding.local && s->function && (!s->parent || s->function != s->parent->function))
+            binding.parameter = find_member(s->function->parameters, name);
+        if (binding.local || binding.parameter) {
+            if (s->function != scope->function)
+                fail(p, name, "lambda cannot capture an enclosing local or parameter");
+            return binding;
+        }
     }
-    return NULL;
+    return (Binding){0};
 }
 
 static _Noreturn void unbound(Parser *p, const Scope *scope, Token name, const char *message) {
-    for (; scope; scope = scope->parent)
-        for (Statement *s = scope->current; s; s = s->next)
+    for (const Scope *here = scope; here && here->function == scope->function; here = here->parent)
+        for (Statement *s = here->current; s; s = s->next)
             if (s->name.text && same_name(s->name, name))
                 fail(p, name, "local used before its declaration");
     fail(p, name, message);
@@ -1446,7 +1490,8 @@ static void function_reference(Parser *p, Expr *expr, Function *f)
 
 static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
 {
-    Statement *local = find_local(scope, expr->token);
+    Binding binding = find_binding(p, scope, expr->token);
+    Statement *local = binding.local;
     if (local) {
         local->used = true;
         expr->writable = local->writable;
@@ -1457,7 +1502,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
             expr->type_source = local->expr;
         return;
     }
-    Member *param = scope->function ? find_member(scope->function->parameters, expr->token) : NULL;
+    Member *param = binding.parameter;
     if (!param) {
         Function *f = find_function(p->file, expr->token);
         if (f) {
@@ -1512,8 +1557,10 @@ static bool refine_name(Expr *name, Expr *condition, bool truth)
 static Function *named_function(Parser *p, const Scope *scope, Expr *expr, bool calling)
 {
     Expr *base = expr->kind == FIELD ? expr->operands.left : expr;
-    if (base->kind != NAME_REF || find_local(scope, base->token) ||
-        (scope->function && find_member(scope->function->parameters, base->token)))
+    if (base->kind != NAME_REF)
+        return NULL;
+    Binding binding = find_binding(p, scope, base->token);
+    if (binding.local || binding.parameter)
         return NULL;
     if (expr->kind == FIELD) {
         Import *import = find_import(p->file, base->token);
@@ -1839,7 +1886,15 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = &bool_type;
         break;
     }
-    case FUNCTION_REF: case TYPE_PATTERN: case TABLE_REF:
+    case FUNCTION_REF: {
+        /* Bind the body at its declaration, before resolving this function value. */
+        Function *f = expr->function;
+        Scope lambda = {.function = f, .parent = scope};
+        resolve(p, &lambda, body_result(&f->body), NULL);
+        function_reference(p, expr, f);
+        break;
+    }
+    case TYPE_PATTERN: case TABLE_REF:
         abort(); /* Created by resolution or handled as a pattern. */
     case LITERAL:
         if (expected && (expected->pointee || expected->call_result) && is_zero_literal(expr))
@@ -1870,7 +1925,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case NAME_REF:
         resolve_name(p, scope, expr);
         if (expr->kind == NAME_REF && !expr->writable)
-            for (const Scope *s = scope; s; s = s->parent)
+            for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
                 if (s->condition && refine_name(expr, s->condition, s->condition_true))
                     break;
         constant = expr->kind == LITERAL;
@@ -2816,7 +2871,7 @@ static bool check_files(Parser *p) {
         p->file = file;
         for (TypeAlias *a = file->aliases; a; a = a->next)
             check_package_name(p, a->name);
-        for (Function *f = file->functions; f; f = f->next)
+        for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             check_package_name(p, f->name);
         for (Structure *s = file->structures; s; s = s->next)
             check_package_name(p, s->type.name);
@@ -2843,7 +2898,7 @@ static bool check_files(Parser *p) {
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
-        for (Function *f = file->functions; f; f = f->next)
+        for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);

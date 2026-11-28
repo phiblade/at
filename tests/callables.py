@@ -27,6 +27,7 @@ with TemporaryDirectory() as tmp:
         type Step = (I64) => I64
         function increment(x: I64): x + 1
         function twice(f: Step, x: I64): f(f(x))
+        function step(): (x: I64) => increment(x)
     """))
     check("""
         import ops
@@ -36,6 +37,37 @@ with TemporaryDirectory() as tmp:
         first: AlsoStep := pick(false)
         second := pick(true)
         42 if ops.twice(first, 40) == 42 and second(40) == 42
+    """)
+
+    # Return a lambda from another module and pass a second one inline.
+    check("""
+        import ops
+        first: ops.Step := ops.step()
+        result := ops.twice((x: I64) => ops.increment(x), 39)
+        first(result)
+    """)
+
+    # Each literal is a distinct function, even on the same line. The identity
+    # of one literal is stable across calls to its enclosing function.
+    check("""
+        function factory(): () => (x: I64) => x + 1
+        inc := factory()()
+        a := () => 20; b := () => 21
+        inc(a() + b()) if inc == factory()() and a != b
+    """)
+
+    # Creating the callback does not run its assignment. Its parameter can
+    # shadow an outer name, and its address argument can be writable.
+    check("""
+        n: ~I64 := 40
+        bump := (n: @~I64) => n[0] += 2
+        42 if n == 40 and bump(&n) == 42 and n == 42
+    """)
+
+    # Grouped expressions and immediately invoked lambdas share parentheses.
+    check("""
+        answer := ((x: I64, y: I64) => x * (y + 1))(6, 6)
+        answer
     """)
 
     # A forward-inferred callee supplies the type of a bare struct literal.
@@ -110,6 +142,16 @@ with TemporaryDirectory() as tmp:
     """)
 
     for source, message in [
+        ('f := (x) => x', "expected ':' after parameter name"),
+        ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
+        ('f := () =>\n  42', 'expected an expression'),
+        ('n := 42\nf := () => n', 'lambda cannot capture'),
+        ('function outer(n: I64): () => n', 'lambda cannot capture'),
+        ('function f(): 0\nfunction outer(f: I64): () => f()', 'lambda cannot capture'),
+        ('outer := (x: I64) => () => x', 'lambda cannot capture'),
+        ('f := () => missing', 'unknown name'),
+        ('f := (x: I64) => &x', 'cannot return the address of a value parameter'),
+        ('type Number = (I64) => I64\nf: Number := (x: I64) => x == 42', 'incompatible function signature'),
         ('type F = (I64): I64', "expected '=>' before callable result type"),
         ('type F = (I64) => Bool\nfunction n(x: I64): x\nf: F := n', 'incompatible function signature'),
         ('type F = (I64) => I64\nfunction n(x: Bool): 42\nf: F := n', 'incompatible function signature'),

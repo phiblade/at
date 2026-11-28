@@ -30,6 +30,10 @@ for step in steps:
 	sample += 1
 	sample @= distance.measure(&origin, &position, metric)
 
+# Measure the climb before walking home.
+vertical: distance.Metric := (_: I64, dy: I64) => dy
+rise := distance.measure(&start, &position, vertical)
+
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, sample - first + 1}
 encoded: trace.EncodeResult := trace.encode(..view)
@@ -68,7 +72,7 @@ nullRejected := trace.invalidInput(trace.encode(0, 1))
 status: ~I64 := 0
 for k in Failure:
 	failed := match k:
-		RouteMismatch: not home
+		RouteMismatch: rise != 3 or not home
 		TraceMismatch: not (matches and traceOK and zeroPacked and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
 status

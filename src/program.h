@@ -247,7 +247,7 @@ static inline Expr *body_result(const Body *body) {
 }
 
 struct Function {
-    Token name;
+    Token name; /* The opening parenthesis for an anonymous function. */
     SourceFile *file;
     Member *parameters;
     TypeRef result;
@@ -274,7 +274,7 @@ struct SourceFile {
     dev_t directory_device;
     ino_t directory_inode;
     size_t id;
-    Function *functions;
+    Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Structure *structures;
     TypeAlias *aliases;
     Expr *checks;

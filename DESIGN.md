@@ -300,13 +300,13 @@ function add(a: I64, b: I64) => I64:
 	a + b
 ```
 
-Lambda expressions use `=>` before an inline or indented body. A binding can store a lambda value.
+Lambda expressions use `=>` before their body. The compiler accepts typed parameters and a single inline expression, and infers the result. A binding can store a lambda value.
 
 ```text
-square := (x: I64): I64 => x * x
+square := (x: I64) => x * x
 ```
 
-Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can specify its result with `: Type` before its body arrow. Omit the result annotation on either form to infer it.
+Both forms use a parenthesized parameter list, with `()` for zero parameters. The planned lambda form with an explicit result places `: Type` before the body arrow.
 
 The final statement of a named function or lambda must produce a value, whether its result type is explicit or inferred. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
@@ -780,7 +780,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - Foreign function declarations and opaque types.
-- General lambda expressions and captures are deferred. Named functions already supply callable values.
+- Indented bodies and explicit result annotations for lambda values are deferred.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

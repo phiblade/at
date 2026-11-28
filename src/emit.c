@@ -10,6 +10,10 @@ static void name(FILE *out, const char *prefix, Token token)
 }
 
 static void function_name(FILE *out, const Function *f) {
+    if (f->name.kind == '(') {
+        fprintf(out, "at_lambda_%zu_%td", f->file->id, f->name.text - f->file->text);
+        return;
+    }
     if (f->file->id)
         fprintf(out, "at_file%zu_fn_", f->file->id);
     else
