@@ -1,0 +1,1 @@
+function abs(value: CInt) => CInt

@@ -200,18 +200,33 @@ static void include_child(Parser *p, Expr *parent, const Expr *child)
         parent->height = child->height + 1;
 }
 
-static Expr *integer(Parser *p, bool negative)
+static Expr *number_literal(Parser *p, bool negative)
 {
     Token t = take(p);
+    if (t.kind == TOK_DECIMAL) {
+        Expr *expr = node(p, REAL_LITERAL, t);
+        expr->type = &native_types[N_F64].type;
+        expr->value = negative ? -1 : 1;
+        return expr;
+    }
     uint64_t magnitude = 0;
-    uint64_t limit = (uint64_t)INT64_MAX + (negative ? 1u : 0u);
+    uint64_t limit = negative ? (uint64_t)INT64_MAX + 1 : UINT64_MAX;
+    size_t signed_digits = t.length;
     for (size_t i = 0; i < t.length; ++i) {
         unsigned digit = (unsigned)(t.text[i] - '0');
         if (magnitude > (limit - digit) / 10) {
-            t.text += i;
-            fail(p, t, "integer literal exceeds I64 range");
+            t.text += signed_digits < i ? signed_digits : i;
+            fail(p, t, negative ? "integer literal exceeds I64 range" :
+                                  "integer literal exceeds I64 range and U64 range");
         }
         magnitude = magnitude * 10 + digit;
+        if (!negative && magnitude > INT64_MAX && i < signed_digits)
+            signed_digits = i;
+    }
+    if (!negative && magnitude > INT64_MAX) {
+        Expr *expr = node(p, WIDE_INTEGER, t);
+        expr->magnitude = magnitude;
+        return expr;
     }
     Expr *expr = node(p, LITERAL, t);
     if (magnitude > INT64_MAX)
@@ -335,8 +350,8 @@ static Expr *primary(Parser *p, unsigned depth)
     }
     if (accept(p, '$'))
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member after '$'"));
-    if (t.kind == TOK_INTEGER)
-        return integer(p, false);
+    if (t.kind == TOK_INTEGER || t.kind == TOK_DECIMAL)
+        return number_literal(p, false);
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
         Expr *expr = node(p, LITERAL, t);
         expr->value = t.kind == TOK_TRUE;
@@ -405,8 +420,8 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             kind = ADDRESS_OF;
         else if (t.kind == '*')
             kind = DEREFERENCE;
-        else if (p->token.kind == TOK_INTEGER)
-            return integer(p, t.kind == '-');
+        else if (p->token.kind == TOK_INTEGER || p->token.kind == TOK_DECIMAL)
+            return number_literal(p, t.kind == '-');
         Expr *expr = node(p, kind, t);
         expr->operands.right = operand(p, PREC_PRODUCT + 1, depth + 1);
         include_child(p, expr, expr->operands.right);
@@ -587,6 +602,12 @@ static TypeRef parse_result_type(Parser *p)
 
 static Type *builtin_type(Token name)
 {
+    if (token_is(name, "CBool")) return &bool_type;
+    for (size_t i = 0; i < N_COUNT; ++i) {
+        NativeType *n = &native_types[i];
+        if (same_name(name, n->type.name) || (n->at_name && token_is(name, n->at_name)))
+            return &n->type;
+    }
     if (token_is(name, "ordinal")) return &ordinal_type;
     if (token_is(name, "range")) return &range_type;
     if (token_is(name, "U8")) return &u8_type;
@@ -760,7 +781,7 @@ static Type *variant_type(Parser *p, Alternative *list)
         include_type_depth(p, v, a->type);
         if (!value_tag(a->type))
             a->type->tag = TAG_FIRST_USER + p->next_tag++;
-        if (value_tag(a->type) >= TAG_TABLE)
+        if (value_tag(a->type) >= TAG_NATIVE)
             v->custom_layout = true;
     }
     return v;
@@ -800,7 +821,9 @@ static int64_t table_integer(Parser *p)
     if (!negative) accept(p, '+');
     if (p->token.kind != TOK_INTEGER)
         fail(p, p->token, "expected an integer literal in range declaration");
-    return integer(p, negative)->value;
+    Expr *value = number_literal(p, negative);
+    if (value->kind == WIDE_INTEGER) fail(p, value->token, "integer literal exceeds I64 range");
+    return value->value;
 }
 
 static void range_definition(Parser *p, ptrdiff_t top_indent)
@@ -1089,9 +1112,9 @@ static Expr *match_label(Parser *p)
     bool negative = accept(p, '-');
     if (!negative)
         accept(p, '+');
-    if (p->token.kind != TOK_INTEGER)
+    if (p->token.kind != TOK_INTEGER && p->token.kind != TOK_DECIMAL)
         fail(p, p->token, "expected a value, type, or '_' match pattern");
-    return integer(p, negative);
+    return number_literal(p, negative);
 }
 
 /* A typed, empty, or comma-separated parameter list cannot be a grouped
@@ -1296,6 +1319,11 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     parse_parameters(p, f);
     if (accept(p, TOK_ARROW)) {
         f->result = parse_result_type(p);
+        if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END || p->token.kind == ';') {
+            if (token_is(name, "main"))
+                fail(p, name, "external symbol 'main' is the executable entry point");
+            return f;
+        }
         expect(p, ':', "expected ':' after result type");
     } else {
         expect(p, ':', "expected ':' or '=>' after parameter list");
@@ -1338,7 +1366,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
             fail(p, name, "import name already in use");
         Import *import = &allocate(p)->import;
         import->name = name;
-        import->file = load_source(&p->unit->program, import_path(p, first, last));
+        import->file = load_source(&p->unit->program, import_path(p, first, last), first.text == last.text);
         if (!import->file)
             fail(p, first, "could not load imported file");
         if (import->file == p->unit->program.files)
@@ -1484,6 +1512,8 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type)
         return NULL;
     if (!type->qualifier.text) {
         type->resolved = builtin_type(type->name);
+        if (type->resolved == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
+        if (type->resolved == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
         if (type->resolved == &range_type)
             p->unit->program.uses_range_type = true;
         if (type->resolved)
@@ -2010,30 +2040,43 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case TYPE_PATTERN: case TABLE_REF:
         abort(); /* Created by resolution or handled as a pattern. */
+    case REAL_LITERAL:
+        if (is_float(expected))
+            expr->type = expected;
+        break;
+    case WIDE_INTEGER:
+        if (native_info(expected) && !is_float(expected))
+            expr->type = expected;
+        break;
     case LITERAL:
         if (expected && (expected->pointee || expected->call_result) && is_zero_literal(expr))
             expr->type = expected;
         else if (expected == &u8_type && accepts_byte_literal(p, expr))
             expr->type = expected;
+        else if (native_info(expected) && expr->token.kind == TOK_INTEGER)
+            expr->type = expected;
         constant = true;
         break;
     case LOGICAL_NOT:
-    case COMPARE:
+        expr->operands.right->truth_test = true;
         expr->type = &bool_type;
-        /* fall through */
+        constant = resolve(p, scope, expr->operands.right, &i64_type);
+        break;
+    case COMPARE:
     case ARITHMETIC: {
-        Type *operand_type = &i64_type;
-        bool additive = expr->operands.left && (expr->token.kind == '+' || expr->token.kind == '-');
-        if (additive || is_equality(expr->token.kind)) {
-            operand_type = NULL;
-            mark_scalar_operand(expr->operands.left);
-            mark_scalar_operand(expr->operands.right);
-        }
-        bool left = !expr->operands.left || resolve(p, scope, expr->operands.left, operand_type);
-        bool right = resolve(p, scope, expr->operands.right, operand_type);
-        if (additive) {
-            expr->type_source = expr->operands.left;
-            expr->second_type_source = expr->operands.right;
+        Expr *left_operand = expr->operands.left, *right_operand = expr->operands.right;
+        mark_scalar_operand(left_operand);
+        mark_scalar_operand(right_operand);
+        Type *context = expr->kind == ARITHMETIC && native_info(expected) ? expected : NULL;
+        bool left = !left_operand || resolve(p, scope, left_operand,
+            left_operand->kind == REAL_LITERAL || left_operand->kind == LITERAL ? context : NULL);
+        bool right = resolve(p, scope, right_operand,
+            right_operand->kind == REAL_LITERAL || right_operand->kind == LITERAL ? context : NULL);
+        if (expr->kind == ARITHMETIC) {
+            expr->type_source = left_operand ? left_operand : right_operand;
+            expr->second_type_source = left_operand ? right_operand : NULL;
+        } else {
+            expr->type = &bool_type;
         }
         constant = left && right;
         break;
@@ -2097,11 +2140,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
             target->binding->reassigned = true;
         expr->type_source = target;
-        if (expr->token.kind != TOK_COMPOUND_ASSIGN && !target->type_known) {
+        if (!target->type_known) {
             defer_inputs(p, expr, scope);
             break;
         }
-        Type *context = expr->token.kind == TOK_COMPOUND_ASSIGN ? &i64_type : target->type;
+        Type *context = expr->token.kind == TOK_COMPOUND_ASSIGN && !native_info(target->type) ? &i64_type : target->type;
         resolve(p, scope, expr->operands.right, context);
         break;
     }
@@ -2112,6 +2155,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         /* A short-circuit tests the scalar, then tags it only if retained. */
         if (condition_context && condition_context->alternatives)
             condition_context = NULL;
+        branch->condition->truth_test = !retains_condition(expr) || expr->discarded;
         resolve(p, scope, branch->condition, condition_context);
         nested.condition = branch->condition;
         nested.condition_true = expr->token.kind != TOK_OR;
@@ -2149,12 +2193,17 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                     resolve_storage_type(p, &label->pattern);
                     label->type = label->pattern.resolved;
                 }
+                if (label->kind == REAL_LITERAL || label->kind == WIDE_INTEGER ||
+                    (label->kind == LITERAL && label->token.kind == TOK_INTEGER))
+                    resolve(p, scope, label, native_info(match->subject->type) ? match->subject->type : NULL);
                 if (label == arm->labels) narrow = label->type;
                 else if (narrow != label->type) narrow = NULL;
             }
             arm->input_type = narrow;
-            if (arm->guard)
+            if (arm->guard) {
+                arm->guard->truth_test = true;
                 resolve(p, scope, arm->guard, &i64_type);
+            }
             Scope arm_scope = arm->lambda ? (Scope){0} : nested;
             if (!arm->lambda) {
                 arm_scope.condition = arm->guard;
@@ -2234,8 +2283,8 @@ static Expr *storage_base(Expr *expr)
     return expr;
 }
 
-static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right);
-static Type *additive_type(Parser *p, const Expr *expr);
+static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right);
+static Type *arithmetic_type(Parser *p, const Expr *expr);
 
 /* Flatten an existing variant only when two branch types actually differ. */
 static void collect_alternatives(Parser *p, Alternative **list, Type *type, Token where)
@@ -2337,7 +2386,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == NAME_REF && expr->tested) {
         type = refined_type(p, expr, type);
     } else if (expr->kind == ARITHMETIC) {
-        type = additive_type(p, expr);
+        type = arithmetic_type(p, expr);
     } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
         type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
     } else if (expr->kind == ARRAY_LITERAL) {
@@ -2581,10 +2630,13 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             }
         }
     } else if (loop->precondition) {
+        loop->precondition->truth_test = true;
         resolve(p, scope, loop->precondition, &i64_type);
         nested.condition = loop->precondition;
         nested.condition_true = true;
     }
+    if (loop->keyword.kind == TOK_DO && body_result(&loop->body))
+        body_result(&loop->body)->truth_test = true;
     resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
     if (iteration && !token_is(iteration->variable.name, "_"))
         warn_unused_local(p, &iteration->variable, "unused loop variable");
@@ -2659,14 +2711,25 @@ static void record_conversion(Parser *p, Type *from, Type *to)
 
 static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
+    if (wanted != found && native_info(wanted) && native_info(found) && !is_float(wanted) && !is_float(found)) {
+        p->unit->program.native_integer_inputs[wanted->tag - TAG_NATIVE] |= UINT32_C(1) << (found->tag - TAG_NATIVE);
+        return;
+    }
+    if (wanted == &i64_type && native_info(found) && !is_float(found)) {
+        p->unit->program.widen_to_i64 |= UINT32_C(1) << (found->tag - TAG_NATIVE);
+        return;
+    }
     if (wanted == found || (wanted == &i64_type &&
         (found == &bool_type || found == &u8_type || is_ordinal(found))) ||
+        (wanted == &c_int_type && (found == &bool_type || found == &u8_type)) ||
+        (is_float(wanted) && is_float(found) && (!single_precision(wanted) || single_precision(found))) ||
         (wanted == &ordinal_type && is_ordinal(found)) || (wanted == &range_type && is_table(found)))
         return;
     if (wanted->alternatives) {
         if (!found->alternatives) {
-            if (!variant_member(wanted, found))
-                fail(p, where, "value does not match any variant alternative");
+            Type *member = variant_member(wanted, found);
+            if (!member) fail(p, where, "value does not match any variant alternative");
+            if (member == &i64_type) check_type(p, where, member, found);
             return;
         }
         for (Alternative *a = found->alternatives; a; a = a->next)
@@ -2717,7 +2780,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 static void check_value_type(Parser *p, Expr *expr, Type *wanted)
 {
     if (wanted->alternatives && !expr->type->alternatives) {
-        Type *member = variant_member(wanted, expr->type);
+        Type *member = expr->kind == WIDE_INTEGER && expr->type == &i64_type ? NULL : variant_member(wanted, expr->type);
         int64_t key;
         if ((!member || member == &i64_type) && is_ordinal(expr->type) && known_integer(expr, &key)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next)
@@ -2745,10 +2808,21 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
             }
             member = pointer;
         }
+        if (!member && (expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL ||
+                        (expr->kind == LITERAL && expr->token.kind == TOK_INTEGER))) {
+            for (Alternative *a = wanted->alternatives; a; a = a->next) {
+                if (!native_info(a->type) || (expr->kind == REAL_LITERAL && !is_float(a->type)) ||
+                    (expr->kind == WIDE_INTEGER && is_float(a->type))) continue;
+                if (member) fail(p, expr->token, "numeric literal matches several native types (give it a type)");
+                member = a->type;
+            }
+            if (member) expr->type = member;
+        }
         if (!member && variant_contains(wanted, &u8_type) && accepts_byte_literal(p, expr))
             member = &u8_type;
         if (!member)
             fail(p, expr->token, "value does not match any variant alternative");
+        if (member == &i64_type) check_type(p, expr->token, member, expr->type);
         expr->injection = member;
         return;
     }
@@ -2764,8 +2838,36 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
     check_type(p, expr->token, wanted, expr->type);
 }
 
+/* Numeric literals can take the type of the other operand. Keep named values
+   of different native integer types from acquiring an implicit C conversion. */
+static bool adapt_literal(Expr *e, Type *target)
+{
+    if (e->kind == REAL_LITERAL && !is_float(target)) return false;
+    if (e->kind != REAL_LITERAL && e->kind != WIDE_INTEGER &&
+        !(e->kind == LITERAL && e->token.kind == TOK_INTEGER)) return false;
+    if (e->kind == WIDE_INTEGER && is_float(target)) return false;
+    e->type = target;
+    return true;
+}
+
+static Type *numeric_type(Parser *p, Expr *left, Expr *right)
+{
+    Type *a = left->type, *b = right->type;
+    if (native_info(a) && a != &c_int_type && adapt_literal(right, a)) b = a;
+    else if (native_info(b) && b != &c_int_type && adapt_literal(left, b)) a = b;
+    if (native_info(a) && a == b) return a;
+    if (is_float(a) && is_float(b)) {
+        if (single_precision(a) != single_precision(b)) return single_precision(a) ? b : a;
+        /* Equal precision with different spellings selects the fixed-width type. */
+        return single_precision(a) ? &native_types[N_F32].type : &native_types[N_F64].type;
+    }
+    check_type(p, left->token, &i64_type, a);
+    check_type(p, right->token, &i64_type, b);
+    return &i64_type;
+}
+
 /* Called after both operands have their inferred types. */
-static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right)
+static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right)
 {
     if (left->type->call_result || right->type->call_result) {
         if (is_zero_literal(left)) return right->type;
@@ -2781,15 +2883,26 @@ static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Exp
             fail(p, op, "expected pointers to the same type or the literal 0");
         return left->type->pointer_access == READ_POINTER ? left->type : right->type;
     }
-    check_type(p, left->token, &i64_type, left->type);
-    check_type(p, right->token, &i64_type, right->type);
-    return &i64_type;
+    return numeric_type(p, left, right);
 }
 
-static Type *additive_type(Parser *p, const Expr *expr)
+static Type *arithmetic_type(Parser *p, const Expr *expr)
 {
-    const Expr *left = expr->operands.left;
-    const Expr *right = expr->operands.right;
+    Expr *right = expr->operands.right;
+    Expr *left = expr->operands.left;
+    if (!left) {
+        if (native_info(right->type)) return right->type;
+        check_type(p, right->token, &i64_type, right->type);
+        return &i64_type;
+    }
+    if (!left->type->pointee && !right->type->pointee) {
+        Type *result = numeric_type(p, left, right);
+        if (is_float(result) && expr->token.kind == '%')
+            fail(p, expr->token, "remainder requires integers");
+        return result;
+    }
+    if (expr->token.kind != '+' && expr->token.kind != '-')
+        fail(p, expr->token, "unexpected pointer value");
     if (left->type->pointee && right->type->pointee) {
         if (expr->token.kind == '+')
             fail(p, expr->token, "cannot add two pointers");
@@ -3019,7 +3132,8 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
-            resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
+            if (!is_external(f))
+                resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
@@ -3033,7 +3147,9 @@ static bool check_files(Parser *p) {
             checked_callable(p, e->call.callee);
             resolve_arguments(p, input->scope, e);
         } else {
-            resolve(p, input->scope, e->operands.right, e->type_source->type);
+            Type *target = e->type_source->type;
+            resolve(p, input->scope, e->operands.right,
+                    e->token.kind == TOK_COMPOUND_ASSIGN && !native_info(target) ? &i64_type : target);
         }
     }
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
@@ -3051,10 +3167,14 @@ static bool check_files(Parser *p) {
                 for (Expr *source; (source = next_source(&sources)); )
                     check_value_type(p, source, e->type);
             }
-            if (e->expected)
+            if (e->expected && !(e->truth_test && native_info(e->type)))
                 check_value_type(p, e, e->expected);
-            if (e->kind == COMPARE && is_equality(e->token.kind))
-                common_scalar_type(p, e->token, e->operands.left, e->operands.right);
+            if (e->kind == COMPARE) {
+                Type *common = is_equality(e->token.kind)
+                    ? common_scalar_type(p, e->token, e->operands.left, e->operands.right)
+                    : numeric_type(p, e->operands.left, e->operands.right);
+                e->i64_operands = common == &i64_type;
+            }
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
             if (e->kind == NAME_REF && e->unrefined) {
@@ -3082,7 +3202,10 @@ static bool check_files(Parser *p) {
                 if (e->token.kind == TOK_COMPOUND_ASSIGN) {
                     if (e->type->alternatives)
                         fail(p, e->token, "compound assignment requires a numeric or pointer target");
-                    if (!e->type->pointee)
+                    if (native_info(e->type)) {
+                        if (is_float(e->type) && *e->token.text == '%')
+                            fail(p, e->token, "remainder requires integers");
+                    } else if (!e->type->pointee)
                         check_type(p, e->token, e->type, &i64_type);
                     else if (*e->token.text != '+' && *e->token.text != '-')
                         fail(p, e->token, "pointer compound assignment requires '+=' or '-='");
@@ -3100,7 +3223,8 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, "this result type requires an explicit else");
                 if (retains_condition(e)) {
                     Expr *condition = e->branch->condition;
-                    check_type(p, condition->token, &i64_type, condition->type);
+                    if (!native_info(condition->type))
+                        check_type(p, condition->token, &i64_type, condition->type);
                     if (!e->discarded && e->expected && e->type->alternatives)
                         check_value_type(p, condition, e->type);
                 }
@@ -3116,6 +3240,7 @@ static bool check_files(Parser *p) {
             }
         }
         for (Function *f = file->functions; f; f = f->next) {
+            if (is_external(f)) continue;
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;
@@ -3123,6 +3248,14 @@ static bool check_files(Parser *p) {
                 fail(p, f->name, "array return types are not supported yet");
             if (carries_pointer(f->result.resolved))
                 check_pointer_return(p, result);
+        }
+    }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        for (Expr *e = file->checks; e; e = e->next_check) {
+            if (e->kind == WIDE_INTEGER && !native_info(e->type))
+                fail(p, e->token, "integer literal exceeds I64 range (give it a native integer type)");
+            if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
     }
     for (Type *v = program->variants; v; v = v->next)
@@ -3139,7 +3272,7 @@ Compilation *at_compile(const char *entry_path) {
     char *path = strdup(entry_path);
     if (!path) {
         perror("at: allocating entry path");
-    } else if (load_source(&unit->program, path)) {
+    } else if (load_source(&unit->program, path, false)) {
         Parser p = {.unit = unit, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;

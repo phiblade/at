@@ -50,8 +50,27 @@ static inline bool unsized_array(const Type *type) {
 extern Type i64_type;
 extern Type bool_type;
 extern Type ordinal_type, range_type, u8_type, text_type;
+enum NativeKind {
+    N_CHAR, N_SCHAR, N_UCHAR, N_SHORT, N_USHORT, N_INT, N_UINT,
+    N_LONG, N_ULONG, N_LLONG, N_ULLONG, N_SIZE, N_PTRDIFF, N_FLOAT, N_DOUBLE, N_F32, N_F64, N_COUNT
+};
 enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7,
-       TAG_ORDINAL = 8, TAG_BYTE, TAG_TABLE, TAG_FIRST_USER };
+       TAG_ORDINAL = 8, TAG_BYTE, TAG_NATIVE, TAG_TABLE = TAG_NATIVE + N_COUNT, TAG_FIRST_USER };
+
+typedef struct {
+    Type type;
+    const char *at_name, *c_name;
+    const char *minimum, *maximum; /* Limits from the target C headers for integer types. */
+} NativeType;
+extern NativeType native_types[N_COUNT];
+static inline const NativeType *native_info(const Type *t) {
+    return t && t->tag >= TAG_NATIVE && t->tag < TAG_TABLE ? &native_types[t->tag - TAG_NATIVE] : NULL;
+}
+#define c_int_type (native_types[N_INT].type)
+#define c_float_type (native_types[N_FLOAT].type)
+#define c_double_type (native_types[N_DOUBLE].type)
+static inline bool is_float(const Type *t) { return t && t->tag >= TAG_NATIVE + N_FLOAT && t->tag < TAG_TABLE; }
+static inline bool single_precision(const Type *t) { return t == &c_float_type || t == &native_types[N_F32].type; }
 static inline bool is_ordinal(const Type *t) { return t == &ordinal_type || t->keys; }
 static inline bool is_table(const Type *t) { return t == &range_type || t->table; }
 
@@ -89,7 +108,7 @@ struct Structure {
     Structure *next;
 };
 
-typedef enum { LITERAL, NAME_REF, FUNCTION_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
+typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, ARITHMETIC, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE } ExprKind;
 
@@ -114,12 +133,14 @@ typedef struct Expr {
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool discarded;
     bool type_known;
+    bool truth_test, i64_operands;
     bool return_checked;
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
     struct Expr *next_argument;
     union {
         int64_t value;
+        uint64_t magnitude;
         Function *function;
         struct {
             struct Statement *binding; /* NULL for a parameter. */
@@ -255,6 +276,8 @@ struct Function {
     struct Function *next;
 };
 
+static inline bool is_external(const Function *f) { return !f->body.first; }
+
 static inline Member *call_parameters(const Expr *call) {
     return call->call.target ? call->call.target->parameters : call->call.callee->type->parameters;
 }
@@ -266,6 +289,8 @@ typedef struct Import {
     struct Import *next;
 } Import;
 
+enum { C_STDIO = 1, C_STDLIB = 2 };
+
 struct SourceFile {
     char *path;
     char *text;
@@ -274,6 +299,7 @@ struct SourceFile {
     dev_t directory_device;
     ino_t directory_inode;
     size_t id;
+    unsigned c_header;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Structure *structures;
     TypeAlias *aliases;
@@ -293,6 +319,9 @@ typedef struct {
     Type *arrays;
     RangeTable *tables;
     bool uses_range_type;
+    bool uses_f32, uses_f64;
+    uint32_t native_integer_inputs[N_COUNT];
+    uint32_t widen_to_i64; /* Native types whose full range must fit I64 on the target. */
     bool runtime_exit_check;
     bool runtime_step_check;
 } Program;
@@ -305,7 +334,7 @@ void emit_integer(FILE *out, int64_t value);
 bool known_integer(const Expr *expr, int64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
-SourceFile *load_source(Program *program, char *path);
+SourceFile *load_source(Program *program, char *path, bool search_library);
 SourceFile *find_input(const Program *program, const struct stat *info);
 void free_sources(Program *program);
 

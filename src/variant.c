@@ -66,7 +66,12 @@ Type *variant_member(const Type *variant, const Type *value)
             return member;
         if (admits(member, value))
             same_tag = member;
-        else if (member == &i64_type && (is_ordinal(value) || value == &u8_type || value == &bool_type))
+        else if (member == &i64_type && (is_ordinal(value) || value == &u8_type || value == &bool_type ||
+                                         (native_info(value) && !is_float(value))))
+            widened = member;
+        else if (member == &c_double_type && value == &c_float_type)
+            widened = member;
+        else if (member == &c_int_type && !widened && (value == &u8_type || value == &bool_type))
             widened = member;
         else if (member->pointer_access == READ_POINTER && member->pointee == value->pointee)
             widened = member;

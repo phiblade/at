@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void name(FILE *out, const char *prefix, Token token)
 {
@@ -10,6 +11,12 @@ static void name(FILE *out, const char *prefix, Token token)
 }
 
 static void function_name(FILE *out, const Function *f) {
+    if (is_external(f)) {
+        /* Parentheses select the actual C function even if its header defines a macro. */
+        name(out, "(", f->name);
+        fputc(')', out);
+        return;
+    }
     if (f->name.kind == '(') {
         fprintf(out, "at_lambda_%zu_%td", f->file->id, f->name.text - f->file->text);
         return;
@@ -43,6 +50,8 @@ static void emit_type(FILE *out, const Type *type)
         fputs("struct at_value", out);
     } else if (type == &u8_type) {
         fputs("uint8_t", out);
+    } else if (native_info(type)) {
+        fputs(native_info(type)->c_name, out);
     } else {
         fputs(type == &bool_type ? "_Bool" : "int64_t", out);
     }
@@ -57,23 +66,30 @@ static void variable_name(FILE *out, size_t id, Token token)
     name(out, "", token);
 }
 
-static void signature(FILE *out, const Function *f)
+static void parameters(FILE *out, Member *first, bool names)
 {
-    fputs("static ", out);
-    emit_type(out, f->result.resolved);
-    fputc(' ', out);
-    function_name(out, f);
     fputc('(', out);
-    if (!f->parameters)
+    if (!first)
         fputs("void", out);
-    for (Member *p = f->parameters; p; p = p->next) {
+    for (Member *p = first; p; p = p->next) {
         emit_type(out, p->type.resolved);
-        fputc(' ', out);
-        variable_name(out, 0, p->name);
+        if (names) {
+            fputc(' ', out);
+            variable_name(out, 0, p->name);
+        }
         if (p->next)
             fputs(", ", out);
     }
     fputc(')', out);
+}
+
+static void signature(FILE *out, const Function *f)
+{
+    fputs(is_external(f) ? "extern " : "static ", out);
+    emit_type(out, f->result.resolved);
+    fputc(' ', out);
+    function_name(out, f);
+    parameters(out, f->parameters, true);
 }
 
 static bool array_decays(const Expr *expr)
@@ -92,6 +108,7 @@ static void payload_name(FILE *out, const Type *type)
     if (tag == RANGE_TEXT) fputs("text", out);
     else if (tag == RANGE_BOOL) fputs("boolean", out);
     else if (tag == TAG_BYTE) fputs("byte", out);
+    else if (native_info(type)) name(out, "n_", type->name);
     else if (tag == RANGE_INTEGER || tag == TAG_ORDINAL) fputs("number", out);
     else fprintf(out, "member_%u", tag);
 }
@@ -145,6 +162,17 @@ static void emit_narrowed(FILE *out, const Expr *subject, Type *type)
     }
 }
 
+static void operand_cast(FILE *out, const Expr *operation, const Expr *operand)
+{
+    bool arithmetic = operation->kind == ARITHMETIC;
+    if ((operation->i64_operands || (arithmetic && operation->type == &i64_type)) && native_info(operand->type)) {
+        fputs("(int64_t)", out);
+    } else if (arithmetic || operation->token.kind == TOK_COMPOUND_ASSIGN) {
+        const NativeType *n = native_info(operation->type);
+        if (n && n->minimum && n->minimum[0] == '0') fputs("(uintmax_t)", out);
+    }
+}
+
 static void emit_expr(FILE *out, const Expr *expr)
 {
     if (expr->temporary) {
@@ -152,8 +180,20 @@ static void emit_expr(FILE *out, const Expr *expr)
         return;
     }
     switch (expr->kind) {
+    case REAL_LITERAL:
+        if (expr->value < 0) fputc('-', out);
+        name(out, "", expr->token);
+        if (single_precision(expr->type))
+            fputc('f', out);
+        break;
+    case WIDE_INTEGER:
     case LITERAL:
-        emit_integer(out, expr->value);
+        if (native_info(expr->type))
+            fprintf(out, "(%s)", native_info(expr->type)->c_name);
+        if (expr->kind == WIDE_INTEGER)
+            fprintf(out, "UINT64_C(%" PRIu64 ")", expr->magnitude);
+        else
+            emit_integer(out, expr->value);
         break;
     case ASSOCIATED:
         emit_member_text(out, expr->entry);
@@ -201,14 +241,19 @@ static void emit_expr(FILE *out, const Expr *expr)
     case ASSIGN:
     case COMPARE:
     case ARITHMETIC:
+        if (expr->kind == ARITHMETIC && native_info(expr->type))
+            fprintf(out, "(%s)", native_info(expr->type)->c_name);
         fputc('(', out);
-        if (expr->operands.left)
+        if (expr->operands.left) {
+            if (expr->kind != ASSIGN) operand_cast(out, expr, expr->operands.left);
             emit_expr(out, expr->operands.left);
+        }
         if (expr->token.kind == TOK_POINTER_STORE)
             fputs(" =", out);
         else
             name(out, " ", expr->token);
         fputc(' ', out);
+        operand_cast(out, expr, expr->operands.right);
         emit_value(out, expr->operands.right);
         fputc(')', out);
         break;
@@ -349,7 +394,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result);
 
 static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
-    if (expr->kind == LITERAL || expr->kind == FUNCTION_REF ||
+    if (expr->kind == LITERAL || expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL || expr->kind == FUNCTION_REF ||
         (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
         return;
     expr->temporary = 0;
@@ -565,6 +610,7 @@ static void emit_compound_store(Writer *w, Expr *expr)
     fprintf(out, "at_tmp_%zu ", id);
     name(out, "", expr->token);
     fputc(' ', out);
+    operand_cast(out, expr, expr->operands.right);
     emit_expr(out, expr->operands.right);
     fputs(";\n", out);
     indent_line(w);
@@ -907,14 +953,40 @@ static void emit_callable_types(FILE *out, const Program *program)
     for (Type *t = program->callables; t; t = t->next) {
         fputs("typedef ", out);
         emit_type(out, t->call_result);
-        fprintf(out, " (*at_callable_%zu)(", t->callable_id);
-        if (!t->parameters) fputs("void", out);
-        for (Member *m = t->parameters; m; m = m->next) {
-            emit_type(out, m->type.resolved);
-            if (m->next) fputs(", ", out);
-        }
-        fputs(");\n", out);
+        fprintf(out, " (*at_callable_%zu)", t->callable_id);
+        parameters(out, t->parameters, false);
+        fputs(";\n", out);
     }
+}
+
+static void emit_native_literal_check(FILE *out, const Expr *e)
+{
+    const NativeType *n = native_info(e->injection ? e->injection : e->type);
+    if (!n || (e->kind != LITERAL && e->kind != WIDE_INTEGER) || e->token.kind != TOK_INTEGER)
+        return;
+    bool negative = e->kind == LITERAL && e->value < 0;
+    uint64_t magnitude = e->kind == WIDE_INTEGER ? e->magnitude :
+                         negative ? 0 - (uint64_t)e->value : (uint64_t)e->value;
+    if (!n->maximum) {
+        /* An integer literal converted to a binary float must be exact. */
+        if (magnitude < 256) return;
+        while (!(magnitude & 1)) magnitude >>= 1;
+        unsigned bits = 0;
+        while (magnitude) { ++bits; magnitude >>= 1; }
+        fprintf(out, "#line %zu\n_Static_assert(FLT_RADIX == 2 && %u <= %s, "
+                "\"integer literal cannot be represented exactly as %s\");\n", e->token.line, bits,
+                strcmp(n->c_name, "float") == 0 ? "FLT_MANT_DIG" : "DBL_MANT_DIG", n->type.name.text);
+        return;
+    }
+    if (!negative && magnitude <= 127) return;
+    fprintf(out, "#line %zu\n_Static_assert(", e->token.line);
+    if (negative) {
+        emit_integer(out, e->value);
+        fprintf(out, " >= %s", n->minimum);
+    } else {
+        fprintf(out, "UINT64_C(%" PRIu64 ") <= %s", magnitude, n->maximum);
+    }
+    fprintf(out, ", \"literal outside target %s range\");\n", n->type.name.text);
 }
 
 void emit_program(FILE *out, Program *program) {
@@ -923,11 +995,32 @@ void emit_program(FILE *out, Program *program) {
             e->temporary = 0;
             e->array_backing = 0;
         }
-    fputs("#include <stdint.h>\n#include <limits.h>\n", out);
+    fputs("#include <stdint.h>\n#include <stddef.h>\n#include <float.h>\n#include <limits.h>\n", out);
+    if (program->uses_f32)
+        fputs("_Static_assert(sizeof(float) * CHAR_BIT == 32, \"F32 requires a 32-bit float\");\n", out);
+    if (program->uses_f64)
+        fputs("_Static_assert(sizeof(double) * CHAR_BIT == 64, \"F64 requires a 64-bit double\");\n", out);
+    for (size_t i = 0; i < N_COUNT; ++i) {
+        const NativeType *n = &native_types[i];
+        uint32_t inputs = program->native_integer_inputs[i];
+        for (size_t j = 0; inputs; ++j, inputs >>= 1) {
+            if (!(inputs & 1)) continue;
+            const NativeType *from = &native_types[j];
+            fprintf(out, "_Static_assert((intmax_t)%s >= (intmax_t)%s && (uintmax_t)%s <= (uintmax_t)%s, "
+                    "\"target %s does not fit %s\");\n", from->minimum, n->minimum, from->maximum, n->maximum,
+                    from->type.name.text, n->type.name.text);
+        }
+        if (!(program->widen_to_i64 & (UINT32_C(1) << i))) continue;
+        fprintf(out, "_Static_assert(%s >= INT64_MIN && %s <= INT64_MAX, "
+                "\"target %s does not fit I64\");\n", n->minimum, n->maximum, n->type.name.text);
+    }
+    unsigned headers = program->conversions ? C_STDLIB : 0;
     if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
-        fputs("#include <stdio.h>\n#include <stdlib.h>\n", out);
-    else if (program->conversions)
-        fputs("#include <stdlib.h>\n", out);
+        headers |= C_STDIO | C_STDLIB;
+    for (SourceFile *file = program->files; file; file = file->next)
+        headers |= file->c_header;
+    if (headers & C_STDIO) fputs("#include <stdio.h>\n", out);
+    if (headers & C_STDLIB) fputs("#include <stdlib.h>\n", out);
     if (program->variants || program->tables || program->uses_range_type)
         fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
@@ -966,9 +1059,40 @@ void emit_program(FILE *out, Program *program) {
         emit_type(out, t->element);
         fprintf(out, " items[%" PRId64 "]; };\n", t->length);
     }
+    /* Check header declarations before an At prototype can introduce the name. */
+    for (SourceFile *file = program->files; file; file = file->next) {
+        source_file(out, file->path);
+        if (file->c_header) {
+            for (Function *f = file->functions; f; f = f->next) {
+                if (!is_external(f)) continue;
+                fprintf(out, "#line %zu\n_Static_assert(_Generic(&", f->name.line);
+                function_name(out, f);
+                fputs(", ", out);
+                emit_type(out, f->result.resolved);
+                fputs(" (*)", out);
+                parameters(out, f->parameters, false);
+                name(out, ": 1, default: 0), \"incompatible C binding for ", f->name);
+                fputs("\");\n", out);
+            }
+        }
+        for (Expr *e = file->checks; e; e = e->next_check) {
+            emit_native_literal_check(out, e);
+        }
+    }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        if (file->c_header) continue;
+        source_file(out, file->path);
+        for (Function *f = file->functions; f; f = f->next) {
+            if (!is_external(f)) continue;
+            fprintf(out, "#line %zu\n", f->name.line);
+            signature(out, f);
+            fputs(";\n", out);
+        }
+    }
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
+            if (is_external(f)) continue;
             fprintf(out, "#line %zu\n", f->name.line);
             signature(out, f);
             fputs(";\n", out);
@@ -977,7 +1101,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
-            emit_function(out, f);
+            if (!is_external(f)) emit_function(out, f);
     }
 
     source_file(out, program->files->path);

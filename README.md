@@ -43,11 +43,11 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold `I64`, `U8`, `Bool`, or a named struct by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
-Expressions support decimal `I64` literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+Expressions support decimal integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
 Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
@@ -393,3 +393,44 @@ geometry.distanceSquared(3, 4)
 ```
 
 The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. Imported files can contain functions, structs, range tables, and their own direct file imports. All files compile into one C11 translation unit.
+
+## Call C from At
+
+```text
+import cstdlib
+cstdlib.abs(-42)  # Exits with 42.
+```
+
+The binding in `lib/cstdlib.at` is one line.
+
+```text
+function abs(value: CInt) => CInt
+```
+
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks declarations in `cstdlib.at` against `<stdlib.h>` and those in `cstdio.at` against `<stdio.h>`. Both modules ship with the compiler. A single-component import looks beside the importing file first, then in the checkout's `lib/` directory for these bindings.
+
+Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `cstdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
+
+```text
+shortest: Short := -12
+limit: ULongLong := 18446744073709551615
+scale: Float := 0.5
+weight: Double := 1.25
+```
+
+`CInt` means the target's signed C `int`. It accepts in-range integer literals, `U8`, and `Bool`, and widens to `I64`. For example, `cstdio.getchar()` returns a `CInt` so the caller can distinguish every input byte from the negative end-of-file indicator.
+
+To call your own C function, declare it in any At source file and supply the object that defines it. For example, this entry file expects the C signature `int64_t checksum(const uint8_t *data, int64_t count)`.
+
+```text
+function checksum(data: @U8, count: I64) => I64
+bytes: U8[] := [19, 23]
+checksum(bytes, 2)
+```
+
+```sh
+cc -std=c11 -c checksum.c -o checksum.o
+at --link-object checksum.o
+```
+
+Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.

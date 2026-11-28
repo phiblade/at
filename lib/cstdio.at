@@ -1,0 +1,2 @@
+function getchar() => CInt
+function putchar(value: CInt) => CInt

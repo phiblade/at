@@ -186,7 +186,7 @@ Read-only struct fields can be initialized this way too. The object remains unre
 
 ## Primitive types and literals
 
-Integer types are `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, and `U64`. Floating-point types are `F32` and `F64`. `Bool` literals are `true` and `false`.
+Fixed-width integer types are `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32`, and `U64`. Fixed-width floating-point types are `F32` and `F64`. `Bool` literals are `true` and `false`.
 
 Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
@@ -209,17 +209,31 @@ Integral scientific literals must be parsed exactly, without an intermediate flo
 
 Hexadecimal, binary, and octal prefixes are 0x, 0b, and 0o. A leading zero alone does not imply octal. There are no numeric suffixes or underscore digit separators.
 
-Platform-dependent C types coexist with fixed-width types, with proposed names such as c.Int, c.Long, and c.Size. Their exact binding catalog remains open.
+At has fixed-width, native, and C ABI type names. Fixed-width types specify their storage width. The C-prefixed names specify the target C type. The current compiler maps each native At name to its C counterpart. The two spellings identify the same type in annotations, pointers, function signatures, and variant alternatives. A future At implementation may change a native mapping. Use the C spelling in bindings that must follow the C ABI.
 
-Char represents one Unicode scalar value in four bytes. U8 represents a byte.
+| Native At | C ABI spelling | Target C type |
+| --- | --- | --- |
+| `Bool` | `CBool` | `_Bool` |
+| `Char` | `CChar` | `char` |
+| `SChar`, `UChar` | `CSChar`, `CUChar` | `signed char`, `unsigned char` |
+| `Short`, `UShort` | `CShort`, `CUShort` | `short`, `unsigned short` |
+| `Int`, `UInt` | `CInt`, `CUInt` | `int`, `unsigned int` |
+| `Long`, `ULong` | `CLong`, `CULong` | `long`, `unsigned long` |
+| `LongLong`, `ULongLong` | `CLongLong`, `CULongLong` | `long long`, `unsigned long long` |
+| `Float`, `Double` | `CFloat`, `CDouble` | `float`, `double` |
+| | `CSize`, `CPtrDiff` | `size_t`, `ptrdiff_t` |
+
+C's three character types have separate identities. The target determines the signedness of `CChar`. `F32` and `F64` are fixed-width types with their own identities. The C11 backend checks their storage widths on targets where programs use them.
+
+The planned `Rune` type holds one Unicode scalar value in four bytes. `U8` holds one byte.
 
 ```text
-letter := c"猫"
+letter: Rune := c"猫"
 newline := c"\n"
 byte := b"a"
 ```
 
-A byte literal has type `U8` and must decode to exactly one byte. It accepts a literal ASCII character, the escapes `\n`, `\r`, `\t`, `\0`, `\\`, and `\"`, or `\x` followed by exactly two hexadecimal digits. The planned `Char` literal holds one Unicode scalar. Its proposed escapes include `\u{732B}`.
+A byte literal has type `U8` and must decode to exactly one byte. It accepts a literal ASCII character, the escapes `\n`, `\r`, `\t`, `\0`, `\\`, and `\"`, or `\x` followed by exactly two hexadecimal digits. The planned `Rune` literal holds one Unicode scalar. Its proposed escapes include `\u{732B}`.
 
 ## Strings
 
@@ -253,7 +267,7 @@ Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Intege
 
 C-style arithmetic, comparison, shift, and bitwise operators are retained, except bitwise NOT is !. The ~ token is reserved for writable type qualification. Logical negation is not.
 
-Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler currently implements the five arithmetic forms on writable `I64` storage. There are no `++` or `--` operators.
+Compound assignments such as `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` evaluate the target once. The operation's result must be assignable to the target type. The compiler implements arithmetic compound assignments on writable `I64` and native numeric storage. Remainder requires integer operands. There are no `++` or `--` operators.
 
 Operands, arguments, and initializer entries evaluate left to right in source order. Short-circuit operators and conditional expressions evaluate only the required operands.
 
@@ -301,6 +315,12 @@ Named function declarations start with `function`. An optional `=> Type` declare
 function add(a: I64, b: I64) => I64:
 	a + b
 ```
+
+A file-scope declaration may end at its explicit result type. For example, `function abs(value: CInt) => CInt` declares an external function whose linker name is `abs`. A colon commits the declaration to an At body. External functions use the same call and function-pointer syntax as functions defined in At.
+
+The binding module determines the native header. The first bundled modules are `cstdio.at` for `<stdio.h>` and `cstdlib.at` for `<stdlib.h>`. The target C compiler checks each bodyless declaration in those modules against the header. Ordinary At modules can declare functions supplied by native objects. The standalone driver accepts these through repeatable `--link-object FILE` arguments.
+
+`CInt` represents the target C compiler's signed `int`. In-range integer literals can take this type, `U8` and `Bool` widen to it, and it widens to `I64`. Its identity is distinct from `I64` in callable signatures and variants.
 
 Lambda expressions take typed parameters and use `=>` before their body. The body is either one inline expression or an indented sequence of statements starting on the next line. The indentation of the line where the parameter list opens sets the baseline. A binding can store a lambda value.
 
@@ -781,7 +801,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 
 ## Open design questions
 
-- Foreign function declarations and opaque types.
+- Opaque native types, C macros, and additional native type bindings.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

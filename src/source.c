@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "program.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,8 +27,25 @@ static bool stat_directory(char *path, struct stat *info) {
     return ok;
 }
 
-SourceFile *load_source(Program *program, char *path) {
+SourceFile *load_source(Program *program, char *path, bool search_library) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    unsigned header = 0;
+    if (strcmp(base, "cstdio.at") == 0) header = C_STDIO;
+    if (strcmp(base, "cstdlib.at") == 0) header = C_STDLIB;
     FILE *input = fopen(path, "rb");
+    if (!input && errno == ENOENT && search_library && header) {
+        char *bundled = malloc(sizeof(AT_LIBRARY_DIR "/") + strlen(base));
+        if (!bundled) {
+            perror("at: allocating library path");
+            free(path);
+            return NULL;
+        }
+        sprintf(bundled, "%s/%s", AT_LIBRARY_DIR, base);
+        free(path);
+        path = bundled;
+        input = fopen(path, "rb");
+    }
     if (!input) {
         perror(path);
         free(path);
@@ -44,7 +62,8 @@ SourceFile *load_source(Program *program, char *path) {
        An alias of the entry file is always the entry, regardless of directory. */
     for (SourceFile *seen = program->files; seen; seen = seen->next) {
         if (same_input(seen, &info) && (seen == program->files ||
-            (seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino))) {
+            (seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
+             seen->c_header == header))) {
             file = seen;
             goto done;
         }
@@ -72,6 +91,7 @@ SourceFile *load_source(Program *program, char *path) {
     }
     file->path = path;
     file->text = text;
+    file->c_header = header;
     file->device = info.st_dev;
     file->inode = info.st_ino;
     file->directory_device = directory.st_dev;

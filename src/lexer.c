@@ -93,6 +93,18 @@ Token next_token(Lexer *lexer)
     } else if (digit(*s)) {
         do { ++s; } while (digit(*s));
         token.kind = TOK_INTEGER;
+        if (*s == '.' && digit(s[1])) {
+            token.kind = TOK_DECIMAL;
+            do { ++s; } while (digit(*s));
+            if (*s == 'e' || *s == 'E') {
+                const char *exp = s + 1;
+                if (*exp == '+' || *exp == '-') ++exp;
+                if (digit(*exp)) {
+                    s = exp;
+                    do { ++s; } while (digit(*s));
+                }
+            }
+        }
     } else {
         token.kind = (unsigned char)*s++;
     }

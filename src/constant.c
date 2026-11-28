@@ -55,6 +55,9 @@ static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
 
 static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant)
 {
+    /* Folding native operations with I64 rules would lose their target semantics. */
+    if (native_info(expr->type) && expr->type != &c_int_type)
+        return false;
     int64_t left = 0, right;
     switch (expr->kind) {
     case LITERAL:

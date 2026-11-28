@@ -125,8 +125,8 @@ with TemporaryDirectory() as temp:
         ("function f(): 1\nfunction f(): 2", "2:10", "duplicate function name"),
         ("function g(): 1\nfunction f(g: I64): g()", "2:21", "parameter cannot be called"),
         ("function f():\n42", "2:1", "expected an indented function body"),
-        ("function f(x: F64): x", "1:15", "unknown type"),
-        ("function f() => F64: 1", "1:17", "unknown type"),
+        ("function f(x: Foo): x", "1:15", "unknown type"),
+        ("function f() => Foo: 1", "1:17", "unknown type"),
         ("function f(): 4\nf(,)", "2:3", "expected an expression"),
     ]:
         entry.write_text(source)
@@ -229,7 +229,7 @@ with TemporaryDirectory() as temp:
         ("function f(): x := 1; x\nx", "2:1", "unknown name"),
         ("x := 1; x = 2", "1:9", "assignment requires writable storage"),
         ("function f(): 1\nf := f()\nf()", "3:1", "local cannot be called"),
-        ("a: F64 := 1", "1:4", "unknown type"),
+        ("a: Foo := 1", "1:4", "unknown type"),
         ("a := 1; # trailing separator\na", "1:7", "expected a statement after ';'"),
         ("function f():\n  a := 1\n   a", "3:4", "unexpected indentation"),
         ("function f():\n    a := 1\n  a", "3:3", "unexpected indentation"),

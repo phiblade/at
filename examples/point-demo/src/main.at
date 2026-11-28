@@ -1,6 +1,7 @@
 import geometry.point as geo,
 	geometry.distance,
-	trace
+	trace,
+	cstdlib
 
 range Checkpoint:
 	Departure = 25
@@ -13,7 +14,9 @@ range Failure from 1 to 3:
 	TraceMismatch
 
 origin: geo.Point := {}
-position: ~geo.Point := {y = 4, x = 3}
+east: Int := 3
+north: Int := 4
+position: ~geo.Point := {y = north, x = east}
 start := position
 offset := (dx: I64, dy: I64): geo.Offset => {dx, dy}
 steps: ~geo.Offset[] := [offset(+1, +2), {dy = 1}]
@@ -23,6 +26,11 @@ manhattan: distance.Metric := (dx: I64, dy: I64) =>
 	y := -dy if dy < 0 else dy
 	x + y
 blocksToOrigin := distance.measure(&start, &origin, manhattan)
+expectedBlocks := cstdlib.abs(east) + cstdlib.abs(north)
+# Each city block measures half a mile on this map.
+milesPerBlock: Float := 0.5
+milesToOrigin: ~Double := 0.0
+for _ from 0 to blocksToOrigin: milesToOrigin += milesPerBlock
 
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
 stepCount := LastTurn - Departure
@@ -83,7 +91,7 @@ nullRejected := trace.invalidInput(trace.encode(0, 1))
 status: ~I64 := 0
 for k in Failure:
 	failed := match k:
-		RouteMismatch: blocksToOrigin != 7 or rise != 3 or not home
+		RouteMismatch: blocksToOrigin != expectedBlocks or milesToOrigin != 3.5 or rise != 3 or not home
 		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
 status

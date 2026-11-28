@@ -16,18 +16,37 @@
 
 extern char **environ;
 
-static const char usage[] = "Usage: at [main.at] [-o OUTPUT] [--emit-c]\n"
+static const char usage[] = "Usage: at [main.at] [-o OUTPUT] [--emit-c] [--link-object FILE]...\n"
                             "       at --help\n";
 
-static bool run_cc(const char *source, const char *output)
+typedef struct {
+    char **paths;
+    size_t count;
+} LinkInputs;
+
+static char *with_suffix(const char *path, const char *suffix);
+
+static bool run_cc(const char *source, const char *output, LinkInputs objects)
 {
     const char *cc = getenv("CC");
     if (!cc || !*cc)
         cc = "cc";
-    char *args[] = {(char *)cc, "-std=c11", "-O0", "-g", "-o", (char *)output,
-                    (char *)source, NULL};
+    char *base[] = {(char *)cc, "-std=c11", "-O0", "-g", "-o", (char *)output, (char *)source};
+    size_t n = sizeof base / sizeof base[0];
+    char **args = calloc(n + objects.count + 1, sizeof *args);
+    if (!args) {
+        perror("at: allocating C compiler arguments");
+        return false;
+    }
+    memcpy(args, base, sizeof base);
+    for (size_t i = 0; i < objects.count; ++i) {
+        const char *path = objects.paths[i];
+        args[n + i] = with_suffix(*path == '/' ? "" : "./", path);
+    }
     pid_t pid;
     int error = posix_spawnp(&pid, cc, NULL, NULL, args, environ);
+    for (size_t i = 0; i < objects.count; ++i) free(args[n + i]);
+    free(args);
     if (error) {
         fprintf(stderr, "at: cannot start %s: %s\n", cc, strerror(error));
         return false;
@@ -57,7 +76,7 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool output_allowed(const char *path, const Compilation *unit)
+static bool output_allowed(const char *path, const Compilation *unit, LinkInputs objects)
 {
     struct stat target;
     if (stat(path, &target) < 0) {
@@ -69,6 +88,13 @@ static bool output_allowed(const char *path, const Compilation *unit)
     if (at_is_input(unit, &target)) {
         fprintf(stderr, "at: output would overwrite input: %s\n", path);
         return false;
+    }
+    for (size_t i = 0; i < objects.count; ++i) {
+        struct stat obj;
+        if (stat(objects.paths[i], &obj) == 0 && obj.st_ino == target.st_ino && obj.st_dev == target.st_dev) {
+            fprintf(stderr, "at: output would overwrite link input: %s\n", path);
+            return false;
+        }
     }
     if (!S_ISREG(target.st_mode)) {
         fprintf(stderr, "at: expected a regular output file: %s\n", path);
@@ -85,7 +111,7 @@ static bool publish(const char *from, const char *to)
     return false;
 }
 
-static bool build(const char *input, const char *output, bool emit_c)
+static bool build(const char *input, const char *output, bool emit_c, LinkInputs objects)
 {
     Compilation *unit = at_compile(input);
     if (!unit)
@@ -93,7 +119,7 @@ static bool build(const char *input, const char *output, bool emit_c)
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
     char *saved_c = emit_c ? with_suffix(output, ".c") : NULL;
-    if (!output_allowed(output, unit) || (emit_c && !output_allowed(saved_c, unit)))
+    if (!output_allowed(output, unit, objects) || (emit_c && !output_allowed(saved_c, unit, objects)))
         goto done;
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
@@ -123,7 +149,7 @@ static bool build(const char *input, const char *output, bool emit_c)
         perror(c_file);
         goto done;
     }
-    if (!translated || !run_cc(c_file, binary))
+    if (!translated || !run_cc(c_file, binary, objects))
         goto done;
     if (emit_c && !publish(c_file, saved_c))
         goto done;
@@ -147,18 +173,22 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
         fputs(usage, stdout);
         fputs("\nDefaults: read ./main.at and write ./main.\n"
-              "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n", stdout);
+              "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
+              "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
     }
 
     const char *input = NULL, *output = NULL;
     bool emit_c = false;
+    LinkInputs objects = {.paths = argv + 1}; /* Reuse already consumed argument slots. */
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (strcmp(arg, "-o") == 0 && !output && i + 1 < argc && *argv[i + 1]) {
             output = argv[++i];
         } else if (strcmp(arg, "--emit-c") == 0) {
             emit_c = true;
+        } else if (strcmp(arg, "--link-object") == 0 && i + 1 < argc && *argv[i + 1]) {
+            objects.paths[objects.count++] = argv[++i];
         } else if (*arg && *arg != '-' && !input) {
             input = arg;
         } else {
@@ -173,5 +203,5 @@ int main(int argc, char **argv)
         fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
         return EXIT_FAILURE;
     }
-    return build(input, output ? output : "main", emit_c) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return build(input, output ? output : "main", emit_c, objects) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
