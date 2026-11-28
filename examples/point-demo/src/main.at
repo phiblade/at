@@ -15,7 +15,8 @@ range Failure from 1 to 3:
 origin: geo.Point := {}
 position: ~geo.Point := {y = 4, x = 3}
 start := position
-steps: ~geo.Offset[] := [geo.Offset{+1, +2}, {dy = 1}]
+offset := (dx: I64, dy: I64): geo.Offset => {dx, dy}
+steps: ~geo.Offset[] := [offset(+1, +2), {dy = 1}]
 
 manhattan: distance.Metric := (dx: I64, dy: I64) =>
 	x := -dx if dx < 0 else dx

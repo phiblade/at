@@ -18,7 +18,7 @@ Meson builds and runs these same sources with `meson test -C build 'point demo'`
 
 | What to try | Source |
 | --- | --- |
-| Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
+| Follow a grouped import, an alias, inferred and annotated bindings, and positional, labeled, and zero-initialized structs. The `offset` lambda declares a `geo.Offset` result so its body can construct the first step with `{dx, dy}`. Compare the live position with its by-value snapshot. | [main.at](src/main.at) |
 | Record distances with `sample += 1` and `@=`. The difference `sample - first` counts steps between slots. Redirect `sample` to the decoded buffer, compare the starting addresses, and walk the copy backward from one past its end. | [main.at](src/main.at) |
 | Compare readings through `@I64` references. To trace the route home, use `@~geo.Offset` references to reverse each displacement in the original array, then visit the steps in reverse order. | [main.at](src/main.at) |
 | Iterate over the `Checkpoint` range table. A values-only loop packs the expected trace, and a key/value loop checks each reading at its ordinal. `$LastTurn` is the expected final distance. The final key-only loop checks failures in priority order with an exhaustive `match` and uses the first failing ordinal as the exit status. | [main.at](src/main.at) |

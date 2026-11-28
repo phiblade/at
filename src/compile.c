@@ -533,6 +533,14 @@ static TypeRef parse_storage_type(Parser *p)
     return first;
 }
 
+static TypeRef parse_result_type(Parser *p)
+{
+    TypeRef result = parse_storage_type(p);
+    if (p->token.kind == '[')
+        fail(p, p->token, "array return types are not supported yet");
+    return result;
+}
+
 static Type *builtin_type(Token name)
 {
     if (token_is(name, "ordinal")) return &ordinal_type;
@@ -1040,7 +1048,8 @@ static Expr *match_label(Parser *p)
     return integer(p, negative);
 }
 
-/* Distinguish a parameter list followed by => from a grouped expression. */
+/* A typed, empty, or comma-separated parameter list cannot be a grouped
+   expression. With a lone name, (x): can also end a control-flow header. */
 static bool starts_lambda(const Parser *p)
 {
     Lexer peek = p->lexer;
@@ -1050,10 +1059,45 @@ static bool starts_lambda(const Parser *p)
     if (first.kind != '(')
         return false;
     Token t = next_token(&peek);
-    while (t.kind == TOK_NAME || t.kind == ':' || t.kind == '@' || t.kind == '~' ||
-           t.kind == '.' || t.kind == ',' || t.kind == '|' || t.kind == TOK_NEWLINE)
+    while (t.kind == TOK_NEWLINE)
         t = next_token(&peek);
-    return t.kind == ')' && next_token(&peek).kind == TOK_ARROW;
+    if (t.kind == ')') return true;
+    if (t.kind != TOK_NAME) return false;
+    t = next_token(&peek);
+    if (t.kind == ':' || t.kind == ',') return true;
+    while (t.kind == TOK_NEWLINE)
+        t = next_token(&peek);
+    if (t.kind != ')') return false;
+    t = next_token(&peek);
+    if (t.kind == ':') {
+        t = next_token(&peek);
+        while (t.kind == TOK_NAME || t.kind == '.' || t.kind == '@' || t.kind == '~' || t.kind == '|')
+            t = next_token(&peek);
+    }
+    return t.kind == TOK_ARROW;
+}
+
+static TypeRef lambda_result(Parser *p)
+{
+    TypeRef result = {0};
+    if (accept(p, ':'))
+        result = parse_result_type(p);
+    expect(p, TOK_ARROW, "expected '=>' before lambda body");
+    return result;
+}
+
+/* Match-arm lambdas are inlined. A typed local applies the declared return
+   conversion before the enclosing match uses or converts that value. */
+static void bind_arm_result(Parser *p, Body *body, TypeRef result)
+{
+    Expr *value = body_result(body);
+    if (!value)
+        fail(p, result.name, "match arm must end with a value");
+    Token temporary = value->token;
+    temporary.length = 0; /* Unspellable in At. The C local uses its unique ID. */
+    body->last->name = temporary;
+    body->last->type = result;
+    append_statement(p, body)->expr = node(p, NAME_REF, temporary);
 }
 
 static Expr *block_match(Parser *p, Token header, unsigned depth)
@@ -1102,6 +1146,7 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
             fallback = !arm->labels && !arm->guard;
             expect(p, ':', "expected ':' after match pattern");
             ptrdiff_t body_header = indent;
+            TypeRef result = {0};
             if (starts_lambda(p)) {
                 arm->lambda = true;
                 if (p->token.kind == TOK_NEWLINE) {
@@ -1121,9 +1166,11 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
                 }
                 newlines(p);
                 expect(p, ')', "match arm lambda accepts zero or one parameter");
-                take(p); /* => */
+                result = lambda_result(p);
             }
             parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
+            if (result.name.text)
+                bind_arm_result(p, &arm->body, result);
             include_body(p, expr, &arm->body);
         }
         Token next = after_newlines(p);
@@ -1168,7 +1215,7 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     f->next = p->lambdas;
     p->lambdas = f;
     parse_parameters(p, f);
-    expect(p, TOK_ARROW, "expected '=>' before lambda body");
+    f->result = lambda_result(p);
     if (p->token.kind == TOK_NEWLINE) {
         ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
         parse_suite(p, &f->body, indent, depth + 1, "expected an indented lambda body");
@@ -1202,9 +1249,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     expect(p, '(', "expected '(' after function name");
     parse_parameters(p, f);
     if (accept(p, TOK_ARROW)) {
-        f->result = parse_storage_type(p);
-        if (p->token.kind == '[')
-            fail(p, p->token, "array return types are not supported yet");
+        f->result = parse_result_type(p);
         expect(p, ':', "expected ':' after result type");
     } else {
         expect(p, ':', "expected ':' or '=>' after parameter list");
@@ -1903,7 +1948,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         /* Bind the body at its declaration, before resolving this function value. */
         Function *f = expr->function;
         Scope lambda = {.function = f, .parent = scope};
-        resolve_body(p, &f->body, lambda, NULL, true);
+        resolve_body(p, &f->body, lambda, f->result.resolved, true);
         function_reference(p, expr, f);
         break;
     }

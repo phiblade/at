@@ -67,7 +67,7 @@ step := increment
 twice(step, 40)  # 42
 ```
 
-A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The final expression supplies the result and its type. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The compiler infers the result type from the final expression. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
 
 ```text
 twice((x: I64) => x + 1, 40)  # 42

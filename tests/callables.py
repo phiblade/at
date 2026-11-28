@@ -24,6 +24,7 @@ with TemporaryDirectory() as tmp:
         assert subprocess.run([root / 'run'], timeout=5).returncode == 42, source
 
     (root / 'ops.at').write_text(dedent("""
+        struct Offset: dx: I64; dy: I64
         type Step = (I64) => I64
         function increment(x: I64): x + 1
         function twice(f: Step, x: I64): f(f(x))
@@ -37,6 +38,41 @@ with TemporaryDirectory() as tmp:
         first: AlsoStep := pick(false)
         second := pick(true)
         42 if ops.twice(first, 40) == 42 and second(40) == 42
+    """)
+
+    # The declared result supplies context for braces and is part of the
+    # function pointer signature, including when the lambda is returned.
+    check("""
+        import ops
+        type Make = (I64, I64) => ops.Offset
+        function factory(): (x: I64, y: I64): ops.Offset => {x, y}
+        offset: Make := factory()
+        delta := offset(40, 2)
+        delta.dx + delta.dy
+    """)
+
+    check("""
+        choose := (n: I64): Bool | I64 =>
+            positive := n > 0
+            if (positive): n
+            else: false
+        borrow := (p: @~I64): @I64 => p
+        n: ~I64 := 42
+        v := choose(*borrow(&n))
+        v if v is I64 else 0
+    """)
+
+    # An arm converts to its declared result before the match joins the arms.
+    # The Bool value true widens to I64 here, then enters the enclosing variant.
+    check("""
+        function choose(flag: Bool) => I64 | Bool:
+            match (flag):
+                true: (v): I64 => v
+                false: (): Bool =>
+                    false
+        a := choose(true)
+        b := choose(false)
+        42 if a is I64 and a == 1 and b is Bool and not b
     """)
 
     # Return a lambda from another module and pass a second one inline.
@@ -182,6 +218,16 @@ with TemporaryDirectory() as tmp:
     """)
 
     for source, message in [
+        ('f := (): Missing => 1', 'unknown type'),
+        ('f := (): Bool => 42', "expected type 'Bool'"),
+        ('f := (): Bool =>\n  n := 42\n  n', "expected type 'Bool'"),
+        ('type F = () => Bool\nf: F := (): I64 => true', 'incompatible function signature'),
+        ('f := (p: @I64): @~I64 => p', 'writable pointer requires writable storage'),
+        ('f := (): @I64 =>\n  n := 42\n  &n', 'cannot return the address of a local'),
+        ('f := (): I64[2] => [40, 2]', 'array return types are not supported'),
+        ('f := (x: I64): I64 x', "expected '=>' before lambda body"),
+        ('match 1: _: (): Bool => 42', "expected type 'Bool'"),
+        ('p := match 1: _: (): @I64 => [42]', 'cannot return a pointer to local array storage'),
         ('f := (x) => x', "expected ':' after parameter name"),
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
         ('f := () =>\n42', 'expected an indented lambda body'),

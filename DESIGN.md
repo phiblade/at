@@ -306,7 +306,7 @@ Lambda expressions take typed parameters and use `=>` before their body. The bod
 square := (x: I64) => x * x
 ```
 
-Both forms use a parenthesized parameter list, with `()` for zero parameters. The planned lambda form with an explicit result places `: Type` before the body arrow.
+Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
 The final statement of a named function or lambda must produce a value, whether its result type is explicit or inferred. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
@@ -780,7 +780,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - Foreign function declarations and opaque types.
-- Explicit result annotations for lambda values are deferred.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
