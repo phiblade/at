@@ -14,7 +14,7 @@ Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
 Type range_type = {.name = {.text = "range", .length = 5}};
 Type u8_type = {.name = {.text = "U8", .length = 2}};
-Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER};
+Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER, .depth = 1};
 
 typedef struct Scope {
     const struct Scope *parent;
@@ -36,6 +36,18 @@ typedef struct UnusedLocal {
     struct UnusedLocal *next;
 } UnusedLocal;
 
+typedef struct {
+    Expr *first, *second;
+    MatchArm *arm;
+} TypeSources;
+
+typedef struct Inference {
+    Expr *expr;
+    TypeSources sources;
+    size_t index, low;
+    struct Inference *parent, *next;
+} Inference;
+
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     Type type;
@@ -56,6 +68,7 @@ typedef union {
     Structure structure;
     Import import;
     Scope scope;
+    Inference inference;
     PendingStore store;
     UnusedLocal unused;
 } Node;
@@ -79,6 +92,7 @@ typedef struct {
     Type *pointers;
     Type *range_values[RANGE_ALL + 1];
     unsigned next_tag;
+    size_t max_type_depth;
     PendingStore *pending_stores;
     UnusedLocal *unused_locals;
     jmp_buf failed;
@@ -616,6 +630,14 @@ static void add_alternative(Parser *p, Alternative **list, Type *type)
     *list = item;
 }
 
+static void include_type_depth(Parser *p, Type *container, const Type *member)
+{
+    if (container->depth <= member->depth)
+        container->depth = member->depth + 1;
+    if (p->max_type_depth < container->depth)
+        p->max_type_depth = container->depth;
+}
+
 /* Intern sets across files and range declarations, independent of spelling order. */
 static Type *variant_type(Parser *p, Alternative *list)
 {
@@ -636,6 +658,7 @@ static Type *variant_type(Parser *p, Alternative *list)
     v->variant_id = v->next ? v->next->variant_id + 1 : 1;
     program->variants = v;
     for (Alternative *a = list; a; a = a->next) {
+        include_type_depth(p, v, a->type);
         if (!value_tag(a->type))
             a->type->tag = TAG_FIRST_USER + p->next_tag++;
         if (value_tag(a->type) >= TAG_TABLE)
@@ -1399,6 +1422,7 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
         if (t->pointee == pointee && t->pointer_access == access)
             return t;
     Type *t = &allocate(p)->type;
+    include_type_depth(p, t, pointee);
     t->pointee = pointee;
     t->pointer_access = access;
     t->next = p->pointers;
@@ -1435,6 +1459,7 @@ static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
         if (t->element == element && t->length == length)
             return t;
     Type *t = &allocate(p)->type;
+    include_type_depth(p, t, element);
     t->element = element;
     t->length = length;
     t->array_id = *arrays ? (*arrays)->array_id + 1 : 1;
@@ -1466,6 +1491,34 @@ static bool is_zero_literal(const Expr *expr)
 {
     return expr->kind == LITERAL && expr->type == &i64_type && expr->value == 0;
 }
+
+static bool infers_branch_type(const Expr *expr)
+{
+    return !expr->expected && !expr->discarded &&
+           (expr->kind == MATCH || (expr->kind == CONDITIONAL && !expr->branch->scalar_operand));
+}
+
+static TypeSources type_sources(Expr *expr)
+{
+    if (expr->kind == MATCH && infers_branch_type(expr))
+        return (TypeSources){.arm = expr->match->arms};
+    return (TypeSources){.first = expr->type_source, .second = expr->second_type_source};
+}
+
+static Expr *next_source(TypeSources *sources)
+{
+    if (sources->arm) {
+        MatchArm *arm = sources->arm;
+        sources->arm = arm->next;
+        return body_result(&arm->body);
+    }
+    Expr *value = sources->first;
+    sources->first = sources->second;
+    sources->second = NULL;
+    return value;
+}
+
+static Type *evaluate_type(Parser *p, Expr *expr);
 
 static void infer_type(Parser *p, Expr *expr);
 
@@ -1632,11 +1685,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             p->pending_stores = store;
             break;
         }
-        Type *context = NULL;
-        if (expr->token.kind == TOK_COMPOUND_ASSIGN)
-            context = &i64_type;
-        else if (target->type && (target->type->pointee || target->type->alternatives))
-            context = target->type;
+        Type *context = expr->token.kind == TOK_COMPOUND_ASSIGN ? &i64_type : target->type;
         resolve(p, scope, expr->operands.right, context);
         break;
     }
@@ -1653,13 +1702,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             resolve_body(p, &branch->no, nested, expected, !expr->discarded);
         if (!expr->discarded) {
             /* A computed array retains its value until the pointer conversion. */
-            if (branch->scalar_operand) {
+            if (branch->scalar_operand || !expected) {
                 expr->type_source = body_result(&branch->yes);
                 expr->second_type_source = alternative_value(expr);
             } else if (expected && !expected->pointee && !unsized_array(expected))
                 expr->type = expected;
             else {
-                /* Either arm can anchor an inferred recursive return type. */
                 Expr *no = alternative_value(expr);
                 expr->type_source = no && no->type_known ? no : body_result(&branch->yes);
             }
@@ -1707,7 +1755,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             if (!expr->discarded) {
                 if (expected && !expected->pointee && !unsized_array(expected))
                     expr->type = expected;
-                else if (!expr->type_source || (!expr->type_source->type_known && value->type_known))
+                else if (!expr->type_source || (expected && !expr->type_source->type_known && value->type_known))
                     expr->type_source = value;
             }
         }
@@ -1740,10 +1788,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     }
     }
-    expr->type_known = !expr->type_source;
-    if (expr->type_source && expr->type_source->type_known &&
-        (!expr->second_type_source || expr->second_type_source->type_known))
-        infer_type(p, expr);
+    expr->type_known = true;
+    if (expr->type_source) {
+        TypeSources sources = type_sources(expr);
+        for (Expr *source; (source = next_source(&sources)); )
+            if (!source->type_known) {
+                expr->type_known = false;
+                break;
+            }
+        expr->type = expr->type_known ? evaluate_type(p, expr) : NULL;
+    }
     return constant;
 }
 
@@ -1759,112 +1813,247 @@ static Expr *storage_base(Expr *expr)
 static Type *common_scalar_type(Parser *p, Token op, const Expr *left, const Expr *right);
 static Type *additive_type(Parser *p, const Expr *expr);
 
-/* Follow type dependencies, then fill them in backwards. Keeping the pending
-   chain on the nodes avoids C stack growth for long runs of locals or calls.
-   A recursive return cycle with no type information keeps the original I64 default. */
+/* Flatten an existing variant only when two branch types actually differ. */
+static void collect_alternatives(Parser *p, Alternative **list, Type *type, Token where)
+{
+    if (type->element)
+        fail(p, where, "mixed array result types need an explicit pointer or variant annotation");
+    if (type->alternatives) {
+        for (Alternative *a = type->alternatives; a; a = a->next)
+            if (!has_alternative(*list, a->type))
+                add_alternative(p, list, a->type);
+    } else {
+        /* A table expression knows its shape. Its storable alternative is range. */
+        if (type->table) type = &range_type;
+        if (!has_alternative(*list, type))
+            add_alternative(p, list, type);
+    }
+}
+
+typedef struct {
+    Type *first;
+    Alternative *alternatives;
+} BranchTypes;
+
+static void add_branch_type(Parser *p, BranchTypes *types, Type *type, Token where)
+{
+    if (!type || type == types->first) return;
+    if (!types->first) {
+        types->first = type;
+        return;
+    }
+    if (!types->alternatives)
+        collect_alternatives(p, &types->alternatives, types->first, where);
+    collect_alternatives(p, &types->alternatives, type, where);
+}
+
+static Type *joined_type(Parser *p, const BranchTypes *types)
+{
+    Alternative *list = types->alternatives;
+    if (!list) return types->first;
+    return list->next ? variant_type(p, list) : list->type;
+}
+
+static void collect_sources(Parser *p, BranchTypes *types, Expr *expr)
+{
+    TypeSources sources = type_sources(expr);
+    for (Expr *source; (source = next_source(&sources)); )
+        add_branch_type(p, types, source->type, expr->token);
+}
+
+static Type *evaluate_type(Parser *p, Expr *expr)
+{
+    p->file = expr->file;
+    if (infers_branch_type(expr)) {
+        BranchTypes types = {0};
+        collect_sources(p, &types, expr);
+        return joined_type(p, &types);
+    }
+    Type *type = expr->type_source->type;
+    if (!type || (expr->second_type_source && !expr->second_type_source->type))
+        return NULL;
+    if (expr->kind == ARITHMETIC) {
+        type = additive_type(p, expr);
+    } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
+        type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
+    } else if (expr->kind == ARRAY_LITERAL) {
+        type = array_type(p, type, expr->array.length, expr->token);
+    } else if (expr->kind == ADDRESS_OF) {
+        Expr *target = expr->operands.right;
+        Expr *base = storage_base(target);
+        if (base->kind == INDEX && is_table(base->operands.left->type))
+            fail(p, expr->token, "cannot take the address of a range lookup");
+        if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
+            fail(p, expr->token, "taking the address of a temporary is not supported yet");
+        if (type->element)
+            fail(p, expr->token, "pointers to whole arrays are not supported yet");
+        if (type->pointee)
+            fail(p, expr->token, "pointers to pointers are not supported yet");
+        type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
+    } else if (expr->kind == ITER_VALUE || (is_table(type) &&
+               (expr->kind == INDEX || expr->kind == ITER_ELEMENT))) {
+        if (!is_table(type))
+            fail(p, expr->token, "key/value iteration requires a range table");
+        if (expr->kind == ITER_ELEMENT) {
+            if (expr->expected)
+                fail(p, expr->token, "reference iteration requires an array");
+            type = type->table ? &type->table->key_type : &ordinal_type;
+        } else {
+            RangeTable *table = type->table;
+            expr->known_slot = 0;
+            type = table ? table->value_type : table_value_type(p, RANGE_ALL);
+            int64_t key;
+            size_t slot;
+            if (table && expr->kind == INDEX && constant_integer(expr->operands.right, &key) &&
+                range_slot(table, key, &slot)) {
+                expr->known_slot = slot + 1;
+                RangeEntry *e = table->entries;
+                while (e->slot != slot) e = e->next;
+                type = e->value->type;
+            }
+        }
+    } else if (expr->kind == ITER_ELEMENT) {
+        if (!type->element)
+            fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
+                                                  "'in' iteration requires an array or range table");
+        type = expr->expected ? expr->expected : type->element;
+    } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
+        if (!type->pointee)
+            fail(p, expr->token, "dereference requires a pointer");
+        expr->writable = type->pointer_access == WRITE_POINTER;
+        type = type->pointee;
+    } else if ((expr->kind == CONDITIONAL || expr->kind == MATCH) && type->pointee &&
+               expr->expected && expr->expected->pointee) {
+        /* The expected pointer type can drop write access in either branch. */
+        type = expr->expected;
+    } else if (expr->kind == INDEX) {
+        if (!type->element)
+            fail(p, expr->token, "indexing requires an array, pointer, or range table");
+        int64_t index;
+        if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
+            char message[96];
+            snprintf(message, sizeof message, "array index out of bounds (index %" PRId64 ", length %" PRId64 ")",
+                     index, type->length);
+            fail(p, expr->operands.right->token, message);
+        }
+        expr->writable = expr->operands.left->writable;
+        type = type->element;
+    } else if (expr->kind == FIELD) {
+        if (!type->record)
+            fail(p, expr->token, "field access requires a struct");
+        Member *field = find_member(type->record->fields, expr->token);
+        if (!field)
+            fail(p, expr->token, "unknown struct field");
+        expr->writable = expr->operands.left->writable && field->writable;
+        type = field->type.resolved;
+    }
+    if (is_ordinal(type))
+        expr->writable = false;
+    return type;
+}
+
+/* In a cycle of choices and aliases every node can reach every base case.
+   Collect the concrete exits once, independent of the order of declarations. */
+static Type *forwarded_result(Parser *p, Inference *first, Inference *after)
+{
+    for (Inference *f = first; f != after; f = f->next) {
+        Expr *e = f->expr;
+        if (!infers_branch_type(e) && e->kind != CALL && e->kind != NAME_REF && e->kind != ASSIGN)
+            return NULL;
+    }
+    BranchTypes types = {0};
+    for (Inference *f = first; f != after; f = f->next) {
+        p->file = f->expr->file;
+        collect_sources(p, &types, f->expr);
+    }
+    return types.first ? joined_type(p, &types) : &i64_type;
+}
+
+/* A recursive result can acquire alternatives from several base cases, including
+   those in mutually recursive functions. Propagate them until the group agrees. */
+static void solve_component(Parser *p, Inference *first, Inference *after)
+{
+    /* A finite solution adds at most one structural layer per expression in
+       this component to the types already available outside it. */
+    size_t depth_limit = p->max_type_depth;
+    for (Inference *f = first; f != after; f = f->next)
+        ++depth_limit;
+    for (;;) {
+        bool changed = false;
+        Expr *untyped_call = NULL;
+        for (Inference *f = first; f != after; f = f->next) {
+            Expr *e = f->expr;
+            Type *type = evaluate_type(p, e);
+            if (type && type != e->type) {
+                if (type->depth > depth_limit)
+                    fail(p, e->token, "recursive storage type needs an explicit function result");
+                e->type = type;
+                changed = true;
+            } else if (!e->type && e->kind == CALL) {
+                untyped_call = e;
+            }
+        }
+        if (changed) continue;
+        if (!untyped_call) break;
+        /* Preserve the existing I64 default for recursion with no base type. */
+        untyped_call->type = &i64_type;
+    }
+}
+
+static void finish_component(Parser *p, Inference *first, Inference *after)
+{
+    Type *shared = forwarded_result(p, first, after);
+    if (!shared)
+        solve_component(p, first, after);
+    for (Inference *f = first; f != after; f = f->next) {
+        if (shared) f->expr->type = shared;
+        if (!f->expr->type) {
+            p->file = f->expr->file;
+            fail(p, f->expr->token, "cannot infer recursive type without an explicit function result");
+        }
+        f->expr->type_known = true;
+        f->expr->inference = NULL;
+    }
+}
+
+/* Iterative Tarjan traversal. Acyclic dependencies are evaluated once and only
+   a strongly connected group needs iteration. Long forward-call chains use no C stack. */
 static void infer_type(Parser *p, Expr *expr)
 {
-    Expr *pending = NULL;
+    if (expr->type_known) return;
+    Inference *frame = NULL, *stack = NULL;
+    size_t index = 0;
     for (;;) {
-        while (!expr->type_known && !expr->inferring) {
-            Expr *source = expr->type_source;
-            expr->inferring = true;
-            expr->type_source = pending;
-            pending = expr;
-            expr = source;
+        if (expr) {
+            Inference *f = &allocate(p)->inference;
+            ++index;
+            *f = (Inference){.expr = expr, .sources = type_sources(expr), .index = index,
+                             .low = index, .parent = frame, .next = stack};
+            expr->inference = f;
+            frame = stack = f;
         }
-        if (!pending)
-            return;
-        /* Binary results need both input types before the parent can finish. */
-        if (pending->second_type_source) {
-            expr = pending->second_type_source;
-            pending->second_type_source = NULL;
+        expr = next_source(&frame->sources);
+        if (expr) {
+            if (!expr->type_known && !expr->inference) continue;
+            if (expr->inference && expr->inference->index < frame->low)
+                frame->low = expr->inference->index;
+            expr = NULL;
             continue;
         }
-        Type *type = expr->type ? expr->type : &i64_type;
-        expr = pending;
-        pending = expr->type_source;
-        p->file = expr->file;
-        if (expr->kind == ARITHMETIC) {
-            type = additive_type(p, expr);
-        } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
-            type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
-        } else if (expr->kind == ARRAY_LITERAL) {
-            type = array_type(p, type, expr->array.length, expr->token);
-        } else if (expr->kind == ADDRESS_OF) {
-            Expr *target = expr->operands.right;
-            Expr *base = storage_base(target);
-            if (base->kind == INDEX && is_table(base->operands.left->type))
-                fail(p, expr->token, "cannot take the address of a range lookup");
-            if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
-                fail(p, expr->token, "taking the address of a temporary is not supported yet");
-            if (type->element)
-                fail(p, expr->token, "pointers to whole arrays are not supported yet");
-            if (type->pointee)
-                fail(p, expr->token, "pointers to pointers are not supported yet");
-            type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
-        } else if (expr->kind == ITER_VALUE || (is_table(type) &&
-                   (expr->kind == INDEX || expr->kind == ITER_ELEMENT))) {
-            if (!is_table(type))
-                fail(p, expr->token, "key/value iteration requires a range table");
-            if (expr->kind == ITER_ELEMENT) {
-                if (expr->expected)
-                    fail(p, expr->token, "reference iteration requires an array");
-                type = type->table ? &type->table->key_type : &ordinal_type;
+        if (frame->low == frame->index) {
+            Inference *after = frame->next;
+            if (stack == frame && frame->expr->type_source != frame->expr) {
+                frame->expr->type = evaluate_type(p, frame->expr);
+                frame->expr->type_known = true;
+                frame->expr->inference = NULL;
             } else {
-                RangeTable *table = type->table;
-                type = table ? table->value_type : table_value_type(p, RANGE_ALL);
-                int64_t key;
-                size_t slot;
-                if (table && expr->kind == INDEX && constant_integer(expr->operands.right, &key) &&
-                    range_slot(table, key, &slot)) {
-                    expr->known_slot = slot + 1;
-                    RangeEntry *e = table->entries;
-                    while (e->slot != slot) e = e->next;
-                    type = e->value->type;
-                }
+                finish_component(p, stack, after);
             }
-        } else if (expr->kind == ITER_ELEMENT) {
-            if (!type->element)
-                fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
-                                                      "'in' iteration requires an array or range table");
-            type = expr->expected ? expr->expected : type->element;
-        } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
-            if (!type->pointee)
-                fail(p, expr->token, "dereference requires a pointer");
-            expr->writable = type->pointer_access == WRITE_POINTER;
-            type = type->pointee;
-        } else if ((expr->kind == CONDITIONAL || expr->kind == MATCH) && type->pointee &&
-                   expr->expected && expr->expected->pointee) {
-            /* The expected pointer type can drop write access in either branch. */
-            type = expr->expected;
-        } else if (expr->kind == INDEX) {
-            if (!type->element)
-                fail(p, expr->token, "indexing requires an array, pointer, or range table");
-            int64_t index;
-            if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
-                char message[96];
-                snprintf(message, sizeof message, "array index out of bounds (index %" PRId64 ", length %" PRId64 ")",
-                         index, type->length);
-                fail(p, expr->operands.right->token, message);
-            }
-            expr->writable = expr->operands.left->writable;
-            type = type->element;
-        } else if (expr->kind == FIELD) {
-            if (!type->record)
-                fail(p, expr->token, "field access requires a struct");
-            Member *field = find_member(type->record->fields, expr->token);
-            if (!field)
-                fail(p, expr->token, "unknown struct field");
-            expr->writable = expr->operands.left->writable && field->writable;
-            type = field->type.resolved;
+            stack = after;
         }
-        expr->type = type;
-        if (is_ordinal(type))
-            expr->writable = false;
-        expr->type_known = true;
-        expr->inferring = false;
-        expr->type_source = NULL;
+        if (!frame->parent) return;
+        if (frame->low < frame->parent->low) frame->parent->low = frame->low;
+        frame = frame->parent;
     }
 }
 
@@ -2294,7 +2483,7 @@ static void check_match(Parser *p, Expr *expr)
             check_pointer_return(p, value);
         /* Context can widen scalars and weaken pointers. Array temporaries still
            need one concrete storage type across all arms before any decay. */
-        if (!expr->discarded && value->type != expr->type &&
+        if (!expr->discarded && !infers_branch_type(expr) && value->type != expr->type &&
             (!expr->expected || (value->type->element && !expr->type->alternatives) || expr->type->element))
             fail(p, value->token, "match arms with different result types need an explicit common result type");
     }
@@ -2353,7 +2542,7 @@ static bool check_files(Parser *p) {
         Expr *target = assignment->operands.left;
         infer_type(p, target);
         p->file = assignment->file;
-        resolve(p, store->scope, assignment->operands.right, (target->type->pointee || target->type->alternatives) ? target->type : NULL);
+        resolve(p, store->scope, assignment->operands.right, target->type);
     }
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)
@@ -2365,6 +2554,11 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
+            if (infers_branch_type(e) && e->type->alternatives) {
+                TypeSources sources = type_sources(e);
+                for (Expr *source; (source = next_source(&sources)); )
+                    check_value_type(p, source, e->type);
+            }
             if (e->expected)
                 check_value_type(p, e, e->expected);
             if (e->kind == COMPARE && is_equality(e->token.kind))
@@ -2402,7 +2596,7 @@ static bool check_files(Parser *p) {
                 if (retains_condition(e)) {
                     Expr *condition = e->branch->condition;
                     check_type(p, condition->token, &i64_type, condition->type);
-                    if (!e->discarded && e->type->alternatives)
+                    if (!e->discarded && e->expected && e->type->alternatives)
                         check_value_type(p, condition, e->type);
                 }
                 Expr *no = alternative_value(e);
@@ -2411,7 +2605,7 @@ static bool check_files(Parser *p) {
                     if (unsized_array(e->expected))
                         fail(p, no->token, "conditional branches must supply the same array length");
                     bool both_pointers = yes->type->pointee && no->type->pointee;
-                    if (!e->expected || (e->expected->pointee && !both_pointers))
+                    if (e->expected && e->expected->pointee && !both_pointers)
                         fail(p, no->token, "conditional branches with different types need an explicit common result type");
                 }
             }
@@ -2441,7 +2635,7 @@ Compilation *at_compile(const char *entry_path) {
     if (!path) {
         perror("at: allocating entry path");
     } else if (load_source(&unit->program, path)) {
-        Parser p = {.unit = unit};
+        Parser p = {.unit = unit, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;
     }

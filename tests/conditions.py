@@ -306,7 +306,7 @@ with TemporaryDirectory() as temp:
         ("match false: _: x := 2", "match arm must end with a value"),
         ("match 1:\n  _: v := 2; v\n  *: v", "unknown name"),
         ("p := match 2: _: (v) => &v\n*p", "address of a local"),
-        ("x := match true:\n  true: 42\n  false: false", "different result types"),
+        ("x := match true:\n  true: 42\n  false: false\nx + 1", "expected type 'I64', got 'variant'"),
         ("function f() => @I64:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
     ]:
         check(source, error=error)
@@ -334,7 +334,7 @@ with TemporaryDirectory() as temp:
         ("struct S: x: I64\nnot S{0}", "expected type 'I64', got 'S'"),
         ("struct S: x: I64\na := S{0} or S{1}", "expected type 'I64', got 'S'"),
         ("0 and unknownName", "unknown name"),
-        ("x := 0 or false", "different types"),
+        ("x := 0 or false\nx", "expected type 'I64', got 'variant'"),
         ("if 1\n  2", "expected ':' after if"),
         ("if 1:\n42", "expected an indented if body"),
         ("if 1: 3\nelse:\n42", "expected an indented else body"),
@@ -363,7 +363,7 @@ with TemporaryDirectory() as temp:
         ("function f():\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
         ("struct S: a: I64\nif S{1}: 42", "expected type 'I64', got 'S'"),
         ("struct S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
-        ("struct S: a: I64\nx := 1 if 1 else S{2}", "conditional branches with different types"),
+        ("struct S: a: I64\nx := 1 if 1 else S{2}\nx", "expected type 'I64', got 'variant'"),
         ("b: Bool := 42", "expected type 'Bool', got 'I64'"),
         ("struct Bool: b: I64", "struct name already in use"),
         ("function pick() => Bool: b := 1; b", "expected type 'Bool', got 'I64'"),

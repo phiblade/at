@@ -10,7 +10,7 @@ function last(view: Samples) => @I64:
 	&view.data[view.count - 1] if view.data != 0 and view.count > 0 else 0
 
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
-function encode(samples: @I64, count: I64) => I64 | EncodeError:
+function encode(samples: @I64, count: I64):
 	if samples == 0 or count <= 0 or count > 9:
 		InvalidInput
 	else:
@@ -20,7 +20,9 @@ function encode(samples: @I64, count: I64) => I64 | EncodeError:
 			code *= 100
 			code += samples[i]
 			i += 1
-		code if i == count else InvalidReading
+		match count - i:
+			0: code
+			_: InvalidReading
 
 function invalidInput(result: EncodeError | I64) => Bool:
 	match result:

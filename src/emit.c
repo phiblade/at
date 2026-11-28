@@ -321,25 +321,26 @@ static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
     expr->temporary = id;
 }
 
-static void emit_body_result(Writer *w, const Body *arm, size_t result)
+static void emit_body_result(Writer *w, const Body *arm, const Expr *choice)
 {
+    size_t result = choice->temporary;
     Expr *value = emit_statements(w, arm, result != 0);
     if (value) {
         emit_inputs(w, value);
         statement_line(w, value->token);
         fprintf(w->out, "at_tmp_%zu = ", result);
-        if (value->expected && value->expected->alternatives)
-            emit_value(w->out, value);
+        if (choice->type->alternatives)
+            emit_as(w->out, value, choice->type);
         else
             emit_expr(w->out, value);
         fputs(";\n", w->out);
     }
 }
 
-static void emit_arm(Writer *w, const Body *arm, size_t result)
+static void emit_arm(Writer *w, const Body *arm, const Expr *choice)
 {
     ++w->indent;
-    emit_body_result(w, arm, result);
+    emit_body_result(w, arm, choice);
     --w->indent;
     indent_line(w);
     fputc('}', w->out);
@@ -422,7 +423,7 @@ static void emit_match(Writer *w, Expr *expr)
             fputs(end, out);
             fputs(";\n", out);
         }
-        emit_body_result(w, &arm->body, expr->temporary);
+        emit_body_result(w, &arm->body, expr);
         indent_line(w);
         fputs("break;\n", out);
         if (arm->guard) {
@@ -473,10 +474,10 @@ static void emit_conditional(Writer *w, Expr *expr)
     else
         emit_expr(out, branch->condition);
     fputs(") {\n", out);
-    emit_arm(w, &branch->yes, expr->temporary);
+    emit_arm(w, &branch->yes, expr);
     if (branch->no.first) {
         fputs(" else {\n", out);
-        emit_arm(w, &branch->no, expr->temporary);
+        emit_arm(w, &branch->no, expr);
     }
     fputc('\n', out);
 }

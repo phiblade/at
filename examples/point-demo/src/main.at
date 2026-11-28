@@ -61,12 +61,15 @@ for j from stepCount - 1 to -1 by -1:
 
 home := distance.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
+zeroPacked := match trace.encode([0], 1):
+	0: true
+	_: false
 emptyRejected := trace.invalidInput(trace.encode(samples, 0))
 nullRejected := trace.invalidInput(trace.encode(0, 1))
 status: ~I64 := 0
 for k in Failure:
 	failed := match k:
 		RouteMismatch: not home
-		TraceMismatch: not (matches and traceOK and emptyRejected and nullRejected)
+		TraceMismatch: not (matches and traceOK and zeroPacked and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
 status

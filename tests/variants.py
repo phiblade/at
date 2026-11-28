@@ -15,7 +15,7 @@ with TemporaryDirectory() as tmp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([compiler, "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
+        result = subprocess.run([compiler, "--emit-c"], cwd=root, env=env, capture_output=True, text=True, timeout=10)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
             return
@@ -221,7 +221,138 @@ with TemporaryDirectory() as tmp:
         finite(Two)
     """)
 
+    # An inferred return keeps the ordinal tag even when its number is zero.
+    check("""
+        range EncodeError: InvalidInput; InvalidReading
+        function encodeZero(valid: Bool): 0 if valid else InvalidInput
+        function encode(valid: Bool, reading: Bool):
+            encodeZero(valid) if reading else InvalidReading
+        function classify(x: I64 | EncodeError) => I64:
+            match x:
+                0: 10
+                I64: 11
+                InvalidInput: 20
+                InvalidReading: 30
+        function widened(valid: Bool) => I64: 0 if valid else InvalidInput
+        42 if classify(encode(true, true)) == 10 and classify(encode(false, true)) == 20 and classify(encode(true, false)) == 30 and classify(widened(false)) == 10
+    """)
+    # All ordinary arms contribute, including guarded arms. Cleanup runs once.
+    check("""
+        struct Box: n: I64
+        function choose(i: I64, calls: @~I64):
+            match i:
+                0: true
+                1 if i > 0: later()
+                2: Box{42}
+                _: false if i < 0 else 3
+                *: calls[0] += 1
+        function later(): "hi"
+        function score(x: Box | @U8 | I64 | Bool) => I64:
+            match x:
+                Box: (b) => b.n
+                @U8: (s) => s[0]
+                Bool: (b) => b
+                I64: (n) => n
+        calls: ~I64 := 0
+        a := score(choose(0, &calls)) == 1 and score(choose(1, &calls)) == 104
+        b := score(choose(2, &calls)) == 42 and score(choose(3, &calls)) == 3
+        42 if a and b and calls == 4
+    """)
+    # Already-tagged inputs can have different C layouts and overlapping sets.
+    check("""
+        struct Box: n: I64
+        function choose(i: I64):
+            a: Bool | I64 := 10
+            b: Box | Bool := Box{22}
+            match i:
+                0: a
+                1: b
+                _: true
+        function score(i: I64) => I64:
+            match choose(i):
+                Box: (b) => b.n
+                I64: (n) => n
+                Bool: (flag) => 10 if flag
+        score(0) + score(1) + score(2)
+    """)
+    check("""
+        function first(n: I64):
+            if n <= 0: true
+            else: second(n - 1)
+        function second(n: I64):
+            match n:
+                0: "x"
+                1: 3
+                _: first(n - 1)
+        function classify(v: Bool | @U8 | I64) => I64:
+            match v:
+                Bool: 1
+                @U8: 2
+                I64: 3
+        42 if classify(first(0)) == 1 and classify(first(1)) == 2 and classify(first(2)) == 3 and classify(second(4)) == 2
+    """)
+    check("""
+        function self(n: I64):
+            if n > 0: self(n - 1)
+            else: false
+        function narrow(b: Bool): 42 if not b
+        narrow(self(3))
+    """)
+    check("""
+        range A: One = 1
+        range B: Two = "B"
+        function table(b: Bool): A if b else B
+        function fetch(b: Bool, key: I64): table(b)[key]
+        function number(b: Bool) => I64:
+            match fetch(b, 0):
+                I64: (n) => n
+                @U8: (s) => s[0]
+                Bool: 0
+        42 if number(true) == 1 and number(false) == 66
+    """)
+    check("""
+        function side(p: @~I64) => Bool: (p[0] += 1) > 0
+        function fallback(b: Bool, p: @~I64): b or (p[0] += 10)
+        function score(v: Bool | I64) => I64:
+            match v:
+                Bool: (b) => 1 if b
+                I64: (n) => n
+        n: ~I64 := 0
+        first := score(fallback(side(&n), &n))
+        second := score(fallback(false, &n))
+        42 if first == 1 and second == 11 and n == 11
+    """)
+
+    check("""
+        function set(p: @~I64, b: Bool): p[0] = false if b else 42
+        answer: ~I64 := 0
+        set(&answer, false)
+        answer
+    """)
+    check("""
+        function dead(): left() + right()
+        function left(): dead()
+        function right(): dead()
+        42
+    """)
+
+    check("""
+        function f(n: I64):
+            v := g(n - 1) if n else true
+            p := &v
+            *p
+        function g(n: I64): f(n - 1) if n else "x"
+        function tag(v: Bool | @U8) => I64:
+            match v:
+                Bool: 1
+                @U8: 2
+        42 if tag(f(0)) == 1 and tag(g(0)) == 2
+    """)
+
     for source, message in [
+        ("function bad(b: Bool):\n  n := 1\n  &n if b else false", "cannot return the address of a local"),
+        ("function grow(b: Bool):\n  v := grow(false)\n  &v if b else 0", "recursive storage type"),
+        ("function f(b: Bool): x := [1] if b else 0; 42", "mixed array result types"),
         ('v: @I64 | Bool := [3, "no"]', "same type"),
         ("function f() => @I64 | Bool: [1]", "local array storage"),
         ("v: @I64 | @U8 := 0", "null matches several variant alternatives"),
@@ -238,7 +369,7 @@ with TemporaryDirectory() as tmp:
         ("function f(v: I64 | Bool): v + 1", "expected type 'I64'"),
         ("x: ~Bool | I64 := 1\nx += 2\n0", "compound assignment requires a numeric"),
         ("x: Bool | I64 := 1 if false", "requires an explicit else"),
-        ("x := true if true else 2", "different types"),
+        ("x := true if true else 2\nmatch x: Bool: 0", "missing coverage for 'I64'"),
         ("struct S: v: S | I64", "recursive struct has no finite by-value layout"),
         ("struct S: v: Bool | I64\ns: S := {}", "requires an explicit initializer"),
         ("function bad() => @I64 | Bool:\n  n := 1\n  &n", "cannot return the address of a local"),

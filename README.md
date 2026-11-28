@@ -67,7 +67,7 @@ portOrDefault(42)
 
 Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.
 
-The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. When inferring a conditional's result type, this compiler supports branches of the same type. An explicit result type also permits compatible conversions in each branch.
+The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
 
 ```text
 function divides(n: I64, d: I64) => Bool:
@@ -102,14 +102,14 @@ function isBaz(value: ordinal | I64) => Bool:
 		Baz: true
 		_: false
 
-function keyOrNumber(asKey: Bool) => I64 | ordinal:
+function keyOrNumber(asKey: Bool):
 	Baz if asKey else Baz + 0
 
 v: ordinal | I64 := keyOrNumber(true)
 42 if isBaz(v) and not isBaz(keyOrNumber(false))
 ```
 
-Both calls to `keyOrNumber` produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
+`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
 
 ## Repeat with `while` and `do`
 

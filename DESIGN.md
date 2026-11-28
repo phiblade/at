@@ -465,7 +465,11 @@ An exact alternative wins. A constrained ordinal can enter the general `ordinal`
 
 The C11 backend stores the tag alongside a union. Numeric tags can share integer storage. A variant containing a struct stores that struct inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
 
-A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal. An explicit result annotation lets branches supply different alternatives. General inference of mixed branch results and `is` type tests are planned.
+A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal. The `is` type test is planned.
+
+Without a destination type, `if` and `match` keep a shared branch type or infer the set of distinct alternatives across their result expressions. Existing variants contribute their individual alternatives. A constrained ordinal retains its range, and arithmetic on it contributes `I64`. The retained operand of `and` or `or` participates in inference. An explicit result annotation can request compatible conversions in each branch.
+
+Different table shapes contribute the descriptor type `range`. Fixed arrays retain a single concrete storage type across branches. An explicit pointer or pointer-containing variant annotation can request array decay.
 
 ## Range tables
 
@@ -514,7 +518,7 @@ Multiple comma-separated labels can share an arm. An optional `if` guard runs on
 
 Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
 
-A value-producing match needs a common result type, which may be an explicitly annotated variant. Inference of new variants from arm results is planned.
+All ordinary arms of a value-producing match contribute to its inferred result, including guarded arms. Cleanup runs after the result has been saved and contributes no alternative.
 
 A type annotation such as `key: Foo` restricts an ordinal to the declared keys of `Foo`. The compiler can check a match on that type for exhaustiveness by checking coverage of each declared key. Value patterns preserve the subject's type. With the variant annotation `ordinal | I64`, passing `Baz` selects a `Baz:` arm and passing `Baz + 0` selects a `2:` arm.
 

@@ -27,6 +27,7 @@ typedef struct Type {
     RangeTable *table;   /* A range descriptor with a known shape. */
     Alternative *alternatives;
     size_t variant_id;
+    size_t depth; /* Structural nesting of array, pointer, and variant types. */
     unsigned tag;
     bool custom_layout;
     bool visiting, complete;
@@ -92,12 +93,12 @@ typedef struct Expr {
     Type *type;
     struct Expr *type_source; /* First dependency for type inference. */
     struct Expr *second_type_source;
+    struct Inference *inference; /* Active frame for a forward type dependency. */
     struct Expr *next_check;
     struct Expr *next_return_check;
     Type *expected;
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool discarded;
-    bool inferring;
     bool type_known;
     bool return_checked;
     bool writable;
