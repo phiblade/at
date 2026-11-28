@@ -60,6 +60,15 @@ typedef struct TypeRef {
     Type *resolved;
 } TypeRef;
 
+typedef struct TypeAlias {
+    Token name;
+    SourceFile *file;
+    TypeRef target;
+    Type *resolved;
+    TypeRef *pending; /* Next dependency while resolving the declaration. */
+    struct TypeAlias *parent, *next;
+} TypeAlias;
+
 typedef struct Member {
     Token name;
     TypeRef type;
@@ -151,6 +160,9 @@ bool range_slot(const RangeTable *table, int64_t key, size_t *slot);
 unsigned value_tag(const Type *type);
 Type *variant_member(const Type *variant, const Type *value);
 bool variant_contains(const Type *variant, const Type *value);
+bool type_pattern_covers(const Type *pattern, const Type *type);
+bool type_pattern_overlaps(const Type *pattern, const Type *subject);
+bool type_pattern_covers_key(const Type *pattern, int64_t key);
 typedef struct VariantConversion {
     Type *from, *to;
     struct VariantConversion *next;
@@ -254,6 +266,7 @@ struct SourceFile {
     size_t id;
     Function *functions;
     Structure *structures;
+    TypeAlias *aliases;
     Expr *checks;
     Import *imports;
     SourceFile *next;

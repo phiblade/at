@@ -447,7 +447,120 @@ with TemporaryDirectory() as tmp:
         slots[0] + slots[1]
     """)
 
+    # The importing file has its own Count. Resolve Packet in its defining file
+    # and compare the canonical Result to the independently inferred return.
+    (root / "wire.at").write_text(dedent("""
+        type Result = Count | Failure
+        type Packet = Frame
+        type Count = I64
+        range Failure: Empty
+        struct Frame: value: Result
+        function encode(ok: Bool): 0 if ok else Empty
+    """))
+    check("""
+        import wire as w
+        type Count = Bool
+        type Answer = w.Result
+        function value(v: Answer) => w.Count:
+            match v:
+                w.Count: (n) => n + 40
+                Empty: 2
+        packet := w.Packet{w.encode(true)}
+        x: Failure | I64 := w.encode(false)
+        value(packet.value) + value(x)
+    """)
+    check("""
+        struct Box: n: I64
+        struct Other: n: I64
+        type Result = Count | Box
+        type Full = Result | Bool
+        type Count = I64
+        type Overlap = Other | Box | I64
+        function number(x: Result) => I64:
+            match x:
+                Box: (b) => b.n
+                Count: (n) => n
+        function inspect(x: Full) => I64:
+            if x is Overlap: number(x)
+            else: 1 if x else 0
+        function byPointer(p: @Result) => I64: number(*p)
+        function snapshot(x: Full) => I64:
+            if x is Result:
+                r := x
+                byPointer(&r)
+            else: 0
+        function grouped(x: Full) => I64:
+            match x:
+                Result: (r) => number(r)
+                Bool: (b) => b
+        function side(p: @~I64) => Full:
+            p[0] += 1
+            Box{1}
+        n: ~I64 := 0
+        once := side(&n) is Result
+        42 if once and n == 1 and inspect(Box{40}) + grouped(2) == 42 and inspect(false) == 0 and grouped(true) == 1 and snapshot(Box{42}) == 42
+    """)
+    check("""
+        range Even from 0 to 6 by 2: Zero; Two
+        range Odd from 1 to 3: One
+        type Number = I64 | Even
+        type Keys = Even | Odd
+        function classify(v: I64 | ordinal) => I64:
+            match v:
+                Number: (n) => 10 if n is Even else 20
+                ordinal: 30
+        function one(k: ordinal) => I64:
+            match k:
+                Number: (n) => 1 if n is Even else 0
+                _: 0
+        function covered(k: Odd | Even) => I64:
+            match k: Keys: 1
+        lengths: I64[1 + (One is Keys)] := [2, 40]
+        42 if classify(Zero) == 10 and classify(0) == 20 and classify(One) == 30 and one(Two) == 1 and covered(One) == 1 and lengths[1] == 40
+    """)
+    check("""
+        type CellPtr = @~Cell
+        type Value = I64 | Bool
+        struct Cell: v: ~Value
+        function set(p: CellPtr, n: I64): p@.v = n
+        function number(p: @Value) => I64:
+            v := *p
+            v if v is I64 else 0
+        type := 1
+        cells: ~Cell[] := [{false}]
+        for p: CellPtr in cells: set(p, type + 41)
+        number(&cells[0].v)
+    """)
+    check("""
+        type List = Node
+        struct Node: next: @List; n: I64
+        first := List{0, 42}
+        second := Node{&first, 0}
+        second.next@.n
+    """)
+
+    (root / "a.at").write_text("import b\ntype First = b.Second\n")
+    (root / "b.at").write_text("import a\ntype Second = I64 | a.First\n")
+    check("import a", "cyclic type alias")
+
     for source, message in [
+        ("type A = A", "cyclic type alias"),
+        ("type A = @B\ntype B = A", "cyclic type alias"),
+        ("type Unused = Missing", "unknown type"),
+        ("type A = I64\ntype A = Bool", "type alias name already in use"),
+        ("struct A: n: I64\ntype A = I64", "type alias name already in use"),
+        ("type A = I64\nstruct A: n: I64", "struct name already in use"),
+        ("type A = Bool\nfunction A(): 1", "function name conflicts"),
+        ("type wire = Bool\nimport wire", "import name already in use"),
+        ("type I64 = Bool", "type alias name already in use"),
+        ("range Table: Item\ntype Item = Bool", "name already in use"),
+        ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
+        ("type P = @I64\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
+        ("type P = @I64\ntype Bad = @P", "pointers to pointers"),
+        ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive struct has no finite"),
+        ("type AB = I64 | Bool\nfunction f(v: AB | U8): match v: AB: 0", "missing coverage"),
+        ("type AB = I64 | Bool\nfunction f(v: @U8): v is AB", "cannot match the subject"),
+        ("type AB = I64 | Bool\nfunction f(v: AB | U8): if v is AB: &v", "bind the narrowed variant"),
         ("function f(v: I64 | Bool): v is @U8", "cannot match the subject"),
         ("function f(v: I64 | Bool): v is MissingType", "unknown type"),
         ("function f(v: Bool): v is", "expected a type name"),

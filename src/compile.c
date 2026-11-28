@@ -54,6 +54,7 @@ typedef struct Inference {
 typedef union {
     Type type;
     TypeRef ref;
+    TypeAlias alias;
     Alternative alternative;
     VariantConversion conversion;
     Expr expr;
@@ -548,6 +549,14 @@ static Structure *find_structure(SourceFile *file, Token name)
     return NULL;
 }
 
+static TypeAlias *find_alias(SourceFile *file, Token name)
+{
+    for (TypeAlias *a = file->aliases; a; a = a->next)
+        if (same_name(a->name, name))
+            return a;
+    return NULL;
+}
+
 static Function *find_function(SourceFile *file, Token name)
 {
     for (Function *f = file->functions; f; f = f->next)
@@ -561,6 +570,12 @@ static Import *find_import(SourceFile *file, Token name) {
         if (same_name(i->name, name))
             return i;
     return NULL;
+}
+
+static bool file_name_taken(SourceFile *file, Token name)
+{
+    return find_alias(file, name) || find_structure(file, name) ||
+           find_function(file, name) || find_import(file, name);
 }
 
 static Loop *parse_loop(Parser *p, unsigned depth);
@@ -799,8 +814,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
 {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a struct name");
-    if (builtin_type(name) || find_structure(p->file, name) ||
-        find_import(p->file, name) || find_function(p->file, name))
+    if (builtin_type(name) || file_name_taken(p->file, name))
         fail(p, name, "struct name already in use");
     Structure *s = &allocate(p)->structure;
     s->type.name = name;
@@ -893,14 +907,14 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         if (accept(p, ':')) {
             if (iteration->value_variable)
                 fail(p, p->token, "key/value iteration uses inferred bindings");
-            if (p->token.kind != '@')
+            if (p->token.kind != '@' && p->token.kind != TOK_NAME)
                 fail(p, p->token, "expected '@T' or '@~T' for a reference loop variable");
             iteration->variable.type = parse_single_type(p);
         }
         if (accept_word(p, "from")) {
             if (iteration->value_variable)
                 fail(p, loop->keyword, "key/value iteration requires 'in' and a range table");
-            if (iteration->variable.type.pointer_access)
+            if (iteration->variable.type.name.text)
                 fail(p, iteration->variable.name, "reference iteration requires an array");
             iteration->variable.expr = expression(p, 1, depth);
             if (!accept_word(p, "to"))
@@ -1121,6 +1135,8 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         fail(p, name, "function name conflicts with an import");
     if (find_structure(p->file, name))
         fail(p, name, "function name conflicts with a struct");
+    if (find_alias(p->file, name))
+        fail(p, name, "function name conflicts with a type alias");
     Function *f = &allocate(p)->function;
     f->name = name;
     f->file = p->file;
@@ -1137,8 +1153,6 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
             (*tail)->name = param;
             (*tail)->writable = accept(p, '~');
             (*tail)->type = parse_storage_type(p);
-            if ((*tail)->writable && !(*tail)->type.next && (*tail)->type.pointer_access)
-                fail(p, param, "rebinding pointer parameters is not supported yet");
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
             tail = &(*tail)->next;
@@ -1186,7 +1200,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
         Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : last;
         if (token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
-        if (find_import(p->file, name) || find_function(p->file, name) || find_structure(p->file, name))
+        if (file_name_taken(p->file, name))
             fail(p, name, "import name already in use");
         Import *import = &allocate(p)->import;
         import->name = name;
@@ -1211,6 +1225,22 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
     }
 }
 
+static void alias_definition(Parser *p)
+{
+    take(p);
+    Token name = expect(p, TOK_NAME, "expected a type alias name");
+    if (builtin_type(name) || file_name_taken(p->file, name))
+        fail(p, name, "type alias name already in use");
+    expect(p, '=', "expected '=' after type alias name");
+    TypeAlias *alias = &allocate(p)->alias;
+    alias->name = name;
+    alias->file = p->file;
+    alias->target = parse_storage_type(p);
+    alias->pending = &alias->target;
+    alias->next = p->file->aliases;
+    p->file->aliases = alias;
+}
+
 static void parse_file(Parser *p)
 {
     p->token = next_token(&p->lexer);
@@ -1222,7 +1252,10 @@ static void parse_file(Parser *p)
         if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
         Lexer peek = p->lexer;
-        if (token_is(p->token, "range") && next_token(&peek).kind == TOK_NAME) {
+        if (token_is(p->token, "type") && next_token(&peek).kind == TOK_NAME) {
+            alias_definition(p);
+            line_start = end_statement(p);
+        } else if (token_is(p->token, "range") && next_token(&peek).kind == TOK_NAME) {
             range_definition(p, top_indent);
             line_start = true;
         } else if (p->token.kind == TOK_FUNCTION) {
@@ -1240,7 +1273,7 @@ static void parse_file(Parser *p)
             else if (p->file == p->unit->program.files)
                 parse_statement(p, &p->unit->program.entry, 1);
             else
-                fail(p, p->token, "imported files currently support functions, structs and imports only");
+                fail(p, p->token, "expected a declaration or import in an imported file");
             line_start = end_statement(p);
         }
     }
@@ -1278,21 +1311,22 @@ static void use_table(Parser *p, RangeTable *table)
             i->used = true;
 }
 
-static void resolve_type(Parser *p, TypeRef *type)
+/* Return an unfinished dependency only during the alias declaration pass. */
+static TypeAlias *resolve_type(Parser *p, TypeRef *type)
 {
     if (!type->name.text)
-        return;
+        return NULL;
     if (!type->qualifier.text) {
         type->resolved = builtin_type(type->name);
         if (type->resolved == &range_type)
             p->unit->program.uses_range_type = true;
         if (type->resolved)
-            return;
+            return NULL;
         RangeTable *table = find_table(p, type->name);
         if (table) {
             use_table(p, table);
             type->resolved = &table->key_type;
-            return;
+            return NULL;
         }
     }
     SourceFile *file = p->file;
@@ -1303,10 +1337,16 @@ static void resolve_type(Parser *p, TypeRef *type)
         import->used = true;
         file = import->file;
     }
+    TypeAlias *alias = find_alias(file, type->name);
+    if (alias) {
+        type->resolved = alias->resolved;
+        return alias->resolved ? NULL : alias;
+    }
     Structure *record = find_structure(file, type->name);
     if (!record)
         fail(p, type->name, "unknown type");
     type->resolved = &record->type;
+    return NULL;
 }
 
 static void resolve_storage_type(Parser *p, TypeRef *type);
@@ -1422,7 +1462,7 @@ static bool refine_name(Expr *name, Expr *condition, bool truth)
         return false;
     name->unrefined = subject->unrefined ? subject->unrefined : subject;
     Type *tested = condition->operands.right->type;
-    if (truth && tested != &ordinal_type && tested != &range_type) {
+    if (truth && !tested->alternatives && tested != &ordinal_type && tested != &range_type) {
         name->type = tested;
         name->type_source = NULL;
     } else {
@@ -1478,22 +1518,66 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
     return t;
 }
 
-static void resolve_storage_type(Parser *p, TypeRef *type)
+static void add_declared_alternative(Parser *p, Alternative **list, Type *type, Token where)
+{
+    if (has_alternative(*list, type))
+        fail(p, where, "duplicate variant alternative");
+    add_alternative(p, list, type);
+}
+
+static void finish_storage_type(Parser *p, TypeRef *type)
 {
     Alternative *list = NULL;
     for (TypeRef *part = type; part; part = part->next) {
-        resolve_type(p, part);
-        check_writable_type(p, part, part->pointer_access == WRITE_POINTER);
-        if (part->pointer_access)
+        if (part->pointer_access) {
+            check_writable_type(p, part, part->pointer_access == WRITE_POINTER);
+            if (part->resolved->pointee)
+                fail(p, part->name, "pointers to pointers are not supported yet");
             part->resolved = pointer_type(p, part->resolved, part->pointer_access);
-        if (type->next) {
-            if (has_alternative(list, part->resolved))
-                fail(p, part->name, "duplicate variant alternative");
-            add_alternative(p, &list, part->resolved);
+        }
+        if (!type->next) continue;
+        if (part->resolved->alternatives) {
+            for (Alternative *a = part->resolved->alternatives; a; a = a->next)
+                add_declared_alternative(p, &list, a->type, part->name);
+        } else {
+            add_declared_alternative(p, &list, part->resolved, part->name);
         }
     }
     if (list)
         type->resolved = variant_type(p, list);
+}
+
+static void resolve_storage_type(Parser *p, TypeRef *type)
+{
+    for (TypeRef *part = type; part; part = part->next)
+        resolve_type(p, part);
+    finish_storage_type(p, type);
+}
+
+/* Walk forward and cross-file dependencies once, without using the C stack.
+   Each right-hand side looks up names in its own declaring file. */
+static void resolve_alias(Parser *p, TypeAlias *root)
+{
+    if (root->resolved) return;
+    for (TypeAlias *a = root; a; ) {
+        p->file = a->file;
+        TypeRef *part = a->pending;
+        if (part) {
+            TypeAlias *dependency = resolve_type(p, part);
+            if (dependency) {
+                if (dependency == root || dependency->parent)
+                    fail(p, part->name, "cyclic type alias");
+                dependency->parent = a;
+                a = dependency;
+            } else {
+                a->pending = part->next;
+            }
+        } else {
+            finish_storage_type(p, &a->target);
+            a->resolved = a->target.resolved;
+            a = a->parent;
+        }
+    }
 }
 
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
@@ -1789,7 +1873,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                     if (!resolve_table_constant(p, label))
                         fail(p, label->token, "unknown associated value in match");
                 } else if (label->kind == TYPE_PATTERN &&
-                           (label->pattern.pointer_access || !resolve_table_constant(p, label))) {
+                           (label->pattern.pointer_access || label->pattern.qualifier.text || !resolve_table_constant(p, label))) {
                     resolve_storage_type(p, &label->pattern);
                     label->type = label->pattern.resolved;
                 }
@@ -1929,21 +2013,34 @@ static void collect_sources(Parser *p, BranchTypes *types, Expr *expr)
         add_branch_type(p, types, source->type, expr->token);
 }
 
-static bool covers_type(const Type *pattern, const Type *type)
-{
-    return pattern == type || (pattern == &ordinal_type && is_ordinal(type)) ||
-           (pattern == &range_type && is_table(type));
-}
-
 /* Keep a more specific type when a general ordinal or range pattern succeeds.
    On failure a partial ordinal range can leave other keys under the same tag. */
-static Type *refined_type(Type *source, Type *tested, bool matched)
+static Type *refined_type(Parser *p, Expr *expr, Type *source)
 {
+    Type *tested = expr->tested;
+    bool matched = expr->matched;
+    if (matched && tested->alternatives) {
+        if (source == tested) return source;
+        BranchTypes types = {0};
+        Alternative single = {.type = source};
+        for (Alternative *a = source->alternatives ? source->alternatives : &single; a; a = a->next) {
+            if (type_pattern_covers(tested, a->type)) {
+                add_branch_type(p, &types, a->type, expr->token);
+            } else {
+                /* Only ordinals can overlap without the pattern covering the
+                   source alternative. Keep the tested range on this path. */
+                for (Alternative *b = tested->alternatives; b; b = b->next)
+                    if (type_pattern_overlaps(b->type, a->type))
+                        add_branch_type(p, &types, b->type, expr->token);
+            }
+        }
+        return types.first ? joined_type(p, &types) : source;
+    }
     if (!source->alternatives) return source;
     Type *fallback = matched ? tested : source;
     Type *remaining = NULL;
     for (Alternative *a = source->alternatives; a; a = a->next) {
-        if (covers_type(tested, a->type) != matched) continue;
+        if (type_pattern_covers(tested, a->type) != matched) continue;
         if (remaining) return fallback;
         remaining = a->type;
     }
@@ -1962,7 +2059,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
         return NULL;
     if (expr->kind == NAME_REF && expr->tested) {
-        type = refined_type(type, expr->tested, expr->matched);
+        type = refined_type(p, expr, type);
     } else if (expr->kind == ARITHMETIC) {
         type = additive_type(p, expr);
     } else if (expr->kind == CONDITIONAL && expr->branch->scalar_operand && alternative_value(expr)) {
@@ -2190,7 +2287,10 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             resolve_range(p, scope, iteration);
         else {
             resolve_storage_type(p, &iteration->variable.type);
-            resolve(p, scope, iteration->variable.expr, iteration->variable.type.resolved);
+            Type *type = iteration->variable.type.resolved;
+            if (type && !type->pointee)
+                fail(p, iteration->variable.type.name, "expected '@T' or '@~T' for a reference loop variable");
+            resolve(p, scope, iteration->variable.expr, type);
         }
         iteration->variable.local_id = ++p->next_local_id;
         if (!iteration->value_variable || !token_is(iteration->variable.name, "_"))
@@ -2268,6 +2368,19 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     return runtime_result;
 }
 
+static void record_conversion(Parser *p, Type *from, Type *to)
+{
+    if (from == to || !from->alternatives || !to->alternatives ||
+        (!from->custom_layout && !to->custom_layout))
+        return;
+    VariantConversion **list = &p->unit->program.conversions;
+    for (VariantConversion *c = *list; c; c = c->next)
+        if (c->from == from && c->to == to) return;
+    VariantConversion *c = &allocate(p)->conversion;
+    *c = (VariantConversion){.from = from, .to = to, .next = *list};
+    *list = c;
+}
+
 static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
     if (wanted == found || (wanted == &i64_type &&
@@ -2283,17 +2396,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         for (Alternative *a = found->alternatives; a; a = a->next)
             if (!variant_contains(wanted, a->type))
                 fail(p, where, "destination variant does not admit every source alternative");
-        if (found->custom_layout || wanted->custom_layout) {
-            VariantConversion **list = &p->unit->program.conversions;
-            for (VariantConversion *c = *list; c; c = c->next)
-                if (c->from == found && c->to == wanted)
-                    return;
-            VariantConversion *c = &allocate(p)->conversion;
-            c->from = found;
-            c->to = wanted;
-            c->next = *list;
-            *list = c;
-        }
+        record_conversion(p, found, wanted);
         return;
     }
     if (wanted->pointee) {
@@ -2495,11 +2598,10 @@ static bool covers_key(const Match *match, int64_t key)
     for (MatchArm *arm = match->arms; arm; arm = arm->next) {
         if (arm->guard) continue;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            if (!is_ordinal(label->type)) continue;
             if (label->kind == TYPE_PATTERN) {
-                if (!label->type->keys || range_slot(label->type->keys, key, NULL))
+                if (type_pattern_covers_key(label->type, key))
                     return true;
-            } else if (label->value == key) {
+            } else if (is_ordinal(label->type) && label->value == key) {
                 return true;
             }
         }
@@ -2507,19 +2609,11 @@ static bool covers_key(const Match *match, int64_t key)
     return false;
 }
 
-static bool accepts_pattern(const Type *subject, const Expr *label)
-{
-    if (is_ordinal(subject) && is_ordinal(label->type))
-        return label->kind == TYPE_PATTERN || !subject->keys || range_slot(subject->keys, label->value, NULL);
-    return covers_type(label->type, subject);
-}
-
 static bool accepts_subject_pattern(const Type *subject, const Expr *label)
 {
-    if (accepts_pattern(subject, label)) return true;
-    for (Alternative *a = subject->alternatives; a; a = a->next)
-        if (accepts_pattern(a->type, label)) return true;
-    return false;
+    if (label->kind != TYPE_PATTERN && is_ordinal(label->type))
+        return type_pattern_covers_key(subject, label->value);
+    return type_pattern_overlaps(label->type, subject);
 }
 
 static void check_coverage(Parser *p, const Expr *expr, Type *type)
@@ -2529,7 +2623,7 @@ static void check_coverage(Parser *p, const Expr *expr, Type *type)
         if (arm->guard) continue;
         if (!arm->labels) return;
         for (Expr *label = arm->labels; label; label = label->next_argument) {
-            if (label->kind == TYPE_PATTERN && covers_type(label->type, type))
+            if (label->kind == TYPE_PATTERN && type_pattern_covers(label->type, type))
                 return;
             if (type == &bool_type && label->type == type && label->kind == LITERAL) {
                 if (label->value) covers_true = true;
@@ -2573,6 +2667,8 @@ static void check_match(Parser *p, Expr *expr)
                 fail(p, label->token, "match pattern must have the subject's type");
             }
         }
+        if (arm->parameter && arm->input_type)
+            record_conversion(p, subject, arm->input_type);
         if (arm->parameter && arm->parameter->type.resolved)
             check_type(p, arm->parameter->name, arm->parameter->type.resolved,
                        arm->input_type ? arm->input_type : subject);
@@ -2606,6 +2702,8 @@ static bool check_files(Parser *p) {
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
+        for (TypeAlias *a = file->aliases; a; a = a->next)
+            check_package_name(p, a->name);
         for (Function *f = file->functions; f; f = f->next)
             check_package_name(p, f->name);
         for (Structure *s = file->structures; s; s = s->next)
@@ -2613,6 +2711,9 @@ static bool check_files(Parser *p) {
         for (Import *i = file->imports; i; i = i->next)
             check_package_name(p, i->name);
     }
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (TypeAlias *a = file->aliases; a; a = a->next)
+            resolve_alias(p, a);
     Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Structure *s = file->structures; s; s = s->next)
@@ -2622,6 +2723,8 @@ static bool check_files(Parser *p) {
             for (Member *m = f->parameters; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
                 check_writable_type(p, &m->type, m->writable);
+                if (m->writable && m->type.resolved->pointee)
+                    fail(p, m->name, "rebinding pointer parameters is not supported yet");
             }
             resolve_storage_type(p, &f->result);
         }
@@ -2663,6 +2766,17 @@ static bool check_files(Parser *p) {
                 common_scalar_type(p, e->token, e->operands.left, e->operands.right);
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
+            if (e->kind == NAME_REF && e->unrefined) {
+                infer_type(p, e->unrefined);
+                p->file = file;
+                record_conversion(p, e->unrefined->type, e->type);
+            }
+            if (e->kind == ADDRESS_OF) {
+                Expr *target = e->operands.right;
+                if (target->kind == NAME_REF && target->unrefined && target->type->alternatives &&
+                    target->unrefined->type != target->type)
+                    fail(p, e->token, "bind the narrowed variant to a local before taking its address");
+            }
             if (e->kind == MATCH)
                 check_match(p, e);
             if (e->kind == TYPE_TEST && !accepts_subject_pattern(e->operands.left->type, e->operands.right))

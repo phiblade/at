@@ -450,8 +450,9 @@ Members share storage. The programmer tracks which member can be read.
 
 ```text
 range Status: Ok; Missing
+type Reply = I64 | Status
 
-function reply(found: Bool) => I64 | Status:
+function reply(found: Bool) => Reply:
 	0 if found else Missing
 
 function exitCode(result: Status | I64) => I64:
@@ -460,6 +461,10 @@ function exitCode(result: Status | I64) => I64:
 		Ok: 0
 		Missing: 1
 ```
+
+A file-level `type Name = T` gives an existing type another name. The compiler accepts the same named types, pointers, and `|` alternatives used in function annotations. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
+
+In an `is` test or a `match` arm, a variant alias matches any of its alternatives. For example, `reply is Reply` accepts an integer or a `Status` ordinal and checks the ordinal against the range's keys. A matching arm can pass the tagged value to its lambda. To take the address of a narrowed variant with a different set of alternatives, bind the narrowed value to a local first.
 
 An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed range lookup has the same type as an explicit variant of its value types.
 

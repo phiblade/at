@@ -31,7 +31,7 @@ for step in steps:
 
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, sample - first + 1}
-encoded: I64 | EncodeError := trace.encode(..view)
+encoded: trace.EncodeResult := trace.encode(..view)
 code := encoded if encoded is I64 else -1
 newest: ~I64[] := samples
 sample = &newest[0]

@@ -76,8 +76,9 @@ static bool array_decays(const Expr *expr)
     return expr->type->element && destination && destination->pointee;
 }
 
+static void emit_expr(FILE *out, const Expr *expr);
 static void emit_value(FILE *out, const Expr *expr);
-static void emit_pattern(FILE *out, const Expr *subject, const Expr *label);
+static void emit_type_pattern(FILE *out, const Expr *subject, const Type *pattern);
 
 static void payload_name(FILE *out, const Type *type)
 {
@@ -97,6 +98,15 @@ static void emit_payload(FILE *out, const Type *type)
     }
 }
 
+static void begin_injection(FILE *out, const Type *to, const Type *member)
+{
+    fputc('(', out);
+    emit_type(out, to);
+    fprintf(out, "){.tag = %u, .data.", value_tag(member));
+    payload_name(out, member);
+    fputs(" = ", out);
+}
+
 /* Wrap one already type-checked expression, field, or narrowed match input. */
 static const char *begin_conversion(FILE *out, const Type *to, const Type *from)
 {
@@ -108,13 +118,25 @@ static const char *begin_conversion(FILE *out, const Type *to, const Type *from)
         fprintf(out, "at_convert_%zu_%zu(", from->variant_id, to->variant_id);
         return ")";
     }
-    Type *member = variant_member(to, from);
-    fputc('(', out);
-    emit_type(out, to);
-    fprintf(out, "){.tag = %u, .data.", value_tag(member));
-    payload_name(out, member);
-    fputs(" = ", out);
+    begin_injection(out, to, variant_member(to, from));
     return "}";
+}
+
+/* A successful type test preserves the active tag, including when a range
+   pattern admits only some of the keys of an ordinal. */
+static void emit_narrowed(FILE *out, const Expr *subject, Type *type)
+{
+    Type *source = subject->type;
+    if (!source->alternatives && type->alternatives) {
+        begin_injection(out, type, source);
+        emit_expr(out, subject);
+        fputc('}', out);
+    } else {
+        const char *end = begin_conversion(out, type, source);
+        emit_expr(out, subject);
+        if (source->alternatives) emit_payload(out, type);
+        fputs(end, out);
+    }
 }
 
 static void emit_expr(FILE *out, const Expr *expr)
@@ -138,17 +160,9 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TABLE_REF:
         fprintf(out, "at_table_%zu", expr->range->id);
         break;
-    case TYPE_TEST: {
-        Expr *subject = expr->operands.left, *pattern = expr->operands.right;
-        if (!subject->type->alternatives && !pattern->type->keys) {
-            fputs("((void)(", out);
-            emit_expr(out, subject);
-            fputs("), 1)", out);
-        } else {
-            emit_pattern(out, subject, pattern);
-        }
+    case TYPE_TEST:
+        emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    }
     case TYPE_PATTERN:
         abort(); /* A pattern is only emitted by its match. */
     case ITER_VALUE:
@@ -156,9 +170,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_payload(out, expr->type);
         break;
     case NAME_REF:
-        variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
-        if (expr->unrefined && expr->unrefined->type->alternatives)
-            emit_payload(out, expr->type);
+        if (expr->unrefined)
+            emit_narrowed(out, expr->unrefined, expr->type);
+        else
+            variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
         break;
     case CONDITIONAL:
     case MATCH:
@@ -362,30 +377,53 @@ static void emit_arm(Writer *w, const Body *arm, const Expr *choice)
     fputc('}', w->out);
 }
 
-static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
+static void emit_type_pattern(FILE *out, const Expr *subject, const Type *pattern)
 {
     bool tagged = subject->type->alternatives != NULL;
     fputc('(', out);
-    if (tagged) {
-        emit_expr(out, subject);
-        fprintf(out, ".tag == %u", value_tag(label->type));
-        if (label->kind != TYPE_PATTERN || label->type->keys) fputs(" && ", out);
-    }
-    if (label->kind == TYPE_PATTERN) {
-        if (label->type->keys) {
-            fprintf(out, "at_slot(at_table_%zu, ", label->type->keys->id);
-            emit_expr(out, subject);
-            if (tagged) emit_payload(out, label->type);
-            fputs(") != UINT64_MAX", out);
-        } else if (!tagged) {
-            fputc('1', out);
+    if (pattern->alternatives) {
+        bool first = true;
+        for (Alternative *a = pattern->alternatives; a; a = a->next) {
+            if (!type_pattern_overlaps(a->type, subject->type)) continue;
+            if (!first) fputs(" || ", out);
+            emit_type_pattern(out, subject, a->type);
+            first = false;
         }
     } else {
-        emit_expr(out, subject);
-        if (tagged) emit_payload(out, label->type);
-        fputs(" == ", out);
-        emit_expr(out, label);
+        if (tagged) {
+            emit_expr(out, subject);
+            fprintf(out, ".tag == %u", value_tag(pattern));
+            if (pattern->keys) fputs(" && ", out);
+        }
+        if (pattern->keys) {
+            fprintf(out, "at_slot(at_table_%zu, ", pattern->keys->id);
+            emit_expr(out, subject);
+            if (tagged) emit_payload(out, pattern);
+            fputs(") != UINT64_MAX", out);
+        } else if (!tagged) {
+            fputs("(void)(", out);
+            emit_expr(out, subject);
+            fputs("), 1", out);
+        }
     }
+    fputc(')', out);
+}
+
+static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
+{
+    if (label->kind == TYPE_PATTERN) {
+        emit_type_pattern(out, subject, label->type);
+        return;
+    }
+    fputc('(', out);
+    if (subject->type->alternatives) {
+        emit_expr(out, subject);
+        fprintf(out, ".tag == %u && ", value_tag(label->type));
+    }
+    emit_expr(out, subject);
+    if (subject->type->alternatives) emit_payload(out, label->type);
+    fputs(" == ", out);
+    emit_expr(out, label);
     fputc(')', out);
 }
 
@@ -433,9 +471,7 @@ static void emit_match(Writer *w, Expr *expr)
             fputs(" = ", out);
             Type *input = arm->input_type ? arm->input_type : match->subject->type;
             const char *end = begin_conversion(out, param->type.resolved, input);
-            emit_expr(out, match->subject);
-            if (match->subject->type->alternatives && arm->input_type)
-                emit_payload(out, arm->input_type);
+            emit_narrowed(out, match->subject, input);
             fputs(end, out);
             fputs(";\n", out);
         }
@@ -562,8 +598,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
         emit_conditional(w, expr);
     } else if (expr->kind == TYPE_TEST) {
         Expr *subject = expr->operands.left;
-        /* A range pattern can read both the tag and the ordinal payload. */
-        if (subject->type->alternatives && expr->operands.right->type->keys)
+        Type *pattern = expr->operands.right->type;
+        if (pattern->alternatives || (subject->type->alternatives && pattern->keys))
             emit_temporary(w, subject, false);
         else
             emit_inputs(w, subject);
@@ -827,6 +863,8 @@ static void emit_variant_conversion(FILE *out, const VariantConversion *c)
     fputs(" v) {\n    switch (v.tag) {\n", out);
     bool ordinal = false;
     for (Alternative *a = c->from->alternatives; a; a = a->next) {
+        /* A narrowed conversion is called only after the tag test succeeds. */
+        if (!type_pattern_overlaps(a->type, c->to)) continue;
         if (is_ordinal(a->type)) {
             if (ordinal) continue;
             ordinal = true;

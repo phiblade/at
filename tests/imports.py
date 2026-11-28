@@ -98,7 +98,7 @@ with TemporaryDirectory() as temp:
     geo.write_text("import missing\n")
     build(error="src/geometry.at:1:8: error: could not load imported file")
     geo.write_text("4 + 1\n")
-    build(error="src/geometry.at:1:1: error: imported files currently support functions, structs and imports only")
+    build(error="src/geometry.at:1:1: error: expected a declaration or import in an imported file")
     geo.write_bytes(b"function x():\n  1\0\n")
     build(error="src/geometry.at:2:4: error: unexpected NUL byte")
 

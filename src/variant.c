@@ -26,6 +26,37 @@ bool variant_contains(const Type *variant, const Type *value)
     return false;
 }
 
+/* Type patterns use tag identity and ordinal membership. A variant pattern
+   accepts any of its alternatives without applying assignment conversions. */
+bool type_pattern_covers(const Type *pattern, const Type *type)
+{
+    return admits(pattern, type) || variant_contains(pattern, type);
+}
+
+bool type_pattern_overlaps(const Type *pattern, const Type *subject)
+{
+    if (subject->alternatives) {
+        for (Alternative *a = subject->alternatives; a; a = a->next)
+            if (type_pattern_overlaps(pattern, a->type)) return true;
+        return false;
+    }
+    if (pattern->alternatives) {
+        for (Alternative *a = pattern->alternatives; a; a = a->next)
+            if (type_pattern_overlaps(a->type, subject)) return true;
+        return false;
+    }
+    return admits(pattern, subject) || (is_ordinal(pattern) && is_ordinal(subject));
+}
+
+bool type_pattern_covers_key(const Type *pattern, int64_t key)
+{
+    if (is_ordinal(pattern))
+        return !pattern->keys || range_slot(pattern->keys, key, NULL);
+    for (Alternative *a = pattern->alternatives; a; a = a->next)
+        if (type_pattern_covers_key(a->type, key)) return true;
+    return false;
+}
+
 Type *variant_member(const Type *variant, const Type *value)
 {
     Type *same_tag = NULL, *widened = NULL;

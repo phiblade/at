@@ -70,9 +70,10 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         const Type *tested = expr->operands.right->type;
         if (!subject->type_known || subject->type->alternatives)
             return false;
-        if ((require_constant || tested->keys) && !fold_integer(subject, &left, require_constant))
+        bool check_key = is_ordinal(subject->type) && !type_pattern_covers(tested, subject->type);
+        if ((require_constant || check_key) && !fold_integer(subject, &left, require_constant))
             return false;
-        *value = !tested->keys || range_slot(tested->keys, left, NULL);
+        *value = check_key ? type_pattern_covers_key(tested, left) : type_pattern_covers(tested, subject->type);
         return true;
     }
     case COMPARE: case ARITHMETIC:

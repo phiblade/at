@@ -2,6 +2,8 @@ range EncodeError:
 	InvalidInput
 	InvalidReading
 
+type EncodeResult = I64 | EncodeError
+
 struct Samples:
 	data: @I64
 	count: I64
@@ -24,7 +26,7 @@ function encode(samples: @I64, count: I64):
 			0: code
 			_: InvalidReading
 
-function invalidInput(result: EncodeError | I64) => Bool:
+function invalidInput(result: EncodeResult) => Bool:
 	result is EncodeError and result == InvalidInput
 
 # The least significant pair is the most recent sample. Count preserves leading zeros.

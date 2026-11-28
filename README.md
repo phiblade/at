@@ -97,7 +97,9 @@ A `|` annotation lists the types a value can hold. It works on locals, function 
 ```text
 range Foo from 0 to 10 by 2: Bar; Baz
 
-function isBaz(value: ordinal | I64) => Bool:
+type KeyOrNumber = ordinal | I64
+
+function isBaz(value: KeyOrNumber) => Bool:
 	match value:
 		Baz: true
 		_: false
@@ -105,11 +107,11 @@ function isBaz(value: ordinal | I64) => Bool:
 function keyOrNumber(asKey: Bool):
 	Baz if asKey else Baz + 0
 
-v: ordinal | I64 := keyOrNumber(true)
+v: KeyOrNumber := keyOrNumber(true)
 42 if isBaz(v) and not isBaz(keyOrNumber(false))
 ```
 
-`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
+`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. The file-level alias `KeyOrNumber` names the annotation `ordinal | I64`. In another file, qualify an alias with its import name, as in `trace.EncodeResult`. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
 
 Use `is` to test one alternative. On a matching path the compiler lets you read a local or parameter of that type directly when its binding is read-only.
 
