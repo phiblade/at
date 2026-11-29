@@ -9,17 +9,17 @@ From the repository root, run the package builder against the demo's [at.yml](at
 ```sh
 cd examples/point-demo
 ../../build/at-build
-./build/point-demo
+./bin/main
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-The manifest selects `src/main.at` and names the output `build/point-demo`. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build, run `./build/at examples/point-demo/src/main.at -o build/point-demo` from the repository root.
+The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/at src/main.at -o bin/main`.
 
 ## Where to look
 
 | What to try | Source |
 | --- | --- |
-| Follow the homeward leg from the starting position to the origin. Its `ends: geo.Point@[2]` field stores two addresses inline, and `ends[0]` supplies the first point to the distance function. | [main.at](src/main.at) |
+| Follow the outbound and homeward legs in `Route.legs`, a two-dimensional array of point addresses. Each row holds a departure and an arrival. `route.legs[0][1]` selects the outbound arrival, and `route.legs[1]` selects the homeward pair. | [main.at](src/main.at) |
 | The geometry module publishes selected types, functions, and the scale factor `milesPerBlock`. Its defining module initializes the scale before the route runs. The entry file imports the namespace as `geo` and `measure` by name. The `offset` lambda matches `Rune` map arrows and returns a `geo.Offset` for each step. The second call spells ↑ as `c"\u{2191}"`. Compare the live position with its by-value snapshot. | [main.at](src/main.at), [index.at](src/geometry/index.at) |
 | Advance with `sample += 1` and store each distance with `sample@ = measure(...)`. The difference `sample - first` counts steps between slots. Redirect `sample` to the decoded buffer, compare the starting addresses, and walk the copy backward from one past its end. `trace.previous(&reverse)` updates the caller’s pointer through `I64~@@` and reads the sample with `cursor@@`. | [main.at](src/main.at) |
 | Compare readings through `I64@` references. The byte `verified` tracks the forward and reverse comparisons separately. `forwardOK << 1` selects the next flag bit. A mismatch clears its bit with `&= !mask`. Both bits must be set for the trace to pass. | [main.at](src/main.at) |

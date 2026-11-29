@@ -52,12 +52,12 @@ echo $?    # 25
 
 ## Build a local package
 
-Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at` and writes `build/<name>`. The point demo has a working manifest. From the repository root, run
+Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
 
 ```sh
 cd examples/point-demo
 ../../build/at-build
-./build/point-demo
+./bin/main
 ```
 
 A package can depend on another local package by naming the directory containing its manifest. Paths are relative to the manifest that declares them. The source directory defaults to `src`.
@@ -295,9 +295,18 @@ This program exits with `42`. The loop visits elements in index order. Each iter
 
 Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
-One-dimensional arrays store their elements inline, including numbers, structs, and pointers. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
+Fixed-size arrays store their elements inline, including numbers, structs, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
 
-Struct fields require an explicit length. Copying a struct copies its array elements. When those elements are pointers, the copies still point to the same objects.
+```text
+grid: ~I64[2][3] := [[1, 2, 3], [4, 5, 6]]
+grid[1][2] = 42
+row: I64@ := grid[1]
+row[2]  # 42
+```
+
+`I64[2][3]` stores two contiguous rows of three integers each, in C row-major order. Each index selects one dimension. A local annotation can omit the outer bound, as in `I64[][3]`. An unannotated rectangular literal infers all dimensions.
+
+Struct fields require an explicit length for every dimension. Copying a struct copies its array elements. When those elements are pointers, the copies still point to the same objects.
 
 ```text
 struct Pair:

@@ -127,10 +127,16 @@ typedef struct TypeAlias {
     struct TypeAlias *parent, *next;
 } TypeAlias;
 
+/* Innermost dimension first, so T[rows][cols] wraps T in cols, then rows. */
+typedef struct ArrayDimension {
+    struct Expr *length;
+    struct ArrayDimension *outer;
+} ArrayDimension;
+
 typedef struct Member {
     Token name;
     TypeRef type;
-    struct Expr *length; /* Explicit bound of an inline array field. */
+    ArrayDimension *dimensions;
     bool writable;
     struct Member *next;
 } Member;
@@ -257,8 +263,7 @@ typedef struct Statement {
     bool used;
     TypeRef type;
     bool reassigned;
-    bool array_annotation;
-    Expr *length;
+    ArrayDimension *dimensions;
     bool writable;
     bool integer_known, wide_integer_known, float_known;
     InitDependencies init;

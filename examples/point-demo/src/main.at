@@ -13,8 +13,8 @@ range Failure from 1 to 3:
 	RouteMismatch
 	TraceMismatch
 
-struct Leg:
-	ends: geo.Point@[2]
+struct Route:
+	legs: geo.Point@[2][2]
 
 origin: geo.Point := {}
 east: Int := 3
@@ -32,8 +32,10 @@ manhattan: geo.Metric := (dx: I64, dy: I64) =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
 	x + y
-homeward := Leg{[&start, &origin]}
-blocksToOrigin := measure(homeward.ends[0], homeward.ends[1], manhattan)
+# Each leg stores its departure and arrival points.
+route := Route{[[&origin, &start], [&start, &origin]]}
+homeward := route.legs[1]
+blocksToOrigin := measure(homeward[0], homeward[1], manhattan)
 expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
 # Each city block measures half a mile on this map.
 milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
@@ -45,7 +47,7 @@ samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~I64~@ := samples
 first: I64@ := sample
 metric: geo.Metric := geo.squaredLength
-sample@ = measure(&origin, &position, metric)
+sample@ = measure(route.legs[0][0], route.legs[0][1], metric)
 for step in steps:
 	geo.translate(&position, step)
 	sample += 1

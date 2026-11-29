@@ -101,6 +101,19 @@ with TemporaryDirectory() as tmp:
     run()
 
     build("""
+        import cstdio as io
+        matrix: U8[2][3] := [[1, 2, 3], [4, 5, 6]]
+        stream := io.fopen("matrix.bin", "wb")
+        if stream == 0: 1
+        else:
+            count := io.fwrite(matrix, 3, 2, stream)
+            closed := io.fclose(stream)
+            42 if count == 2 and closed == 0
+    """)
+    run()
+    assert (root / 'matrix.bin').read_bytes() == bytes(range(1, 7))
+
+    build("""
         import cstdio
         function erased(p: Void@ | Bool): p is Void@
         function specific(p: Void@ | I64@): p is I64@

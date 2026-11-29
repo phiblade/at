@@ -46,6 +46,36 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([root / "strict"]).returncode == 42
 
     check("""
+        function index(calls: ~I64@): @calls += 1
+        cols := 3
+        grid: ~I64[][cols] := [[1, 2, 3], [4, 5, 6]]
+        calls: ~I64 := -1
+        grid[index(&calls)][index(&calls)] += 40
+        row: ~I64@ := grid[1]
+        row[2] = 9
+        42 if calls == 1 and grid[0][1] == 42 and grid[1][2] == 9
+    """)
+    check("""
+        struct Board: cells: ~U8[2][3]
+        board: ~Board := {[[1, 2, 3], [4, 5, 6]]}
+        copy := board
+        board.cells[1][2] = 255
+        blank := Board{}
+        42 if copy.cells[1][2] == 6 and board.cells[1][2] == 255 and blank.cells[1][2] == 0
+    """)
+    check("""
+        function total():
+            blocks := [[[one(), 2], [3, 4]], [[5, 6], [7, 14]]]
+            sum: ~I64 := 0
+            for block in blocks:
+                for row in block:
+                    for value in row: sum += value
+            sum
+        function one(): 1
+        total()
+    """)
+
+    check("""
         n := 1
         i: ~I64 := 0
         numbers: I64[n + 2] := [
@@ -680,8 +710,19 @@ with TemporaryDirectory() as temp:
         ("function f(): 1\na: I64[if true: f(); 1] := [42]", "array length must be a compile-time integer"),
         ("a: I64[0] := []", "array length must be positive"),
         ("a := []", "zero-length arrays"),
-        ("a := [[1]]", "multidimensional arrays"),
-        ("a: I64[1][1] := [[2]]", "multidimensional arrays"),
+        ("a := [[1], [2, 3]]", "array rows must have the same length"),
+        ("a: I64[2][3] := [[1, 2], [3, 4, 5]]", "array length does not match"),
+        ("a: I64[2][3] := [[1, 2, 3]]", "array length does not match"),
+        ("a := [[1, 2], [3, 4]]; a[2][0]", "array index out of bounds"),
+        ("a := [[1, 2], [3, 4]]; a[1][2]", "array index out of bounds"),
+        ("a := [[42]]; a[0][0] = 1", "assignment requires writable storage"),
+        ("struct S: m: I64[2][0]", "array length must be positive"),
+        ("struct S: m: I64[2][]", "array fields require an explicit length"),
+        ("a: I64[2][] := [[1], [2]]", "inner array dimensions require an explicit length"),
+        ("n: ~I64 := 2; a: I64[1][n] := [[0, 0]]", "array length must be a compile-time integer"),
+        ("range R from 1 to 2: One\nstruct S: m: R[1][2]\ns := S{}", "requires an explicit initializer"),
+        ("a := [[1]]; p: I64@ := a", "expected pointer"),
+        ("function f() => I64@: a := [[1]]; a[0]", "local array storage"),
         ("a := [1, false]", "inferred array elements must have the same type"),
         ("a: Bool[] := [42]", "expected type 'Bool'"),
         ("b: U8 := -1", "outside U8 range"),

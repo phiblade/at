@@ -19,9 +19,9 @@ def build(project, error=None):
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     demo_copy = root / "point demo"
-    shutil.copytree(demo, demo_copy, ignore=shutil.ignore_patterns("build"))
+    shutil.copytree(demo, demo_copy, ignore=shutil.ignore_patterns("bin", "build"))
     build(demo_copy)
-    subprocess.run([demo_copy / "build/point-demo"], cwd=demo_copy, check=True, timeout=5)
+    subprocess.run([demo_copy / "bin/main"], cwd=demo_copy, check=True, timeout=5)
 
     def package(directory, manifest, sources):
         project = root / directory
@@ -50,7 +50,7 @@ with TemporaryDirectory() as tmp:
         "source tree/main.at": "import calc, shared.extra.two\ncalc.sum() + shared.one() + two()\n",
         "source tree/calc.at": "import right.amount as r\nfunction sum(): l.amount() + r()\n",
     })
-    binary = app / "build/total"
+    binary = app / "bin/main"
 
     def run_app(status):
         run = subprocess.run([binary], cwd=app, capture_output=True, timeout=5)
@@ -87,7 +87,7 @@ with TemporaryDirectory() as tmp:
         "math/src/index.at": "function answer(): 42\n",
     })
     build(nested)
-    assert subprocess.run([nested / "build/nested"], cwd=nested).returncode == 42
+    assert subprocess.run([nested / "bin/main"], cwd=nested).returncode == 42
     (nested / "group/math.at").write_text("function answer(): 1\n")
     build(nested, error="conflicts with package dependency")
 

@@ -93,6 +93,7 @@ typedef union {
     Statement statement;
     Function function;
     Member member;
+    ArrayDimension dimension;
     Structure structure;
     Import import;
     Scope scope;
@@ -857,21 +858,26 @@ static void follow_import(SourceFile **file, Token *name, bool qualified)
 
 static Loop *parse_loop(Parser *p, unsigned depth);
 
-/* The opening bracket has already been consumed. */
-static Expr *parse_array_length(Parser *p, unsigned depth)
+static ArrayDimension *parse_dimensions(Parser *p, unsigned depth, bool field)
 {
-    Expr *length = NULL;
-    newlines(p);
-    if (!accept(p, ']')) {
-        length = expression(p, 1, depth + 1);
+    ArrayDimension *dimensions = NULL;
+    while (accept(p, '[')) {
+        ArrayDimension *d = &allocate(p)->dimension;
+        d->outer = dimensions;
         newlines(p);
+        if (p->token.kind == ']') {
+            if (field) fail(p, p->token, "array fields require an explicit length for every dimension");
+            if (dimensions) fail(p, p->token, "inner array dimensions require an explicit length");
+        } else {
+            d->length = expression(p, 1, depth + 1);
+            newlines(p);
+        }
         expect(p, ']', "expected ']' after array length");
+        dimensions = d;
     }
-    if (p->token.kind == '@')
+    if (dimensions && p->token.kind == '@')
         fail(p, p->token, "pointers to whole arrays are not supported yet");
-    if (p->token.kind == '[')
-        fail(p, p->token, "multidimensional arrays are not supported yet");
-    return length;
+    return dimensions;
 }
 
 static bool starts_binding(Parser *p)
@@ -892,10 +898,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         s->name = take(p);
         if (accept(p, ':')) {
             s->type = parse_storage_type(p, &s->writable);
-            if (accept(p, '[')) {
-                s->array_annotation = true;
-                s->length = parse_array_length(p, depth);
-            }
+            s->dimensions = parse_dimensions(p, depth, false);
         }
         expect(p, TOK_BIND, "expected ':=' in binding");
     }
@@ -1129,11 +1132,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         Member *m = &allocate(p)->member;
         m->name = field;
         m->type = parse_storage_type(p, &m->writable);
-        if (accept(p, '[')) {
-            m->length = parse_array_length(p, 0);
-            if (!m->length)
-                fail(p, field, "array fields require an explicit length");
-        }
+        m->dimensions = parse_dimensions(p, 0, true);
         if (p->token.kind == '=')
             fail(p, p->token, "declared field defaults are not supported yet");
         *tail = m;
@@ -1860,7 +1859,7 @@ static Type *field_type(Parser *p, Structure *record, Member *field);
 
 static bool needs_initializer(const Type *type)
 {
-    if (type->element)
+    while (type->element)
         type = type->element;
     return (type->keys && !range_slot(type->keys, 0, NULL)) ||
            type->table || type->alternatives || (type->record && type->record->needs_initializer);
@@ -1946,7 +1945,7 @@ static void bind_storage(Expr *expr, Statement *s)
     s->used = true;
     if (s->type.resolved)
         expr->type = s->type.resolved;
-    if (!s->type.name.text || (s->array_annotation && !s->local_id) || unsized_array(s->type.resolved))
+    if (!s->type.name.text || (s->dimensions && !s->local_id) || unsized_array(s->type.resolved))
         expr->type_source = s->expr;
 }
 
@@ -2235,8 +2234,8 @@ static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
 {
     if (opaque_type(element))
         fail(p, where, "opaque types can only be used through pointers");
-    if (element->element)
-        fail(p, where, "multidimensional arrays are not supported yet");
+    if (element->element && element->depth >= MAX_DEPTH)
+        fail(p, where, "array type is too deeply nested");
     Type **arrays = &p->unit->program.arrays;
     for (Type *t = *arrays; t; t = t->next)
         if (t->element == element && t->length == length)
@@ -2262,6 +2261,16 @@ static int64_t resolve_array_length(Parser *p, const Scope *scope, Expr *expr)
     return length;
 }
 
+static Type *resolve_dimensions(Parser *p, const Scope *scope, Type *element,
+                                const ArrayDimension *dimensions, Token where)
+{
+    for (const ArrayDimension *d = dimensions; d; d = d->outer) {
+        int64_t length = d->length ? resolve_array_length(p, scope, d->length) : 0;
+        element = array_type(p, element, length, where);
+    }
+    return element;
+}
+
 /* A bound can mention another record before its layout is visited. */
 static Type *field_type(Parser *p, Structure *record, Member *field)
 {
@@ -2270,12 +2279,11 @@ static Type *field_type(Parser *p, Structure *record, Member *field)
         p->file = record->file;
         fail(p, field->name, "recursive array field length");
     }
-    if (field->length && !element->element) {
+    if (field->dimensions && !element->element) {
         SourceFile *file = p->file;
         p->file = record->file;
         field->type.resolved = NULL;
-        int64_t length = resolve_array_length(p, &(Scope){0}, field->length);
-        field->type.resolved = array_type(p, element, length, field->name);
+        field->type.resolved = resolve_dimensions(p, &(Scope){0}, element, field->dimensions, field->name);
         p->file = file;
     }
     return field->type.resolved;
@@ -3168,10 +3176,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         }
         if (!s->init.order)
             resolve_storage_type(p, &s->type);
-        if (s->array_annotation) {
-            int64_t length = s->length ? resolve_array_length(p, &scope, s->length) : 0;
-            s->type.resolved = array_type(p, s->type.resolved, length, s->name);
-        }
+        if (s->dimensions)
+            s->type.resolved = resolve_dimensions(p, &scope, s->type.resolved, s->dimensions, s->name);
         check_writable_type(p, &s->type, s->writable);
         bool yields = s->expr == result && use_result;
         s->expr->discarded = !s->name.text && !yields;
@@ -3880,7 +3886,7 @@ static bool check_files(Parser *p) {
         for (Structure *s = file->structures; s; s = s->next) {
             for (Member *m = s->fields; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
-                if (!m->length)
+                if (!m->dimensions)
                     check_writable_type(p, &m->type, m->writable);
             }
         }
@@ -4017,9 +4023,13 @@ static bool check_files(Parser *p) {
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
             if (e->kind == ARRAY_LITERAL && (!e->expected || e->expected->alternatives)) {
-                for (Expr *item = e->array.items; item; item = item->next_argument)
-                    if (item->type != e->type->element)
+                Type *element = e->type->element;
+                for (Expr *item = e->array.items; item; item = item->next_argument) {
+                    if (element->element && item->type->element && element->length != item->type->length)
+                        fail(p, item->token, "inferred array rows must have the same length");
+                    if (item->type != element)
                         fail(p, item->token, "inferred array elements must have the same type");
+                }
             }
             if (e->kind == CONDITIONAL) {
                 if (!e->discarded && !e->branch->no.first && !retains_condition(e) &&

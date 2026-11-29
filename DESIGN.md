@@ -626,7 +626,7 @@ There is no built-in array-length operation. sizeof(array) reports byte size, no
 
 An expected pointer type permits array-to-element-pointer decay. Other contexts retain array value semantics.
 
-Multidimensional arrays use C-style row-major layout:
+Multidimensional arrays use C-style row-major layout. The outermost dimension comes first.
 
 ```text
 grid: I64[2][3] := [
@@ -639,7 +639,7 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional arrays in locals and struct fields. A field requires an explicit length. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A struct copy includes its inline array storage. A call expecting `T@` can borrow an array of `T`, including an inline field. By-value array parameters and array returns are deferred.
+The compiler supports positive-length arrays in locals and struct fields. A local annotation may omit the outer bound. An unannotated rectangular literal infers the whole shape. A field requires an explicit length for every dimension. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A struct copy includes its inline array storage. A call expecting `T@` can borrow a row of `T` directly, including a row in a struct field. By-value array parameters and array returns are deferred.
 
 ## Pointers and cursors
 
@@ -818,7 +818,7 @@ For fast compilation, the intended front end parses each source file once per bu
 
 For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
 
-For a local package, `at-build` compiles its entry point into `build/<name>`. The separate executable uses LibYAML and shares the C11 compiler driver with `at`. Whether to combine the two commands remains open.
+For a local package, `at-build` compiles its entry point into `bin/main` under the package directory. The separate executable uses LibYAML and shares the C11 compiler driver with `at`. Whether to combine the two commands remains open.
 
 Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Both profiles use the same indexing rules and omit lifetime tracking.
 

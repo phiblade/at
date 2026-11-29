@@ -13,7 +13,6 @@
 typedef struct Project {
     AtPackage package;
     char *directory, *manifest, *source;
-    const char *name;
     yaml_document_t document;
     struct Project *next;
 } Project;
@@ -188,8 +187,8 @@ static void read_project(Projects *projects, Project *p)
     yaml_node_t *name = NULL, *source = NULL, *deps = NULL;
     fields(p, root, (Field[]){{"name", &name}, {"source", &source}, {"dependencies", &deps}, {0}});
     if (!name) error(p->manifest, 0, "missing package name");
-    p->name = scalar(p, name);
-    if (strchr(p->name, '/') || strcmp(p->name, ".") == 0 || strcmp(p->name, "..") == 0)
+    const char *package_name = scalar(p, name);
+    if (strchr(package_name, '/') || strcmp(package_name, ".") == 0 || strcmp(package_name, "..") == 0)
         error(p->manifest, name->start_mark.line + 1, "package name must be a single filename");
     p->source = directory_path(p->manifest, p->directory, source ? scalar(p, source) : "src");
     p->package.source_dir = p->source;
@@ -200,18 +199,16 @@ int main(int argc, char **argv)
 {
     if (argc != 1) {
         bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
-        fputs("Usage: at-build\nBuild the local at.yml project into build/<name>.\n", help ? stdout : stderr);
+        fputs("Usage: at-build\nBuild the local at.yml project into bin/main.\n", help ? stdout : stderr);
         return help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     Projects projects = {.tail = &projects.first};
     Project *app = project_at(&projects, directory_path("at.yml", ".", "."));
     for (Project *p = app; p; p = p->next) read_project(&projects, p);
     char *entry = join(app->source, "main.at");
-    char *output = join("build", app->name);
-    if (mkdir("build", 0777) < 0 && errno != EEXIST) error("build", 0, "%s", strerror(errno));
-    bool ok = build_program(entry, output, false, (LinkInputs){0}, (const char *[]){NULL}, &app->package);
+    if (mkdir("bin", 0777) < 0 && errno != EEXIST) error("bin", 0, "%s", strerror(errno));
+    bool ok = build_program(entry, "bin/main", false, (LinkInputs){0}, (const char *[]){NULL}, &app->package);
     free(entry);
-    free(output);
     while (projects.first) {
         Project *p = projects.first;
         projects.first = p->next;

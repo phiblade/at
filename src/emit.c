@@ -1204,6 +1204,12 @@ void emit_program(FILE *out, Program *program) {
             fputs(" { ", out);
             emit_type(out, layout->element);
             fprintf(out, " items[%" PRId64 "]; };\n", layout->length);
+            if (layout->element->element) {
+                /* Each inline row must have exactly the stride of its C array. */
+                size_t row = layout->element->array_id;
+                fprintf(out, "_Static_assert(sizeof(struct at_array_%zu) == sizeof(((struct at_array_%zu *)0)->items), "
+                             "\"array rows must be contiguous\");\n", row, row);
+            }
             continue;
         }
         if (layout->custom_layout) {
