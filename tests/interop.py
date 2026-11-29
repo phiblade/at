@@ -22,9 +22,9 @@ with TemporaryDirectory() as tmp:
             assert result.returncode == 0, result.stderr
         return result.stderr
 
-    def run(expected=42, stdin=b'', stdout=b''):
+    def run(expected=42, stdin=b'', stdout=b'', stderr=b''):
         result = subprocess.run([root / 'main'], cwd=root, input=stdin, capture_output=True, timeout=5)
-        assert (result.returncode, result.stdout) == (expected, stdout), result
+        assert (result.returncode, result.stdout, result.stderr) == (expected, stdout, stderr), result
 
     build("""
         import cstdlib
@@ -47,6 +47,27 @@ with TemporaryDirectory() as tmp:
         42 if first == 255 and last < 0
     """)
     run(stdin=b'\xff', stdout=b'\xff!')
+
+    (root / 'streams').mkdir()
+    (root / 'streams/index.at').write_text('import cstdio.stdin as input\n')
+    build(r"""
+        import cstdio as io, streams.input as source
+        function errors() => ~io.FILE@: io.stderr
+        out: ~io.FILE@ := io.stdout
+        byte := io.fgetc(source)
+        written := io.fputc(byte, out)
+        reported := io.fputs("diagnostic\n", errors())
+        42 if written == 255 and reported >= 0 and io.fflush(out) == 0
+    """, '--emit-c')
+    run(stdin=b'\xff', stdout=b'\xff', stderr=b'diagnostic\n')
+
+    # C11 permits stdout to expand to an expression, including a function call.
+    (root / 'streams.h').write_text('#include <stdio.h>\n'
+                                    'static FILE *output(void) { return stderr; }\n'
+                                    '#undef stdout\n#define stdout (output())\n')
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-include', 'streams.h',
+                    'main.c', '-o', 'main'], cwd=root, check=True)
+    run(stdin=b'\xff', stderr=b'\xffdiagnostic\n')
 
     build("""
         import cstdlib
@@ -126,6 +147,8 @@ with TemporaryDirectory() as tmp:
 
     for source, error in [
         ('type Stream', 'requires a C header binding module'),
+        ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
+        ('import cstdio.stdout as out\np := &out', 'address of a C header value'),
         ('import cstdio\nfunction bad(s: cstdio.FILE): 0', 'only be used through pointers'),
         ('import cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
         ('import cstdio\ntype F = () => cstdio.FILE', 'only be used through pointers'),
@@ -402,6 +425,9 @@ with TemporaryDirectory() as tmp:
     assert 'cstdio.at:1' in err, err
     (bindings / 'cstdio.at').write_text('type FILE\nfunction fopen(path: U8@, mode: CChar@) => ~FILE@\n')
     build('import fixtures.cstdio\n42', error='incompatible C binding for fopen')
+    (bindings / 'cstdio.at').write_text('stdout: CInt\n')
+    err = build('import fixtures.cstdio\n42', error='incompatible C binding for stdout')
+    assert 'cstdio.at:1' in err, err
 
     # Explicitly qualified binding files also get their native header checks.
     (bindings / 'cstdlib.at').write_text('function abs(value: CInt) => Bool\n')

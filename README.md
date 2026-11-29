@@ -19,7 +19,7 @@ Run setup once per checkout. For an existing build, use `meson configure build -
 
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
-The count-lines example uses C stdio to stream bytes from standard input and print the number of newline bytes, like `wc -l`. [Example source](examples/count-lines/main.at)
+The count-lines example counts newline bytes on standard input, like `wc -l`. It writes the count to standard output and reports read or write errors on standard error. [Example source](examples/count-lines/main.at)
 
 ```sh
 ./build/at examples/count-lines/main.at -o build/count-lines
@@ -641,6 +641,21 @@ first := readFirst("input.bin")
 ```
 
 The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its definition. A stream has type `~cstdio.FILE@` because libc updates its position and buffers even during reads. At lets you compare a handle with `0`, store it, pass it, and return it. Close each successfully opened stream once. After `fgetc` returns a negative result, `feof` and `ferror` distinguish end of file from a read error while the stream is still open.
+
+`cstdio.stdin`, `cstdio.stdout`, and `cstdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~cstdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
+
+```text
+import cstdio as io
+
+byte := io.fgetc(io.stdin)
+if byte != io.EOF:
+	0 if io.fputc(byte, io.stdout) >= 0 and io.fflush(io.stdout) == 0 else 1
+else:
+	if io.ferror(io.stdin) == 0: 0
+	else:
+		io.fputs("read error\n", io.stderr)
+		1
+```
 
 `fopen` accepts a NUL-terminated `CChar@` path and mode. A quoted literal in that context supplies the C string directly. Use `path: CChar@ := "input.bin"` to keep one for later, or `path: ~CChar[] := "input.bin"` for a writable copy. An unannotated string still has type `U8@`.
 

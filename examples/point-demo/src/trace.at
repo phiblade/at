@@ -92,7 +92,7 @@ function showSavedReadings(path: CChar@) => Bool:
 		line: ~lines.Line := {}
 		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
 		for i from 0 to line.length:
-			if ok: ok = cstdio.putchar(line.data[i]) >= 0
+			if ok: ok = cstdio.fputc(line.data[i], cstdio.stdout) >= 0
 		free(line.data)
 		closed := cstdio.fclose(file)
-		ok and closed == 0 and cstdio.putchar(b"\n") >= 0
+		ok and closed == 0 and cstdio.fputc(b"\n", cstdio.stdout) >= 0

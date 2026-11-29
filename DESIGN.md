@@ -335,6 +335,8 @@ The goal is generated At bindings for the public C runtime. The portable baselin
 
 A bodyless `type FILE` in `cstdio.at` names the typedef supplied by its C header. Such declarations are available in header binding modules and use the exact native name. An opaque type can be aliased and used behind pointers at any depth. Values, dereference, indexing, and pointer arithmetic on the opaque object require its layout and are rejected. The bundled stream functions take `~FILE@` and return libc’s ordinary status codes.
 
+A file-scope declaration such as `stdout: ~FILE@` in a C header binding module exposes a read-only header value. Each use reads the C expression of that name, which may be an object-like macro. The target C compiler checks its type against the At declaration. These bindings allocate no At storage and require no module initializer. `cstdio` exposes `stdin`, `stdout`, and `stderr` this way.
+
 `CInt` represents the target C compiler's signed `int`. In-range integer literals can take this type, `U8` and `Bool` widen to it, and it widens to `I64`. Its identity is distinct from `I64` in callable signatures and variants.
 
 Lambda expressions take typed parameters and use `=>` before their body. The body is either one inline expression or an indented sequence of statements starting on the next line. The indentation of the line where the parameter list opens sets the baseline. A binding can store a lambda value.

@@ -412,14 +412,19 @@ static Expr *conditional(Parser *p, Token header)
     return expr;
 }
 
-static Statement *append_statement(Parser *p, Body *body)
+static void link_statement(Body *body, Statement *s)
 {
-    Statement *s = &allocate(p)->statement;
     if (body->last)
         body->last->next = s;
     else
         body->first = s;
     body->last = s;
+}
+
+static Statement *append_statement(Parser *p, Body *body)
+{
+    Statement *s = &allocate(p)->statement;
+    link_statement(body, s);
     return s;
 }
 
@@ -862,6 +867,8 @@ static Statement *find_global(SourceFile *file, Token name)
 {
     for (Statement *s = file->bindings.first; s; s = s->next)
         if (same_name(s->name, name)) return s;
+    for (Statement *s = file->header_values.first; s; s = s->next)
+        if (same_name(s->name, name)) return s;
     return NULL;
 }
 
@@ -963,7 +970,36 @@ static bool starts_binding(Parser *p)
     return next == TOK_BIND || next == ':';
 }
 
+static bool ends_declaration(Token t)
+{
+    return t.kind == TOK_NEWLINE || t.kind == TOK_END || t.kind == ';';
+}
+
+static void parse_binding(Parser *p, Body *body, unsigned depth)
+{
+    Statement *s = &allocate(p)->statement;
+    s->name = take(p);
+    if (accept(p, ':')) {
+        s->type = parse_storage_type(p, &s->writable);
+        s->dimensions = parse_dimensions(p, depth, false);
+        if (body == &p->file->bindings && p->file->c_header && ends_declaration(p->token)) {
+            if (s->writable || s->dimensions)
+                fail(p, s->name, "a C header value requires a read-only binding of non-array type");
+            s->header_value = true;
+            link_statement(&p->file->header_values, s);
+            return;
+        }
+    }
+    expect(p, TOK_BIND, "expected ':=' in binding");
+    link_statement(body, s);
+    s->expr = parse_context_expression(p, depth, false);
+}
+
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
+    if (starts_binding(p)) {
+        parse_binding(p, body, depth);
+        return;
+    }
     Statement *s = append_statement(p, body);
     if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO || p->token.kind == TOK_FOR) {
         s->loop = parse_loop(p, depth + 1);
@@ -975,14 +1011,6 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         s->expr->raised.payload = parse_context_expression(p, depth + 1, false);
         include_child(p, s->expr, s->expr->raised.payload);
         return;
-    }
-    if (starts_binding(p)) {
-        s->name = take(p);
-        if (accept(p, ':')) {
-            s->type = parse_storage_type(p, &s->writable);
-            s->dimensions = parse_dimensions(p, depth, false);
-        }
-        expect(p, TOK_BIND, "expected ':=' in binding");
     }
     s->expr = parse_context_expression(p, depth, false);
 }
@@ -1626,7 +1654,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
                 tail = &error->next;
             } while (accept(p, ','));
         }
-        if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END || p->token.kind == ';') {
+        if (ends_declaration(p->token)) {
             if (f->errors) fail(p, name, "external C functions cannot declare throws");
             if (token_is(name, "main"))
                 fail(p, name, "external symbol 'main' is the executable entry point");
@@ -1797,7 +1825,7 @@ static void alias_definition(Parser *p)
     alias->file = p->file;
     alias->next = p->file->aliases;
     p->file->aliases = alias;
-    if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END || p->token.kind == ';') {
+    if (ends_declaration(p->token)) {
         if (!p->file->c_header)
             fail(p, name, "an opaque native type requires a C header binding module");
         alias->resolved = &allocate(p)->type;
@@ -2040,7 +2068,7 @@ static void function_reference(Parser *p, Expr *expr, Function *f)
 static void bind_storage(Expr *expr, Statement *s)
 {
     /* A qualified reference was parsed as FIELD and still holds its base. */
-    expr->kind = NAME_REF;
+    expr->kind = s->header_value ? HEADER_VALUE : NAME_REF;
     expr->binding = s;
     expr->unrefined = NULL;
     expr->tested = NULL;
@@ -2858,7 +2886,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
-    case TABLE_REF: case NUMERIC_CAST:
+    case TABLE_REF: case NUMERIC_CAST: case HEADER_VALUE:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
         if (is_float(expected))
@@ -3282,6 +3310,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == ADDRESS_OF) {
         Expr *target = expr->operands.right;
         Expr *base = storage_base(target);
+        if (base->kind == HEADER_VALUE)
+            fail(p, expr->token, "cannot take the address of a C header value");
         if (base->kind == INDEX && is_table(base->operands.left->type))
             fail(p, expr->token, "cannot take the address of a range lookup");
         if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
@@ -4287,6 +4317,10 @@ static bool check_files(Parser *p) {
         p->file = file;
         for (Statement *s = file->bindings.first; s; s = s->next)
             resolve_storage_type(p, &s->type);
+        for (Statement *s = file->header_values.first; s; s = s->next) {
+            check_package_name(p, s->name);
+            resolve_storage_type(p, &s->type);
+        }
         for (Structure *s = file->structures; s; s = s->next) {
             for (Member *m = s->fields; m; m = m->next) {
                 resolve_storage_type(p, &m->type);

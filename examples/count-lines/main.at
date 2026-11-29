@@ -2,8 +2,14 @@ import cstdio, text
 
 lines: ~I64 := 0
 do:
-	byte := cstdio.getchar()
+	byte := cstdio.fgetc(cstdio.stdin)
 	if byte == b"\n": lines += 1
-while byte >= 0
+while byte != cstdio.EOF
 
-0 if text.print("%d\n", [lines], 1) else 1
+if cstdio.ferror(cstdio.stdin) != 0:
+	cstdio.fputs("count-lines: read error\n", cstdio.stderr)
+	1
+else:
+	ok := text.print("%d\n", [lines], 1) and cstdio.fflush(cstdio.stdout) == 0
+	if not ok: cstdio.fputs("count-lines: write error\n", cstdio.stderr)
+	0 if ok else 1

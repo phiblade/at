@@ -161,7 +161,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF } ExprKind;
+               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -286,6 +286,7 @@ typedef struct Statement {
     bool used;
     TypeRef type;
     bool reassigned;
+    bool header_value; /* Read the expression supplied by a native header. */
     ArrayDimension *dimensions;
     bool writable;
     bool integer_known, wide_integer_known, float_known;
@@ -412,6 +413,7 @@ struct SourceFile {
     Import *imports;
     Import *last_import;
     Body bindings;
+    Body header_values; /* Declarations with no At storage or initializer. */
     SourceFile *next_init;
     struct ModuleVisit *visit;
     bool initializes; /* This module or a dependency runs startup code. */

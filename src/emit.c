@@ -308,6 +308,10 @@ static void emit_expr(FILE *out, const Expr *expr)
     case FUNCTION_REF:
         function_name(out, expr->function);
         break;
+    case HEADER_VALUE:
+        name(out, "(", expr->binding->name);
+        fputc(')', out);
+        break;
     case NAME_REF:
         if (expr->unrefined)
             emit_narrowed(out, expr->unrefined, expr->type);
@@ -1554,6 +1558,14 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         if (file->c_header) {
+            for (Statement *s = file->header_values.first; s; s = s->next) {
+                fprintf(out, "#line %zu\n_Static_assert(_Generic((", s->name.line);
+                name(out, "", s->name);
+                fputs("), ", out);
+                emit_type(out, s->type.resolved);
+                name(out, ": 1, default: 0), \"incompatible C binding for ", s->name);
+                fputs("\");\n", out);
+            }
             for (Function *f = file->functions; f; f = f->next) {
                 if (!is_external(f)) continue;
                 fprintf(out, "#line %zu\n_Static_assert(_Generic(&", f->name.line);
