@@ -373,7 +373,7 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 ## Exceptions and panics
 
-The C11 backend implements checked exceptions and panics on direct calls to named functions. Fallible callable types and replacement-type handler shorthand are planned.
+Direct calls and calls through function pointers support checked exceptions and panics. Replacement-type handler shorthand is planned.
 
 An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
 
@@ -381,7 +381,7 @@ A named function can list each allowed failure after `throws`. For example, `thr
 
 When the clause is omitted, the compiler infers the failures that escape the body, including from call arguments, handlers, and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
-A fallible callable type will spell out its allowed failures alongside its parameter and result types.
+A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract. If inferring a recursive function’s contract depends on a type test of that same contract, supply an explicit `throws` clause to resolve the cycle.
 
 ```text
 type Reader = (I64) => I64 throws ReadError
@@ -410,7 +410,7 @@ The optional final `*:` clause runs once on every exit from the call expression,
 
 ### C11 calling convention
 
-Fallible At functions return a pointer to the primary exception node. On success they write the result through an output parameter and return `NULL`. A direct At function with the signature of `Reader` above uses this C calling convention.
+Fallible At functions return a pointer to the primary exception node. On success they write the result through an output parameter and return `NULL`. Both a `Reader` callback and its target use this C calling convention.
 
 ```c
 typedef AtException *(*Reader)(int64_t input, int64_t *result);
@@ -878,6 +878,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct calls use a static pool and explicit propagation and recovery.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

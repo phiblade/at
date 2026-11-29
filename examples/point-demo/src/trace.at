@@ -13,6 +13,8 @@ struct Samples:
 struct MissingSample:
 	index: I64
 
+type SampleReader = (Samples) => I64@ throws MissingSample
+
 function sampleAt(view: Samples, index: I64) => I64@ throws MissingSample:
 	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 	&view.data[index]

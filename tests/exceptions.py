@@ -65,6 +65,149 @@ with TemporaryDirectory() as temp:
     build(mixed + "relay(0)!")
     run(1, "main.at:4: uncaught Issue")
 
+    # A callable contract is a set of (payload type, kind) pairs. The same
+    # callback can cross a module boundary, be returned, and live in a field.
+    build(mixed + dedent("""
+        type Reader = (I64) => I64 throws Issue!, Issue
+        struct Source: read: Reader
+        function select(flag: Bool): relay if flag else read
+        function use(s: Source, n: I64): s.read(n)!
+        r: Reader := select(false)
+        s := Source{r}
+        a := use(s, 0) !:
+            Issue: 20
+        b := select(true)(-1) !:
+            Issue: (e: Issue) => 20 - e.n
+        a + b + r(1)!
+    """))
+    run()
+    build("""
+        import ports
+        type Failure = ports.InvalidPort
+        type Reader = (I64) => I64 throws Failure
+        function readWith(f: Reader, n: I64): f(n)?
+        next: Reader := ports.relay
+        n := readWith(next, 70000) ?:
+            Failure: (e: Failure) => e.value - 69960
+        n + readWith(ports.read, 2)?
+    """)
+    run()
+
+    # Inferred effects travel through indirect recursion and a forward-returned
+    # lambda. The callee and its arguments are inside the cleanup boundary.
+    build("""
+        struct Fault: n: I64
+        type Reader = (I64) => I64 throws Fault
+        function repeat(n: I64) => I64:
+            again := repeat
+            if n > 0: again(n - 1)?
+            else: throw Fault{40}
+        function factory(): (n: I64) => repeat(n)?
+        function choose(calls: ~I64@) => Reader throws Fault!:
+            @calls += 1
+            if @calls > 1: panic Fault{1}
+            factory()
+        calls: ~I64 := 0
+        a := choose(&calls)!(2) ?:
+            Fault: (e: Fault) => e.n
+            *: calls += 1
+        function tryAgain(calls: ~I64@) => I64:
+            choose(calls)!(0) ?:
+                _: 0
+                *: @calls += 1
+        b := tryAgain(&calls) !:
+            Fault: 2
+        a + b if calls == 4
+    """)
+    run()
+
+    # Types that differ only in the failure set still have distinct variant tags.
+    build("""
+        import ports
+        type Reader = (I64) => I64 throws ports.InvalidPort
+        type Plain = (I64) => I64
+        function clean(x: I64): x
+        function choose(flag: Bool): ports.relay if flag else clean
+        function apply(flag: Bool):
+            f := choose(flag)
+            if f is Reader:
+                f(70000) ?:
+                    _: 40
+            else: f(2)
+        apply(true) + apply(false)
+    """)
+    run()
+
+    # The negative arm narrows an inferred variant after both functions acquire
+    # their contracts. Only the checked callback can contribute to run's contract.
+    build("""
+        struct Fault: n: I64
+        type Checked = (I64) => I64 throws Fault
+        type Panics = (I64) => I64 throws Fault!
+        function read(n: I64) => I64:
+            if n == 0: throw Fault{42}
+            n
+        function risky(n: I64) => I64:
+            if n == 0: panic Fault{1}
+            n
+        function pick(flag: Bool): read if flag else risky
+        function run(flag: Bool) => I64 throws Fault:
+            f := pick(flag)
+            if f is Panics: 0
+            else: f(0)?
+        function checked() => Checked: read
+        v := run(true) ?:
+            Fault: (e: Fault) => e.n
+        v if (read if true else checked()) == read
+    """)
+    run()
+
+    # A false type test can also select a callback with different parameters.
+    build("""
+        struct Fault: n: I64
+        type Reader = (I64) => I64 throws Fault
+        function read(n: I64) => I64:
+            if n < 0: throw Fault{n}
+            n
+        function switchOn(flag: Bool) => I64:
+            if flag: panic Fault{0}
+            42
+        function choose(flag: Bool): read if flag else switchOn
+        function apply(flag: Bool):
+            f := choose(flag)
+            if f is Reader: f(42)?
+            else: f(false)!
+        apply(false)!
+    """)
+    run()
+
+    # A type test can select the callback whose own contract is being inferred.
+    cyclic_test = dedent("""
+        struct Fault: n: I64
+        type Panics = (I64) => I64 throws Fault!
+        function fixed(n: I64) => I64 throws Fault!: panic Fault{n}
+        function probe(n: I64) => I64{contract}:
+            f := probe if n > 1 else fixed
+            if f is Panics: 42
+            else: f(0)!
+        probe(1)?
+    """)
+    build(cyclic_test.replace("{contract}", ""), error="recursive callback type test")
+    build(cyclic_test.replace("{contract}", " throws Fault"))
+    run()
+
+    # A read-only module callback can initialize another binding through an
+    # indirect call. The declared contract needs no pool slots.
+    (root / "startup.at").write_text(dedent("""
+        struct Error: n: I64
+        type Reader = () => I64 throws Error
+        function read() => I64 throws Error: 42
+        current: Reader := read
+        answer := current()?
+    """))
+    build("import startup\nstartup.answer", slots=0)
+    run()
+
     # A panic during argument evaluation skips even a matching checked handler.
     # Cleanup runs once, and the callee is never entered.
     for label in ["Issue", "_"]:
@@ -185,7 +328,9 @@ with TemporaryDirectory() as temp:
     run()
     build(recursive + "first(1)?", error="can panic requires '!'")
     build(recursive + "second(1)", error="can panic requires '!'")
-    build(recursive + "callback := first", error="function pointer")
+    build(recursive + "callback := first\ncallback(1) !:\n  Fault: 42")
+    run()
+    build(recursive + "callback := first\ncallback(1)?", error="can panic requires '!'")
     build(recursive + "function f() => I64 throws Fault: first(1)!", error="panic 'Fault'")
     build(recursive + "function f() => I64 throws Fault!: first(1)!", error="checked exception 'Fault'")
 
@@ -319,7 +464,13 @@ with TemporaryDirectory() as temp:
         (defs + "function forward(): bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
         (defs + "function forward(): throw Bad{2}", "declare a result type"),
         (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "recovery value"),
-        (defs + "f := bad", "function pointer"),
+        (defs + "type Plain = () => I64\nf: Plain := bad", "incompatible function signature"),
+        (defs + "type Reader = () => I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
+        (defs + "type Reader = () => I64 throws Bad, Bad", "duplicate exception type"),
+        (defs + "type Reader = () => I64 throws I64", "struct type"),
+        (defs + "type Reader = () => I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
+        (defs + "type Reader = () => I64 throws Bad\nfunction fine(): 42\nf: Reader := fine",
+         "incompatible function signature"),
         (defs + "42 ?:", "unexpected text"),
         (defs + "bad() ?:\n  I64: 0", "struct type"),
         (defs + "bad() ?:\n  Bad: 0\n  Bad: 1", "duplicate exception handler"),

@@ -195,6 +195,23 @@ with TemporaryDirectory() as tmp:
         42 if evaluate(&log) == 23 and log == 3
     """)
 
+    # The indirect exception ABI adds the result pointer after all spread
+    # fields. A handler supplies the same struct result on failure.
+    check("""
+        type Combine = (I64, I64) => Pair throws Empty
+        struct Empty: count: I64
+        struct Pair: x: I64; y: I64
+        function combine(x: I64, y: I64) => Pair:
+            if x == 0: throw Empty{y}
+            {x, y}
+        function apply(f: Combine, pair: Pair):
+            f(..pair) ?:
+                Empty: (e: Empty) => {0, e.count}
+        a := apply(combine, {40, 1})
+        b := apply(combine, {0, 2})
+        a.x + b.y
+    """)
+
     # A callback signature can mention the struct that stores it by value.
     check("""
         type Visit = (Item) => I64

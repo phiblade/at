@@ -1007,7 +1007,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         emit_inputs(w, expr->memory.operand);
     } else if (expr->kind == RAISE) {
         emit_raise(w, expr);
-    } else if (expr->kind == CALL && expr->call.target && expr->call.target->errors) {
+    } else if (expr->kind == CALL && expr->call.failure_suffix) {
         emit_protected(w, expr, expr->call.handlers ? &expr->call.handlers->cleanup : NULL);
     } else if (expr->kind == MATCH) {
         reserve_branch_arrays(w, expr);
@@ -1200,7 +1200,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
         }
         emit_inputs(w, s->expr);
         if (s->expr->kind == RAISE || (s->expr->kind == CALL && s->expr->discarded &&
-            s->expr->call.target && s->expr->call.target->errors)) continue;
+            s->expr->call.failure_suffix)) continue;
         if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH) && s->expr->discarded)
             continue;
         statement_line(w, s->expr->token);
@@ -1303,11 +1303,13 @@ static void emit_callable_types(FILE *out, const Program *program)
         emit_type(out, layout);
         fputs(";\n", out);
     }
+    if (program->exception_types) fputs("struct at_exception;\n", out);
     for (Type *t = program->callables; t; t = t->next) {
         fputs("typedef ", out);
-        emit_type(out, t->call_result);
+        if (t->errors) fputs("struct at_exception *", out);
+        else emit_type(out, t->call_result);
         fprintf(out, " (*at_callable_%zu)", t->callable_id);
-        parameters(out, t->parameters, false, NULL);
+        parameters(out, t->parameters, false, t->errors ? t->call_result : NULL);
         fputs(";\n", out);
     }
 }

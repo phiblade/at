@@ -29,6 +29,10 @@ typedef struct Type {
     Alternative *alternatives;
     struct Type *call_result; /* Non-null for a function pointer. */
     struct Member *parameters;
+    struct FailureSpec *errors; /* Checked and panic entries of a callable type. */
+    Function *contract_owner; /* Until this function's inferred failures settle. */
+    bool pending_contract;
+    struct Type *settled;
     size_t callable_id;
     size_t variant_id;
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
@@ -123,6 +127,7 @@ typedef struct TypeAlias {
     Type *resolved;
     bool callable;
     struct Member *parameters, *pending_parameter;
+    struct FailureSpec *errors, *pending_error;
     TypeRef *pending; /* Next dependency while resolving the declaration. */
     struct TypeAlias *parent, *next;
 } TypeAlias;
@@ -186,7 +191,7 @@ typedef struct Expr {
     bool module_init; /* Evaluated in the startup code, outside a function body. */
     bool unevaluated; /* Inside a sizeof operand. */
     bool discarded;
-    bool type_known;
+    bool type_known, pending_type_test;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
     bool writable;
@@ -221,7 +226,6 @@ typedef struct Expr {
             struct Match *handlers;
             struct Expr *arguments;
             struct FailureScope *failure_scope;
-            struct Expr *next_caller;
         } call;
         struct { struct Expr *left, *right; } operands;
     };
@@ -364,7 +368,7 @@ struct Function {
     Member *parameters;
     TypeRef result;
     FailureSpec *errors;
-    Expr *failure_callers;
+    struct FailureSite *failure_callers;
     Body body;
     struct Function *next;
     InitDependencies init;
@@ -372,8 +376,7 @@ struct Function {
     Function *next_init_check;
     bool address_taken;
     bool unevaluated_lambda;
-    bool can_panic;
-    bool explicit_throws;
+    bool explicit_throws, infers_failures, waiting_for_call;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }

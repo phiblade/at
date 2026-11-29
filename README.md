@@ -195,6 +195,15 @@ chosen := readPort(70000) ?:
 
 `readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Failures that escape from a handler or its cleanup also contribute. Writing an explicit clause makes the compiler report any escaping failure outside that list.
 
+A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its inferred contract.
+
+```text
+type Reader = (I64) => I64 throws InvalidPort
+function readWith(read: Reader, n: I64): read(n)?
+portNumber := readWith(readPort, 70000) ?:
+	InvalidPort: 8080
+```
+
 The same struct can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 
 ```text
