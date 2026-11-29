@@ -72,7 +72,7 @@ with TemporaryDirectory() as temp:
     for source, error in [
         ('x: U8[2] := "ab"', "array length does not match"),
         ('x: U8[4] := "ab"', "array length does not match"),
-        ('x: I64[] := "ab"', "requires U8 array elements"),
+        ('x: I64[] := "ab"', "requires U8 or CChar array elements"),
         ('x: U8[] := "ab"; x[0] = 9', "requires writable storage"),
         ('x := "ab"; x[0] = 9', "requires writable storage"),
         ('x: ~U8@ := "ab"', "writable pointer requires writable storage"),

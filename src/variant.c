@@ -57,8 +57,24 @@ bool type_pattern_covers_key(const Type *pattern, int64_t key)
     return false;
 }
 
+/* Prefer a typed pointer over Void@, then preserve the source's write access. */
+Type *variant_pointer(const Type *variant, const Type *element, PointerAccess access)
+{
+    Type *best = NULL;
+    for (Alternative *a = variant->alternatives; a; a = a->next) {
+        Type *t = a->type;
+        if (!accepts_pointee(t, element) || (t->pointer_access == WRITE_POINTER && access == READ_POINTER))
+            continue;
+        if (!best || (best->pointee != element && t->pointee == element) ||
+            (best->pointee == t->pointee && t->pointer_access == access))
+            best = t;
+    }
+    return best;
+}
+
 Type *variant_member(const Type *variant, const Type *value)
 {
+    if (value->pointee) return variant_pointer(variant, value->pointee, value->pointer_access);
     Type *same_tag = NULL, *widened = NULL;
     Type *fixed = NULL;
     bool ambiguous = false;
@@ -79,8 +95,6 @@ Type *variant_member(const Type *variant, const Type *value)
         else if (member == &c_double_type && value == &c_float_type)
             widened = member;
         else if (member == &c_int_type && !widened && (value == &u8_type || value == &bool_type))
-            widened = member;
-        else if (member->pointer_access == READ_POINTER && member->pointee == value->pointee)
             widened = member;
     }
     if (same_tag || widened) return same_tag ? same_tag : widened;

@@ -23,6 +23,7 @@ typedef struct Alternative {
 typedef struct Type {
     Token name;
     Structure *record;
+    struct TypeAlias *native_decl; /* Opaque typedef supplied by a native header. */
     RangeTable *keys;    /* Ordinals known to belong to this table. */
     RangeTable *table;   /* A range descriptor with a known shape. */
     Alternative *alternatives;
@@ -49,7 +50,13 @@ static inline bool unsized_array(const Type *type) {
 
 extern Type i64_type;
 extern Type bool_type;
-extern Type ordinal_type, range_type, u8_type, text_type;
+extern Type ordinal_type, range_type, u8_type, text_type, void_type;
+static inline bool opaque_type(const Type *t) {
+    return t && (t == &void_type || t->native_decl);
+}
+static inline bool accepts_pointee(const Type *pointer, const Type *element) {
+    return element && (pointer->pointee == element || pointer->pointee == &void_type);
+}
 enum NativeKind {
     N_CHAR, N_SCHAR, N_UCHAR, N_SHORT, N_USHORT, N_INT, N_UINT,
     N_LONG, N_ULONG, N_LLONG, N_ULLONG, N_SIZE, N_PTRDIFF,
@@ -207,6 +214,7 @@ struct RangeTable {
 
 bool range_slot(const RangeTable *table, int64_t key, size_t *slot);
 unsigned value_tag(const Type *type);
+Type *variant_pointer(const Type *variant, const Type *element, PointerAccess access);
 Type *variant_member(const Type *variant, const Type *value);
 bool variant_contains(const Type *variant, const Type *value);
 bool type_pattern_covers(const Type *pattern, const Type *type);

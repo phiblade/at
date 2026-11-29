@@ -239,7 +239,7 @@ A byte literal has type `U8` and must decode to exactly one byte. It accepts a l
 
 ## Strings
 
-String literals contain null-terminated UTF-8 bytes in static, read-only storage. Their default type is U8@ under the read-only defaults.
+String literals contain null-terminated UTF-8 bytes in static, read-only storage. Their default type is `U8@`. A `CChar@` context supplies a read-only C string. A `CChar[]` context copies the bytes and the terminator into an array of C characters.
 
 An expected array type instead creates an inline copy including the null terminator:
 
@@ -325,6 +325,8 @@ function add(a: I64, b: I64) => I64:
 A file-scope declaration may end at its explicit result type. For example, `function abs(value: CInt) => CInt` declares an external function whose linker name is `abs`. A colon commits the declaration to an At body. External functions use the same call and function-pointer syntax as functions defined in At.
 
 The binding module determines the native header. The first bundled modules are `cstdio.at` for `<stdio.h>` and `cstdlib.at` for `<stdlib.h>`. The target C compiler checks each bodyless declaration in those modules against the header. Ordinary At modules can declare functions supplied by native objects. The standalone driver accepts these through repeatable `--link-object FILE` arguments.
+
+A bodyless `type FILE` in `cstdio.at` names the typedef supplied by its C header. Such declarations are available in header binding modules and use the exact native name. An opaque type can be aliased and used behind pointers at any depth. Values, dereference, indexing, and pointer arithmetic on the opaque object require its layout and are rejected. The bundled stream functions take `~FILE@` and return libc’s ordinary status codes.
 
 `CInt` represents the target C compiler's signed `int`. In-range integer literals can take this type, `U8` and `Bool` widen to it, and it widens to `I64`. Its identity is distinct from `I64` in callable signatures and variants.
 
@@ -663,7 +665,7 @@ typed := PointPtr(raw)
 
 Alignment, layout, valid storage, and C access rules remain the programmer's responsibility. Casts cannot add write permissions.
 
-Void@ represents an opaque C object pointer. It has no dereferenceable value or known element stride. Any object pointer may convert to the corresponding opaque pointer while preserving permissions; converting back requires an explicit cast.
+`Void@` represents C’s `const void *`, and `~Void@` represents `void *`. Any object pointer or compatible array borrow can supply these types while preserving or dropping write permission. The conversion applies to the immediate pointee. Both types have no dereferenceable value or known element stride. Explicit conversion back to a typed pointer is planned.
 
 The design also permits taking a temporary's address. This form is planned. The temporary lives to the end of the enclosing block and follows At's read-only defaults.
 
@@ -818,7 +820,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 
 ## Open design questions
 
-- Opaque native types, C macros, and additional native type bindings.
+- C macros, additional native headers, and type bindings beyond the first opaque typedefs.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

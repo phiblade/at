@@ -14,6 +14,7 @@ Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
 Type range_type = {.name = {.text = "range", .length = 5}};
 Type u8_type = {.name = {.text = "U8", .length = 2}};
+Type void_type = {.name = {.text = "Void", .length = 4}};
 Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER, .depth = 1};
 
 typedef struct Scope {
@@ -634,6 +635,7 @@ static TypeRef parse_result_type(Parser *p)
 
 static Type *builtin_type(Token name)
 {
+    if (token_is(name, "Void")) return &void_type;
     if (token_is(name, "CBool")) return &bool_type;
     for (size_t i = 0; i < N_COUNT; ++i) {
         NativeType *n = &native_types[i];
@@ -1422,10 +1424,20 @@ static void alias_definition(Parser *p)
     Token name = expect(p, TOK_NAME, "expected a type alias name");
     if (builtin_type(name) || file_name_taken(p->file, name))
         fail(p, name, "type alias name already in use");
-    expect(p, '=', "expected '=' after type alias name");
     TypeAlias *alias = &allocate(p)->alias;
     alias->name = name;
     alias->file = p->file;
+    alias->next = p->file->aliases;
+    p->file->aliases = alias;
+    if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END || p->token.kind == ';') {
+        if (!p->file->c_header)
+            fail(p, name, "an opaque native type requires a C header binding module");
+        alias->resolved = &allocate(p)->type;
+        alias->resolved->name = name;
+        alias->resolved->native_decl = alias;
+        return;
+    }
+    expect(p, '=', "expected '=' after type alias name");
     if (accept(p, '(')) {
         alias->callable = true;
         Member **tail = &alias->parameters;
@@ -1443,8 +1455,6 @@ static void alias_definition(Parser *p)
     alias->target = parse_storage_type(p, NULL);
     alias->pending_parameter = alias->parameters;
     alias->pending = alias->parameters ? &alias->parameters->type : &alias->target;
-    alias->next = p->file->aliases;
-    p->file->aliases = alias;
 }
 
 static void parse_file(Parser *p)
@@ -1821,7 +1831,7 @@ static void add_declared_alternative(Parser *p, Alternative **list, Type *type, 
     add_alternative(p, list, type);
 }
 
-static void finish_storage_type(Parser *p, TypeRef *type)
+static void finish_storage_type(Parser *p, TypeRef *type, bool plain_alias)
 {
     Alternative *list = NULL;
     for (TypeRef *part = type; part; part = part->next) {
@@ -1829,6 +1839,8 @@ static void finish_storage_type(Parser *p, TypeRef *type)
             check_writable_type(p, part, layer->access == WRITE_POINTER);
             part->resolved = pointer_type(p, part->resolved, layer->access, part->name);
         }
+        if (opaque_type(part->resolved) && (!plain_alias || type->next))
+            fail(p, part->name, "opaque types can only be used through pointers");
         if (!type->next) continue;
         if (part->resolved->alternatives) {
             for (Alternative *a = part->resolved->alternatives; a; a = a->next)
@@ -1845,7 +1857,7 @@ static void resolve_storage_type(Parser *p, TypeRef *type)
 {
     for (TypeRef *part = type; part; part = part->next)
         resolve_type(p, part);
-    finish_storage_type(p, type);
+    finish_storage_type(p, type, false);
 }
 
 /* Parameter names and the mutability of a by-value parameter's local copy
@@ -1898,11 +1910,11 @@ static void resolve_alias(Parser *p, TypeAlias *root)
                 }
             }
         } else {
-            finish_storage_type(p, &a->target);
+            finish_storage_type(p, &a->target, !a->callable);
             a->resolved = a->target.resolved;
             if (a->callable) {
                 for (Member *m = a->parameters; m; m = m->next)
-                    finish_storage_type(p, &m->type);
+                    finish_storage_type(p, &m->type, false);
                 a->resolved = callable_type(p, a->parameters, a->resolved);
             }
             a = a->parent;
@@ -1912,6 +1924,8 @@ static void resolve_alias(Parser *p, TypeAlias *root)
 
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
 {
+    if (opaque_type(element))
+        fail(p, where, "opaque types can only be used through pointers");
     if (element->element)
         fail(p, where, "multidimensional arrays are not supported yet");
     if (element->pointee)
@@ -2113,9 +2127,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case TEXT_LITERAL:
         if (expected && expected->element) {
-            if (expected->element != &u8_type)
-                fail(p, expr->token, "a string literal requires U8 array elements");
-            expr->type = array_type(p, &u8_type, expr->array.length, expr->token);
+            if (expected->element != &u8_type && expected->element != &native_types[N_CHAR].type)
+                fail(p, expr->token, "a string literal requires U8 or CChar array elements");
+            expr->type = array_type(p, expected->element, expr->array.length, expr->token);
+        } else if (expected && expected->pointee == &native_types[N_CHAR].type) {
+            expr->type = pointer_type(p, expected->pointee, READ_POINTER, expr->token);
         }
         break;
     case TYPE_TEST: {
@@ -2198,6 +2214,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             element = expected->pointee;
             if (!element)
                 fail(p, expr->token, "expected a scalar or struct value, got an array literal");
+            if (element == &void_type) element = NULL; /* Infer the array before erasing its element type. */
         }
         for (Expr *item = first; item; item = item->next_argument)
             resolve(p, scope, item, element);
@@ -2565,6 +2582,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
         if (!type->pointee)
             fail(p, expr->token, "dereference requires a pointer");
+        if (opaque_type(type->pointee))
+            fail(p, expr->token, "cannot dereference or index a pointer to an opaque type");
         expr->writable = type->pointer_access == WRITE_POINTER;
         type = type->pointee;
     } else if ((expr->kind == CONDITIONAL || expr->kind == MATCH) && type->pointee &&
@@ -2902,8 +2921,8 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         return;
     }
     if (wanted->pointee) {
-        if (wanted->pointee == found->pointee) {
-            if (wanted->pointer_access == WRITE_POINTER)
+        if (accepts_pointee(wanted, found->pointee)) {
+            if (wanted->pointer_access == WRITE_POINTER && found->pointer_access != WRITE_POINTER)
                 fail(p, where, "writable pointer requires writable storage");
             return;
         }
@@ -2950,24 +2969,15 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
                     break;
                 }
         }
-        if (!member && (expr->type->element || is_zero_literal(expr))) {
-            Type *pointer = NULL;
+        if (!member && expr->type->element)
+            member = variant_pointer(wanted, expr->type->element, expr->writable ? WRITE_POINTER : READ_POINTER);
+        if (!member && is_zero_literal(expr)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next) {
-                Type *t = a->type;
-                if (!t->pointee && !t->call_result) continue;
-                if (expr->type->element) {
-                    if (t->pointee != expr->type->element ||
-                        (t->pointer_access == WRITE_POINTER && !expr->writable))
-                        continue;
-                    if (!pointer || t->pointer_access == WRITE_POINTER)
-                        pointer = t;
-                } else {
-                    if (pointer)
-                        fail(p, expr->token, "null matches several variant alternatives (give it a pointer type)");
-                    pointer = t;
-                }
+                if (!a->type->pointee && !a->type->call_result) continue;
+                if (member)
+                    fail(p, expr->token, "null matches several variant alternatives (give it a pointer type)");
+                member = a->type;
             }
-            member = pointer;
         }
         if (!member && (decimal_integer(expr) || expr->kind == REAL_LITERAL)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next) {
@@ -2992,7 +3002,7 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
     if (wanted->keys && is_ordinal(expr->type) && known_integer(expr, &key) &&
         range_slot(wanted->keys, key, NULL))
         return;
-    if (wanted->pointee && wanted->pointee == expr->type->element) {
+    if (accepts_pointee(wanted, expr->type->element)) {
         if (wanted->pointer_access == WRITE_POINTER && !expr->writable)
             fail(p, expr->token, "writable pointer requires writable storage");
         return;
@@ -3085,6 +3095,8 @@ static Type *arithmetic_type(Parser *p, const Expr *expr)
     }
     if (expr->token.kind != '+' && expr->token.kind != '-')
         fail(p, expr->token, "unexpected pointer value");
+    if (opaque_type(left->type->pointee) || opaque_type(right->type->pointee))
+        fail(p, expr->token, "pointer arithmetic requires a known element size");
     if (left->type->pointee && right->type->pointee) {
         if (expr->token.kind == '+')
             fail(p, expr->token, "cannot add two pointers");
@@ -3411,6 +3423,8 @@ static bool check_files(Parser *p) {
                             fail(p, e->token, "remainder requires integers");
                     } else if (!e->type->pointee)
                         check_type(p, e->token, e->type, &i64_type);
+                    else if (opaque_type(e->type->pointee))
+                        fail(p, e->token, "pointer arithmetic requires a known element size");
                     else if (*e->token.text != '+' && *e->token.text != '-')
                         fail(p, e->token, "pointer compound assignment requires '+=' or '-='");
                 } else if (!e->operands.right->expected)

@@ -488,3 +488,26 @@ at --link-object checksum.o
 ```
 
 Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.
+
+## Open a file with libc
+
+```text
+import cstdio
+
+function readFirst(path: CChar@) => CInt:
+	file := cstdio.fopen(path, "rb")
+	if file == 0: -1
+	else:
+		byte := cstdio.fgetc(file)
+		closed := cstdio.fclose(file)
+		byte if closed == 0 else -1
+
+first := readFirst("input.bin")
+0 if first >= 0 else 1
+```
+
+The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its definition. A stream has type `~cstdio.FILE@` because libc updates its position and buffers even during reads. At lets you compare a handle with `0`, store it, pass it, and return it. Close each successfully opened stream once. After `fgetc` returns a negative result, `feof` and `ferror` distinguish end of file from a read error while the stream is still open.
+
+`fopen` accepts a NUL-terminated `CChar@` path and mode. A quoted literal in that context supplies the C string directly. Use `path: CChar@ := "input.bin"` to keep one for later, or `path: ~CChar[] := "input.bin"` for a writable copy. An unannotated string still has type `U8@`.
+
+For binary I/O, `cstdio.fread(buffer, 1, count, file)` borrows writable storage through `~Void@`. `cstdio.fwrite(buffer, 1, count, file)` borrows readable storage through `Void@`. Both return the number of complete elements transferred as a `CSize`. With element size 1, this is a byte count. The caller supplies a count that fits the buffer.

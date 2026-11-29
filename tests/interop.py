@@ -23,7 +23,7 @@ with TemporaryDirectory() as tmp:
         return result.stderr
 
     def run(expected=42, stdin=b'', stdout=b''):
-        result = subprocess.run([root / 'main'], input=stdin, capture_output=True, timeout=5)
+        result = subprocess.run([root / 'main'], cwd=root, input=stdin, capture_output=True, timeout=5)
         assert (result.returncode, result.stdout) == (expected, stdout), result
 
     build("""
@@ -56,6 +56,79 @@ with TemporaryDirectory() as tmp:
     """)
     run()
     build("import cstdlib\nn: I64 := 42\ncstdlib.abs(n)", error="expected type 'CInt'")
+
+    # The host header supplies FILE. Exercise both the typed handle and C's
+    # counted, untyped buffers, including NUL and a byte distinct from EOF.
+    build(r"""
+        import cstdio as io
+        type Stream = io.FILE
+        type Close = (~Stream@) => CInt
+
+        function save(path: CChar@) => Bool:
+            out := io.fopen(path, "wb")
+            if out == 0: false
+            else:
+                n := io.fwrite("A\0", 1, 2, out)
+                byte := io.fputc(255, out)
+                closed := io.fclose(out)
+                n == 2 and byte == 255 and closed == 0
+
+        function load(stream: ~Stream@) => Bool:
+            data: ~U8[] := [0, 0, 0, 0]
+            n := io.fread(data, 1, 4, stream)
+            n == 3 and data[0] == b"A" and data[1] == 0 and data[2] == 255 and io.feof(stream) != 0 and io.ferror(stream) == 0
+
+        path: ~CChar[] := "猫.bin"
+        saved := save(path)
+        input := io.fopen(path, "rb")
+        ok := if input == 0: false
+        else:
+            first := io.fgetc(input)
+            close: Close := io.fclose
+            closed := close(input)
+            first == b"A" and closed == 0
+        again := io.fopen(path, "rb")
+        contents := if again == 0: false
+        else:
+            read := load(again)
+            closed := io.fclose(again)
+            read and closed == 0
+        42 if saved and ok and contents and io.fopen("missing", "rb") == 0
+    """, '--emit-c')
+    run()
+    assert (root / '猫.bin').read_bytes() == b'A\0\xff'
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-o', 'main'], cwd=root, check=True)
+    run()
+
+    build("""
+        import cstdio
+        function erased(p: Void@ | Bool): p is Void@
+        function specific(p: Void@ | I64@): p is I64@
+        stream := cstdio.tmpfile()
+        x := 42
+        tagOK := erased(&x) and specific(&x) and erased([1, 2]) and specific([1, 2])
+        42 if stream != 0 and cstdio.fclose(stream) == 0 and tagOK
+    """)
+    run()
+
+    for source, error in [
+        ('type Stream', 'requires a C header binding module'),
+        ('import cstdio\nfunction bad(s: cstdio.FILE): 0', 'only be used through pointers'),
+        ('import cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
+        ('import cstdio\ntype F = () => cstdio.FILE', 'only be used through pointers'),
+        ('import cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
+        ('import cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
+        ('import cstdio\ns := cstdio.tmpfile(); s[0]', 'cannot dereference or index'),
+        ('import cstdio\ns := cstdio.tmpfile(); s - s', 'requires a known element size'),
+        ('import cstdio\ns: ~cstdio.FILE~@ := 0; s += 1; 0', 'requires a known element size'),
+        ('import cstdio\nn: ~I64 := 1; cstdio.fclose(&n)', "expected pointer of type '~FILE@'"),
+        ('import cstdio\nfunction bad(s: cstdio.FILE@): cstdio.fgetc(s)', 'requires writable storage'),
+        ('import cstdio\nfunction bad(s: ~cstdio.FILE@): cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
+        ('import cstdio\nfunction bad(s: ~cstdio.FILE@): a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
+        ('import cstdio\nfunction bad(p: ~Void@): cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
+        ('function bad(p: Void@): @p', 'cannot dereference or index'),
+    ]:
+        build(source, error=error)
 
     (root / 'units.at').write_text('type Byte = U8\n')
     build("""
@@ -272,6 +345,13 @@ with TemporaryDirectory() as tmp:
         build('n: Float := 16777217\n42', error='cannot be represented exactly')
     build('function wrong(n: Int | CInt): 42', error='duplicate')
     build('x: c.Int := 42\nx', error='unknown import namespace')
+
+    # Even unused opaque declarations must name real typedefs in the header.
+    (root / 'cstdio.at').write_text('type MissingNativeType\n')
+    err = build('import cstdio\n42', error='MissingNativeType')
+    assert 'cstdio.at:1' in err, err
+    (root / 'cstdio.at').write_text('type FILE\nfunction fopen(path: U8@, mode: CChar@) => ~FILE@\n')
+    build('import cstdio\n42', error='incompatible C binding for fopen')
 
     # A local At module wins over the bundled one and gets the same header check.
     (root / 'cstdlib.at').write_text('function abs(value: CInt) => Bool\n')

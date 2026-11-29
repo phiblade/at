@@ -38,6 +38,11 @@ static void emit_type(FILE *out, const Type *type)
         if (read_only && type->pointee->pointee)
             fputs(" const", out);
         fputs(" *", out);
+    } else if (type->native_decl) {
+        fprintf(out, "at_native_%zu_", type->native_decl->file->id);
+        name(out, "", type->name);
+    } else if (type == &void_type) {
+        fputs("void", out);
     } else if (type->call_result) {
         fprintf(out, "at_callable_%zu", type->callable_id);
     } else if (type->element) {
@@ -238,7 +243,9 @@ static void emit_expr(FILE *out, const Expr *expr)
             emit_type(out, expr->type);
             fputs("){.items = ", out);
         } else {
-            fputs("((const uint8_t *)", out);
+            fputs("((", out);
+            emit_type(out, expr->type);
+            fputc(')', out);
         }
         emit_text(out, expr->token);
         fputc(expr->type->element ? '}' : ')', out);
@@ -1131,6 +1138,17 @@ void emit_program(FILE *out, Program *program) {
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"
               "    exit(EXIT_FAILURE);\n}\n", out);
     fputc('\n', out);
+    for (SourceFile *file = program->files; file; file = file->next) {
+        for (TypeAlias *a = file->aliases; a; a = a->next) {
+            if (a->resolved->native_decl != a) continue;
+            source_file(out, file->path);
+            fprintf(out, "#line %zu\n", a->name.line);
+            name(out, "typedef ", a->name);
+            fputc(' ', out);
+            emit_type(out, a->resolved);
+            fputs(";\n", out);
+        }
+    }
     emit_callable_types(out, program);
     for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
         if (layout->custom_layout) {

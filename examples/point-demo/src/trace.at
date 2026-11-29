@@ -1,3 +1,5 @@
+import cstdio
+
 range EncodeError:
 	InvalidInput
 	InvalidReading
@@ -56,3 +58,12 @@ function takeNewest(code: ~I64@) => I64:
 function checkDigit(code: I64) => I64:
 	higher := checkDigit(code / 10) if code >= 10
 	(code % 10 + higher) % 10
+
+# Preserve the first failing trace for inspection.
+function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
+	file: ~cstdio.FILE@ := cstdio.fopen(path, "wbx")
+	if file == 0: false
+	else:
+		written := cstdio.fwrite(data, 1, count, file)
+		closed := cstdio.fclose(file)
+		written == count and closed == 0

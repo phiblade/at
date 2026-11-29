@@ -100,5 +100,7 @@ for k in Failure:
 		RouteMismatch: blocksToOrigin != expectedBlocks or milesToOrigin != 3.5 or rise != 3 or not home
 		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
-if status != 0: text.print("route readings %s, failure %d\n", [readings, status], 2)
+if status != 0:
+	text.print("route readings %s, failure %d\n", [readings, status], 2)
+	if trace.saveReadings("route-failure.txt", readings, 8): text.write("saved route-failure.txt\n")
 status
