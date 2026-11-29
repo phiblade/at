@@ -371,11 +371,15 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 ## Exceptions and panics
 
-The C11 backend implements checked exceptions and panics on direct calls to named functions with explicit result types and `throws` contracts. Inferred contracts, fallible callable types, and replacement-type handler shorthand are planned.
+The C11 backend implements checked exceptions and panics on direct calls to named functions. Fallible callable types and replacement-type handler shorthand are planned.
 
 An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
 
-A named function lists each escaping failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same struct can escape either way. An omitted contract currently requires the function to handle every failure. Planned inference will collect the failures that escape its body. A fallible callable type will spell out the allowed failures alongside its parameter and result types.
+A named function can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same struct can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
+
+When the clause is omitted, the compiler infers the failures that escape the body, including from call arguments, handlers, and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
+
+A fallible callable type will spell out its allowed failures alongside its parameter and result types.
 
 ```text
 type Reader = (I64) => I64 throws ReadError

@@ -178,7 +178,7 @@ The parameter and result types must match the signature exactly, including point
 
 ## Propagate or handle exceptions and panics
 
-Declare an ordinary struct for the payload. A named function lists the failures that can escape after its result type. Use `?` to propagate a checked exception or `?:` to handle it.
+Declare an ordinary struct for the payload. A named function can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
 
 ```text
 struct InvalidPort: value: I64
@@ -187,20 +187,22 @@ function port(n: I64) => I64 throws InvalidPort:
 	if n < 1 or n > 65535: throw InvalidPort{n}
 	n
 
-function readPort(n: I64) => I64 throws InvalidPort: port(n)?
+function readPort(n: I64) => I64: port(n)?
 
 chosen := readPort(70000) ?:
 	InvalidPort: (err: InvalidPort) => 8080 if err.value > 65535 else 80
 ```
 
-The same struct can describe a broken invariant. Raise it with `panic` and declare it with a trailing `!`. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
+`readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Failures that escape from a handler or its cleanup also contribute. Writing an explicit clause makes the compiler report any escaping failure outside that list.
+
+The same struct can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 
 ```text
 function configuredPort(n: I64) => I64 throws InvalidPort!:
 	port(n) ?:
 		InvalidPort: (err: InvalidPort) => panic err
 
-function startPort(n: I64) => I64 throws InvalidPort!: configuredPort(n)!
+function startPort(n: I64) => I64: configuredPort(n)!
 
 configured := startPort(70000) !:
 	InvalidPort: 8080

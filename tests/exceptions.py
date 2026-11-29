@@ -32,11 +32,11 @@ with TemporaryDirectory() as temp:
         function read(x: I64) => I64 throws InvalidPort:
             if x > 65535: throw InvalidPort{x}
             x
-        function relay(x: I64) => I64 throws InvalidPort: read(x)?
+        function relay(x: I64): read(x)?
     """))
     build("""
         import ports
-        function readAgain(x: I64) => I64 throws ports.InvalidPort: ports.relay(x)?
+        function readAgain(x: I64): ports.relay(x)?
         function recovered(x: I64):
             readAgain(x) ?:
                 ports.InvalidPort: (e) => e.value
@@ -72,7 +72,7 @@ with TemporaryDirectory() as temp:
             function checked(n: I64, count: ~I64@) => I64 throws Issue:
                 @count += 100
                 n
-            function protected(count: ~I64@) => I64 throws Issue!:
+            function protected(count: ~I64@) => I64:
                 checked(read(-1)!, count) ?:
                     LABEL: 0
                     *: @count += 1
@@ -120,7 +120,7 @@ with TemporaryDirectory() as temp:
         struct Secondary: n: I64
         function first() => I64 throws Primary: throw Primary{41}
         function cleanup() => I64 throws Secondary: throw Secondary{2}
-        function both() => I64 throws Primary, Secondary:
+        function both() => I64:
             first() ?:
                 *: cleanup()?
     """)
@@ -166,6 +166,71 @@ with TemporaryDirectory() as temp:
             ports.InvalidPort: (err) => err.value - 69959
     """)
     run()
+
+    # Forward and mutually recursive calls carry both kinds of the same payload.
+    # Recovery consumes them, so the outer function still fits an ordinary callback.
+    recursive = dedent("""
+        struct Fault: n: I64
+        function recover(n: I64):
+            first(n) !:
+                Fault: (e: Fault) => 20 - e.n
+        function first(n: I64) => I64:
+            if n == 0: throw Fault{0}
+            second(n - 1)!
+        function second(n: I64) => I64:
+            if n < 0: panic Fault{n}
+            first(n)!
+    """)
+    build(recursive + "callback := recover\ncallback(3) + callback(-1)")
+    run()
+    build(recursive + "first(1)?", error="can panic requires '!'")
+    build(recursive + "second(1)", error="can panic requires '!'")
+    build(recursive + "callback := first", error="function pointer")
+    build(recursive + "function f() => I64 throws Fault: first(1)!", error="panic 'Fault'")
+    build(recursive + "function f() => I64 throws Fault!: first(1)!", error="checked exception 'Fault'")
+
+    # A recursive cycle without a source of failures keeps the plain C convention.
+    pure = dedent("""
+        function even(n: I64) => Bool: true if n == 0 else odd(n - 1)
+        function odd(n: I64) => Bool: false if n == 0 else even(n - 1)
+    """)
+    build(pure + "f := even\n42 if f(4)", slots=0)
+    run()
+    assert "struct at_exception" not in (root / "main.c").read_text()
+    build(pure + "even(4)?", error="requires a fallible function")
+
+    # The successful return type supplies context to a forward call's recovery.
+    build("""
+        struct Bad: n: I64
+        struct Count: n: I64
+        function count(n: I64):
+            fetch(n) ?:
+                Bad: (e: Bad) => {e.n}
+        function fetch(n: I64):
+            if n < 0: throw failure(n)
+            Count{n}
+        function failure(n: I64): Bad{-n}
+        count(-41).n + count(1).n
+    """)
+    run()
+
+    # A translated panic in a handler escapes in place of the checked exception.
+    # An unevaluated call still has a type, but adds no failures to its caller.
+    translated = dedent("""
+        import ports
+        function port(n: I64):
+            ports.relay(n) ?:
+                ports.InvalidPort: (e: ports.InvalidPort) => panic e
+        function size(): sizeof(port(70000))
+    """)
+    build(translated + dedent("""
+        n := port(70000) !:
+            ports.InvalidPort: 34
+        n + size()
+    """))
+    run()
+    build(translated + "port(0)?", error="can panic requires '!'")
+    build(translated + "size()?", error="requires a fallible function")
 
     build("""
         struct Issue: n: I64
@@ -248,10 +313,11 @@ with TemporaryDirectory() as temp:
         (mixed + "function f() => I64 throws Issue!: read(1)!", "checked exception 'Issue'"),
         (mixed + "function f() => I64 throws Issue!, Issue!: 42", "duplicate exception type"),
         (mixed + "function f() => I64: panic 5", "struct payload"),
-        ("function f() => I64: 42\nf()!", "declared throws contract"),
+        ("function f() => I64: 42\nf()!", "requires a fallible function"),
         (defs + "bad()", "requires '?'"),
-        (defs + "function forward(): bad()?", "declared in throws"),
-        (defs + "function forward(): throw Bad{2}", "declared in throws"),
+        (defs + "function forward(): bad()?\nforward()", "requires '?'"),
+        (defs + "function forward(): bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
+        (defs + "function forward(): throw Bad{2}", "declare a result type"),
         (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "recovery value"),
         (defs + "f := bad", "function pointer"),
         (defs + "42 ?:", "unexpected text"),

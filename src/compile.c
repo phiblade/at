@@ -143,6 +143,7 @@ typedef struct {
     InitDependencies *init;
     UnusedLocal *unused_locals;
     FailureScope *failures;
+    FailureSpec *pending_failures;
     bool header_expression;
     bool type_operand;
     bool unevaluated;
@@ -1615,13 +1616,13 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     if (accept(p, TOK_ARROW)) {
         f->result = parse_result_type(p);
         if (accept(p, TOK_THROWS)) {
+            f->explicit_throws = true;
             FailureSpec **tail = &f->errors;
             do {
                 newlines(p);
                 FailureSpec *error = *tail = &allocate(p)->failure_spec;
                 error->type = parse_single_type(p, NULL);
                 error->panic = accept(p, '!');
-                if (error->panic) f->can_panic = true;
                 tail = &error->next;
             } while (accept(p, ','));
         }
@@ -2027,7 +2028,6 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result);
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
-    if (f->errors) fail(p, expr->token, "fallible function pointer types are not supported yet");
     if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
@@ -2649,7 +2649,17 @@ static FailureScope *failure_scope(Parser *p, Function *function, Expr *protecte
     return scope;
 }
 
-static void check_failure(Parser *p, FailureScope *scope, Type *type, bool panic, Token where)
+/* Publish each (function, payload, kind) once, including the explicit promises.
+   Drain after all call sites are bound so recursive and forward edges are complete. */
+static void queue_failure(Parser *p, Function *owner, FailureSpec *error)
+{
+    if (error->panic) owner->can_panic = true;
+    error->owner = owner;
+    error->next_pending = p->pending_failures;
+    p->pending_failures = error;
+}
+
+static void record_failure(Parser *p, FailureScope *scope, Type *type, bool panic, Token where)
 {
     for (; scope; scope = scope->outer) {
         Expr *call = scope->protected_call;
@@ -2664,8 +2674,18 @@ static void check_failure(Parser *p, FailureScope *scope, Type *type, bool panic
                     return;
                 }
         } else {
-            for (FailureSpec *m = scope->function->errors; m; m = m->next)
+            Function *f = scope->function;
+            for (FailureSpec *m = f->errors; m; m = m->next)
                 if (m->type.resolved == type && m->panic == panic) return;
+            if (!f->explicit_throws) {
+                FailureSpec *error = &allocate(p)->failure_spec;
+                error->type.resolved = type;
+                error->panic = panic;
+                error->next = f->errors;
+                f->errors = error;
+                queue_failure(p, f, error);
+                return;
+            }
             char message[192];
             snprintf(message, sizeof message, "%s '%.*s' must be handled or declared in throws%s",
                      panic ? "panic" : "checked exception",
@@ -2677,7 +2697,33 @@ static void check_failure(Parser *p, FailureScope *scope, Type *type, bool panic
     /* An explicitly propagated failure at the program boundary is reported by main. */
 }
 
-static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Function *f)
+static void propagate_contracts(Parser *p)
+{
+    while (p->pending_failures) {
+        FailureSpec *error = p->pending_failures;
+        p->pending_failures = error->next_pending;
+        for (Expr *call = error->owner->failure_callers; call; call = call->call.next_caller) {
+            p->file = call->file;
+            if (error->panic && call->call.failure_suffix == '?')
+                fail(p, call->token, "call that can panic requires '!' or '!:'");
+            record_failure(p, call->call.failure_scope, error->type.resolved, error->panic, call->token);
+        }
+    }
+}
+
+static void check_call_contract(Parser *p, Expr *call)
+{
+    Function *f = call->call.target;
+    int suffix = call->call.failure_suffix;
+    if (suffix && !f->errors)
+        fail(p, call->token, "exception suffix requires a fallible function");
+    if (f->can_panic && suffix != '!' && (suffix || !call->unevaluated))
+        fail(p, call->token, "call that can panic requires '!' or '!:'");
+    if (f->errors && !suffix && !call->unevaluated)
+        fail(p, call->token, "checked call requires '?' or '?:', or use '!' to allow panics");
+}
+
+static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *result)
 {
     Match *handlers = call->call.handlers;
     for (MatchArm *arm = handlers->arms; arm; arm = arm->next) {
@@ -2709,7 +2755,7 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Function
         }
         if (!call->discarded && !body_result(&arm->body))
             fail(p, arm->token, "exception handler must end with a recovery value");
-        resolve_body(p, &arm->body, nested, f->result.resolved, !call->discarded);
+        resolve_body(p, &arm->body, nested, result, !call->discarded);
     }
     resolve_body(p, &handlers->cleanup, (Scope){.function = scope->function, .parent = scope}, NULL, false);
 }
@@ -3027,13 +3073,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Expr *callee = expr->call.callee;
         Type *cast_type = NULL;
         Function *f = named_function(p, scope, callee, &cast_type, NULL);
-        int suffix = expr->call.failure_suffix;
-        if (suffix && (!f || !f->errors))
-            fail(p, expr->token, "exception suffix requires a direct call with a declared throws contract");
-        if (f && f->can_panic && suffix != '!' && (suffix || !p->unevaluated))
-            fail(p, expr->token, "call that can panic requires '!' or '!:'");
-        if (f && f->errors && !suffix && !p->unevaluated)
-            fail(p, expr->token, "checked call requires '?' or '?:', or use '!' to allow panics");
+        if (expr->call.failure_suffix && !f)
+            fail(p, expr->token, "exception suffix requires a direct call to a fallible function");
         if (cast_type) {
             Expr *arg = expr->call.arguments;
             if (!integer_type(cast_type) && !is_float(cast_type))
@@ -3069,12 +3110,17 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         }
         FailureScope *outer = p->failures;
         if (expr->call.handlers) {
-            resolve_handlers(p, scope, expr, f);
+            if (f->result.resolved || expr->discarded)
+                resolve_handlers(p, scope, expr, f->result.resolved);
+            else
+                defer_inputs(p, expr, scope);
             p->failures = failure_scope(p, NULL, expr);
         }
-        if (f && !p->unevaluated)
-            for (FailureSpec *m = f->errors; m; m = m->next)
-                check_failure(p, p->failures, m->type.resolved, m->panic, expr->token);
+        if (expr->call.failure_suffix && !p->unevaluated) {
+            expr->call.failure_scope = p->failures;
+            expr->call.next_caller = f->failure_callers;
+            f->failure_callers = expr;
+        }
         resolve_arguments(p, scope, expr);
         p->failures = outer;
         break;
@@ -4264,6 +4310,7 @@ static bool check_files(Parser *p) {
                     if (prev->type.resolved == error && prev->panic == m->panic)
                         fail(p, m->type.name, "duplicate exception type");
                 register_exception(p, error);
+                queue_failure(p, f, m);
             }
         }
     }
@@ -4299,7 +4346,9 @@ static bool check_files(Parser *p) {
         p->unevaluated = e->unevaluated;
         infer_type(p, e->type_source);
         p->file = e->file;
-        if (e->kind == CALL) {
+        if (e->kind == CALL && e->call.target) {
+            resolve_handlers(p, input->scope, e, e->type_source->type);
+        } else if (e->kind == CALL) {
             checked_callable(p, e->call.callee);
             resolve_arguments(p, input->scope, e);
         } else {
@@ -4321,7 +4370,7 @@ static bool check_files(Parser *p) {
                 Type *error = e->raised.payload->type;
                 if (!error->record) fail(p, e->token, "exception requires a struct payload");
                 if (!e->unevaluated) {
-                    check_failure(p, e->raised.scope, error, e->token.kind == TOK_PANIC, e->token);
+                    record_failure(p, e->raised.scope, error, e->token.kind == TOK_PANIC, e->token);
                     register_exception(p, error);
                 }
             }
@@ -4443,15 +4492,22 @@ static bool check_files(Parser *p) {
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;
+            if (f->result.resolved == &never_type)
+                fail(p, f->name, "declare a result type when the function has no successful result to infer");
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
             if (carries_pointer(f->result.resolved))
                 check_pointer_escape(p, result, RETURN_VALUE, 0);
         }
     }
+    propagate_contracts(p);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Expr *e = file->checks; e; e = e->next_check) {
+            if (e->kind == FUNCTION_REF && e->function->errors)
+                fail(p, e->token, "fallible function pointer types are not supported yet");
+            if (e->kind == CALL && e->call.target)
+                check_call_contract(p, e);
             if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
                 Expr *base = storage_base(e->operands.left);
                 if (base->kind == NAME_REF && base->binding && base->binding->init.order)

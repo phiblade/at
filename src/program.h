@@ -145,6 +145,9 @@ typedef struct FailureSpec {
     TypeRef type;
     bool panic;
     struct FailureSpec *next;
+    /* Each new contract entry is propagated to its owner's direct callers once. */
+    Function *owner;
+    struct FailureSpec *next_pending;
 } FailureSpec;
 
 struct Structure {
@@ -217,6 +220,8 @@ typedef struct Expr {
             bool argument_panic_bypasses_handlers;
             struct Match *handlers;
             struct Expr *arguments;
+            struct FailureScope *failure_scope;
+            struct Expr *next_caller;
         } call;
         struct { struct Expr *left, *right; } operands;
     };
@@ -358,6 +363,7 @@ struct Function {
     Member *parameters;
     TypeRef result;
     FailureSpec *errors;
+    Expr *failure_callers;
     Body body;
     struct Function *next;
     InitDependencies init;
@@ -366,6 +372,7 @@ struct Function {
     bool address_taken;
     bool unevaluated_lambda;
     bool can_panic;
+    bool explicit_throws;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }
