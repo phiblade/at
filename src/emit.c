@@ -76,10 +76,10 @@ static void variable_name(FILE *out, size_t id, Token token)
     name(out, "", token);
 }
 
-static void parameters(FILE *out, Member *first, bool names)
+static void parameters(FILE *out, Member *first, bool names, Type *result_out)
 {
     fputc('(', out);
-    if (!first)
+    if (!first && !result_out)
         fputs("void", out);
     for (Member *p = first; p; p = p->next) {
         emit_type(out, p->type.resolved);
@@ -87,8 +87,12 @@ static void parameters(FILE *out, Member *first, bool names)
             fputc(' ', out);
             variable_name(out, 0, p->name);
         }
-        if (p->next)
+        if (p->next || result_out)
             fputs(", ", out);
+    }
+    if (result_out) {
+        emit_type(out, result_out);
+        fputs(" *at_result", out);
     }
     fputc(')', out);
 }
@@ -96,10 +100,11 @@ static void parameters(FILE *out, Member *first, bool names)
 static void signature(FILE *out, const Function *f)
 {
     fputs(is_external(f) ? "extern " : "static ", out);
-    emit_type(out, f->result.resolved);
+    if (f->errors) fputs("struct at_exception *", out);
+    else emit_type(out, f->result.resolved);
     fputc(' ', out);
     function_name(out, f);
-    parameters(out, f->parameters, true);
+    parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL);
 }
 
 static bool array_decays(const Expr *expr)
@@ -215,6 +220,25 @@ static void emit_shift(FILE *out, const Expr *expr, const Expr *left)
     fputs("))", out);
 }
 
+static void emit_call(FILE *out, const Expr *expr, size_t result)
+{
+    if (expr->call.target)
+        function_name(out, expr->call.target);
+    else
+        emit_expr(out, expr->call.callee);
+    fputc('(', out);
+    for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
+        emit_value(out, arg);
+        if (arg->next_argument)
+            fputs(", ", out);
+    }
+    if (result) {
+        if (expr->call.arguments) fputs(", ", out);
+        fprintf(out, "&at_tmp_%zu", result);
+    }
+    fputc(')', out);
+}
+
 static void emit_expr(FILE *out, const Expr *expr)
 {
     if (expr->temporary) {
@@ -275,7 +299,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case TYPE_PATTERN:
+    case RAISE: case TYPE_PATTERN:
         abort(); /* A pattern is only emitted by its match. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -400,17 +424,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc('}', out);
         break;
     case CALL:
-        if (expr->call.target)
-            function_name(out, expr->call.target);
-        else
-            emit_expr(out, expr->call.callee);
-        fputc('(', out);
-        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
-            emit_value(out, arg);
-            if (arg->next_argument)
-                fputs(", ", out);
-        }
-        fputc(')', out);
+        emit_call(out, expr, 0);
         break;
     }
 }
@@ -437,7 +451,14 @@ static void emit_value(FILE *out, const Expr *expr)
 }
 
 typedef struct {
+    size_t id;
+    bool used;
+} ErrorTarget;
+
+typedef struct {
     FILE *out;
+    ErrorTarget *on_failure;
+    bool fallible, entry, exceptions;
     size_t counter;
     unsigned indent;
 } Writer;
@@ -481,6 +502,7 @@ static void emit_body_result(Writer *w, const Body *arm, const Expr *choice)
     Expr *value = emit_statements(w, arm, result != 0);
     if (value) {
         emit_inputs(w, value);
+        if (value->kind == RAISE) return;
         statement_line(w, value->token);
         fprintf(w->out, "at_tmp_%zu = ", result);
         if (choice->type->alternatives)
@@ -613,7 +635,6 @@ static void emit_match(Writer *w, Expr *expr)
     --w->indent;
     indent_line(w);
     fputs("} while (0);\n", out);
-    emit_statements(w, &match->cleanup, false);
 }
 
 static void emit_conditional(Writer *w, Expr *expr)
@@ -744,6 +765,196 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
     }
 }
 
+static void emit_argument_inputs(Writer *w, Expr *expr)
+{
+    Expr *first;
+    if (expr->kind == CALL)
+        first = expr->call.arguments;
+    else if (expr->kind == CONSTRUCT)
+        first = expr->construct.items;
+    else
+        first = expr->array.items;
+    if (expr->kind == CALL && expr->call.spread_source) {
+        Expr *source = expr->call.spread_source;
+        if (!expr->call.target)
+            emit_temporary(w, expr->call.callee, may_write(source));
+        emit_access_inputs(w, source, false);
+        return;
+    }
+    Expr *last_write = NULL;
+    for (Expr *arg = first; arg; arg = arg->next_argument)
+        if (may_write(arg))
+            last_write = arg;
+    if (expr->kind == CALL && !expr->call.target)
+        emit_temporary(w, expr->call.callee, last_write != NULL);
+    for (Expr *arg = first; arg; arg = arg->next_argument) {
+        if (arg == last_write)
+            last_write = NULL;
+        if (array_decays(arg))
+            emit_access_inputs(w, arg, last_write != NULL);
+        else
+            emit_temporary(w, arg, last_write != NULL);
+    }
+}
+
+/* A destination is always in this C function. Crossing a function boundary
+   transfers the same node to the caller through an ordinary C return. */
+static void forward_failure(Writer *w, size_t error)
+{
+    FILE *out = w->out;
+    if (w->on_failure) {
+        w->on_failure->used = true;
+        fprintf(out, "{ at_err_%zu = at_err_%zu; goto at_fail_%zu; }\n",
+                w->on_failure->id, error, w->on_failure->id);
+    } else if (w->fallible) {
+        fprintf(out, "return at_err_%zu;\n", error);
+    } else if (w->entry) {
+        fprintf(out, "return at_uncaught(at_err_%zu);\n", error);
+    } else {
+        fputs("abort();\n", out); /* An exhaustive handler covers the declared contract. */
+    }
+}
+
+static ErrorTarget error_target(Writer *w)
+{
+    ErrorTarget target = {.id = ++w->counter};
+    indent_line(w);
+    fprintf(w->out, "struct at_exception *at_err_%zu = NULL;\n", target.id);
+    return target;
+}
+
+static void landing(FILE *out, ErrorTarget target)
+{
+    if (target.used) fprintf(out, "at_fail_%zu: ;\n", target.id);
+}
+
+static void emit_raise(Writer *w, Expr *expr)
+{
+    Expr *payload = expr->raised.payload;
+    emit_temporary(w, payload, true);
+    size_t id = ++w->counter;
+    statement_line(w, expr->token);
+    fprintf(w->out, "struct at_exception *at_err_%zu = at_raise(%u, \"", id, payload->type->tag);
+    name(w->out, "", payload->type->name);
+    fputs("\", __FILE__, __LINE__);\n", w->out);
+    indent_line(w);
+    fprintf(w->out, "at_err_%zu->data.e%u = ", id, payload->type->tag);
+    emit_expr(w->out, payload);
+    fputs(";\n", w->out);
+    indent_line(w);
+    forward_failure(w, id);
+}
+
+static void emit_checked_call(Writer *w, Expr *expr)
+{
+    FILE *out = w->out;
+    Match *handlers = expr->call.handlers;
+    size_t result = ++w->counter;
+    statement_line(w, expr->token);
+    emit_type(out, expr->type);
+    fprintf(out, " at_tmp_%zu;\n", result);
+    ErrorTarget *outer = w->on_failure;
+    ErrorTarget caught;
+    if (handlers) {
+        caught = error_target(w);
+        w->on_failure = &caught;
+    }
+    emit_argument_inputs(w, expr);
+    size_t err = ++w->counter;
+    statement_line(w, expr->token);
+    fprintf(out, "struct at_exception *at_err_%zu = ", err);
+    emit_call(out, expr, result);
+    fputs(";\n", out);
+    indent_line(w);
+    fprintf(out, "if (at_err_%zu) ", err);
+    forward_failure(w, err);
+    expr->temporary = result;
+    if (!handlers) return;
+
+    w->on_failure = outer;
+    indent_line(w);
+    fprintf(out, "goto at_done_%zu;\n", caught.id);
+    landing(out, caught);
+    indent_line(w);
+    fprintf(out, "switch (at_err_%zu->tag) {\n", caught.id);
+    bool wildcard = false;
+    for (MatchArm *arm = handlers->arms; arm; arm = arm->next) {
+        statement_line(w, arm->token);
+        if (arm->labels) {
+            fprintf(out, "case %u: {\n", arm->input_type->tag);
+        } else {
+            fputs("default: {\n", out);
+            wildcard = true;
+        }
+        ++w->indent;
+        if (arm->parameter && arm->parameter->used) {
+            indent_line(w);
+            emit_type(out, arm->input_type);
+            fputc(' ', out);
+            variable_name(out, arm->parameter->local_id, arm->parameter->name);
+            fprintf(out, " = at_err_%zu->data.e%u;\n", caught.id, arm->input_type->tag);
+        }
+        indent_line(w);
+        fprintf(out, "at_release(at_err_%zu);\n", caught.id);
+        Expr *value = emit_statements(w, &arm->body, !expr->discarded);
+        if (value) {
+            emit_inputs(w, value);
+            if (value->kind != RAISE) {
+                statement_line(w, value->token);
+                fprintf(out, "at_tmp_%zu = ", result);
+                emit_value(out, value);
+                fputs(";\n", out);
+            }
+        }
+        indent_line(w);
+        fputs("break;\n", out);
+        --w->indent;
+        indent_line(w);
+        fputs("}\n", out);
+    }
+    if (!wildcard) {
+        indent_line(w);
+        fputs("default: ", out);
+        forward_failure(w, caught.id);
+    }
+    indent_line(w);
+    fprintf(out, "}\nat_done_%zu: ;\n", caught.id);
+}
+
+/* A failure in the protected expression converges with success before cleanup.
+   Cleanup has its own destination so a second failure can be attached. */
+static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
+{
+    ErrorTarget *outer = w->on_failure;
+    ErrorTarget pending;
+    bool protect = cleanup && cleanup->first && w->exceptions;
+    if (protect) {
+        pending = error_target(w);
+        w->on_failure = &pending;
+    }
+    if (expr->kind == MATCH) emit_match(w, expr);
+    else emit_checked_call(w, expr);
+    w->on_failure = outer;
+    if (!cleanup || !cleanup->first) return;
+    if (!protect || !pending.used) {
+        if (protect) fprintf(w->out, "(void)at_err_%zu;\n", pending.id);
+        emit_statements(w, cleanup, false);
+        return;
+    }
+    landing(w->out, pending);
+    ErrorTarget secondary = error_target(w);
+    w->on_failure = &secondary;
+    emit_statements(w, cleanup, false);
+    w->on_failure = outer;
+    landing(w->out, secondary);
+    indent_line(w);
+    fprintf(w->out, "if (at_err_%zu) at_attach(&at_err_%zu, at_err_%zu);\n",
+            secondary.id, pending.id, secondary.id);
+    indent_line(w);
+    fprintf(w->out, "if (at_err_%zu) ", pending.id);
+    forward_failure(w, pending.id);
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
@@ -784,9 +995,13 @@ static void emit_inputs(Writer *w, Expr *expr) {
         expr->temporary = id;
     } else if (expr->kind == RELEASE) {
         emit_inputs(w, expr->memory.operand);
+    } else if (expr->kind == RAISE) {
+        emit_raise(w, expr);
+    } else if (expr->kind == CALL && expr->call.target && expr->call.target->errors) {
+        emit_protected(w, expr, expr->call.handlers ? &expr->call.handlers->cleanup : NULL);
     } else if (expr->kind == MATCH) {
         reserve_branch_arrays(w, expr);
-        emit_match(w, expr);
+        emit_protected(w, expr, &expr->match->cleanup);
     } else if (expr->kind == CONDITIONAL) {
         reserve_branch_arrays(w, expr);
         emit_conditional(w, expr);
@@ -815,34 +1030,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == FIELD || expr->kind == INDEX || expr->kind == DEREFERENCE) {
         emit_access_inputs(w, expr, false);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
-        Expr *first;
-        if (expr->kind == CALL)
-            first = expr->call.arguments;
-        else if (expr->kind == CONSTRUCT)
-            first = expr->construct.items;
-        else
-            first = expr->array.items;
-        if (expr->kind == CALL && expr->call.spread_source) {
-            Expr *source = expr->call.spread_source;
-            if (!expr->call.target)
-                emit_temporary(w, expr->call.callee, may_write(source));
-            emit_access_inputs(w, source, false);
-            return;
-        }
-        Expr *last_write = NULL;
-        for (Expr *arg = first; arg; arg = arg->next_argument)
-            if (may_write(arg))
-                last_write = arg;
-        if (expr->kind == CALL && !expr->call.target)
-            emit_temporary(w, expr->call.callee, last_write != NULL);
-        for (Expr *arg = first; arg; arg = arg->next_argument) {
-            if (arg == last_write)
-                last_write = NULL;
-            if (array_decays(arg))
-                emit_access_inputs(w, arg, last_write != NULL);
-            else
-                emit_temporary(w, arg, last_write != NULL);
-        }
+        emit_argument_inputs(w, expr);
     }
 }
 
@@ -1001,6 +1189,8 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         }
         emit_inputs(w, s->expr);
+        if (s->expr->kind == RAISE || (s->expr->kind == CALL && s->expr->discarded &&
+            s->expr->call.target && s->expr->call.target->errors)) continue;
         if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH) && s->expr->discarded)
             continue;
         statement_line(w, s->expr->token);
@@ -1031,16 +1221,20 @@ static void source_file(FILE *out, const char *path)
     fputs("\"\n", out);
 }
 
-static void emit_function(FILE *out, Function *f) {
+static void emit_function(FILE *out, Function *f, bool exceptions) {
     fprintf(out, "\n#line %zu\n", f->name.line);
     signature(out, f);
     fputs("\n{\n", out);
-    Writer w = {.out = out, .indent = 1};
+    Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions};
     Expr *result = emit_statements(&w, &f->body, true);
     emit_inputs(&w, result);
-    fprintf(out, "#line %zu\n    return ", result->token.line);
-    emit_value(out, result);
-    fputs(";\n}\n", out);
+    if (result->kind != RAISE) {
+        fprintf(out, "#line %zu\n    %s", result->token.line, f->errors ? "*at_result = " : "return ");
+        emit_value(out, result);
+        fputs(";\n", out);
+        if (f->errors) fputs("    return NULL;\n", out);
+    }
+    fputs("}\n", out);
 }
 
 static void emit_variant_layout(FILE *out, const Type *v)
@@ -1103,7 +1297,7 @@ static void emit_callable_types(FILE *out, const Program *program)
         fputs("typedef ", out);
         emit_type(out, t->call_result);
         fprintf(out, " (*at_callable_%zu)", t->callable_id);
-        parameters(out, t->parameters, false);
+        parameters(out, t->parameters, false, NULL);
         fputs(";\n", out);
     }
 }
@@ -1183,6 +1377,57 @@ static void emit_shift_count_check(FILE *out, const Expr *e)
     fputs(") * CHAR_BIT, \"shift count must be nonnegative and less than the left operand's width\");\n", out);
 }
 
+static void emit_exception_runtime(FILE *out, const Program *program)
+{
+    if (!program->exception_types) return;
+    fputs("struct at_exception {\n"
+          "    struct at_exception *next;\n"
+          "    unsigned tag;\n"
+          "    const char *file, *name;\n"
+          "    int line;\n"
+          "    union {\n", out);
+    for (Alternative *a = program->exception_types; a; a = a->next) {
+        fputs("        ", out);
+        emit_type(out, a->type);
+        fprintf(out, " e%u;\n", a->type->tag);
+    }
+    fputs("    } data;\n};\n"
+          "static inline int at_uncaught(const struct at_exception *e)\n"
+          "{\n    fprintf(stderr, \"%s:%d: uncaught %s\\n\", e->file, e->line, e->name);\n"
+          "    for (e = e->next; e; e = e->next)\n"
+          "        fprintf(stderr, \"%s:%d: cleanup also raised %s\\n\", e->file, e->line, e->name);\n"
+          "    return EXIT_FAILURE;\n}\n"
+          "static inline void at_attach(struct at_exception **head, struct at_exception *extra)\n"
+          "{\n    while (*head) head = &(*head)->next;\n    *head = extra;\n}\n", out);
+    if (!program->raises) {
+        /* All fallible functions in this translation unit return success. */
+        fputs("static inline void at_release(struct at_exception *e) { (void)e; }\n", out);
+        return;
+    }
+    fputs("#include <stdatomic.h>\n", out);
+    fprintf(out, "static struct at_exception at_slots[%zu];\n", program->exception_slots);
+    fputs("static size_t at_slots_used;\n"
+          "static struct at_exception *at_free_slot;\n"
+          "static atomic_flag at_slot_lock = ATOMIC_FLAG_INIT;\n"
+          "static inline void at_lock_slots(void)\n"
+          "{\n    while (atomic_flag_test_and_set_explicit(&at_slot_lock, memory_order_acquire)) { }\n}\n"
+          "static inline void at_unlock_slots(void)\n"
+          "{\n    atomic_flag_clear_explicit(&at_slot_lock, memory_order_release);\n}\n"
+          "static struct at_exception *at_raise(unsigned tag, const char *name, const char *file, int line)\n"
+          "{\n    at_lock_slots();\n    struct at_exception *e = at_free_slot;\n"
+          "    if (e) at_free_slot = e->next;\n"
+          "    else if (at_slots_used < sizeof at_slots / sizeof *at_slots) e = &at_slots[at_slots_used++];\n"
+          "    at_unlock_slots();\n"
+          "    if (!e) {\n        fprintf(stderr, \"%s:%d: exception pool exhausted raising %s\\n\", file, line, name);\n"
+          "        exit(EXIT_FAILURE);\n    }\n"
+          "    e->next = NULL;\n    e->tag = tag;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
+          "    return e;\n}\n"
+          "static inline void at_release(struct at_exception *e)\n"
+          "{\n    at_lock_slots();\n"
+          "    while (e) {\n        struct at_exception *next = e->next;\n"
+          "        e->next = at_free_slot;\n        at_free_slot = e;\n        e = next;\n    }\n    at_unlock_slots();\n}\n", out);
+}
+
 void emit_program(FILE *out, Program *program) {
     bool signed_shift_helper = false;
     for (SourceFile *file = program->files; file; file = file->next)
@@ -1218,7 +1463,7 @@ void emit_program(FILE *out, Program *program) {
                 "\"target %s does not fit I64\");\n", n->minimum, n->maximum, n->type.name.text);
     }
     unsigned headers = program->conversions || program->uses_alloc || program->uses_realloc || program->uses_free ? C_STDLIB : 0;
-    if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
+    if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         headers |= C_STDIO | C_STDLIB;
     for (SourceFile *file = program->files; file; file = file->next)
         headers |= file->c_header;
@@ -1287,6 +1532,7 @@ void emit_program(FILE *out, Program *program) {
         }
         fputs("};\n", out);
     }
+    emit_exception_runtime(out, program);
     for (VariantConversion *c = program->conversions; c; c = c->next)
         emit_variant_conversion(out, c);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
@@ -1308,7 +1554,7 @@ void emit_program(FILE *out, Program *program) {
                 fputs(", ", out);
                 emit_type(out, f->result.resolved);
                 fputs(" (*)", out);
-                parameters(out, f->parameters, false);
+                parameters(out, f->parameters, false, NULL);
                 name(out, ": 1, default: 0), \"incompatible C binding for ", f->name);
                 fputs("\");\n", out);
             }
@@ -1341,12 +1587,12 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
-            if (!is_external(f) && !f->unevaluated_lambda) emit_function(out, f);
+            if (!is_external(f) && !f->unevaluated_lambda) emit_function(out, f, program->exception_types != NULL);
     }
 
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
-    Writer w = {.out = out, .indent = 1};
+    Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL};
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         source_file(out, file->path);
         emit_statements(&w, &file->bindings, false);
@@ -1355,6 +1601,8 @@ void emit_program(FILE *out, Program *program) {
     Expr *entry = emit_statements(&w, &program->entry, true);
     if (!entry) {
         fputs("    return 0;\n", out);
+    } else if (entry->kind == RAISE) {
+        emit_inputs(&w, entry);
     } else if (program->runtime_exit_check) {
         emit_inputs(&w, entry);
         fprintf(out, "#line %zu\n    int64_t result = ", entry->token.line);

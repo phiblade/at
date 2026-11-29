@@ -25,6 +25,7 @@ test('function pointers', python, args: [files('tests/callables.py'), at])
 test('C interop', python, args: [files('tests/interop.py'), at])
 test('local arrays', python, args: [files('tests/arrays.py'), at])
 test('heap allocation and sizeof', python, args: [files('tests/memory.py'), at])
+test('checked exceptions', python, args: [files('tests/exceptions.py'), at])
 test('text and buffers', python, args: [files('tests/text.py'), at])
 
 test('point demo', python,

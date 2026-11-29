@@ -152,7 +152,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               ALLOCATE, REALLOCATE, RELEASE, SIZE_OF } ExprKind;
+               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -198,6 +198,7 @@ typedef struct Expr {
         RangeTable *range;
         RangeEntry *entry;
         TypeRef pattern;
+        struct { struct Expr *payload; struct FailureScope *scope; } raised;
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
@@ -206,6 +207,8 @@ typedef struct Expr {
             Token spread;
             struct Expr *spread_source; /* Shared base of the checked field arguments. */
             Function *target;
+            bool checked;
+            struct Match *handlers;
             struct Expr *arguments;
         } call;
         struct { struct Expr *left, *right; } operands;
@@ -318,7 +321,8 @@ typedef struct MatchArm {
     Token token;
     Expr *labels; /* NULL for the wildcard. */
     Expr *guard;
-    bool lambda;
+    bool lambda, handles_failure;
+    size_t outer_local_id; /* Last local allocated before a handler's bindings. */
     Statement *parameter;
     Type *input_type; /* Common narrowed type of this arm's patterns. */
     Body body;
@@ -346,6 +350,7 @@ struct Function {
     SourceFile *file;
     Member *parameters;
     TypeRef result;
+    Member *errors;
     Body body;
     struct Function *next;
     InitDependencies init;
@@ -409,6 +414,9 @@ typedef struct {
     VariantConversion *conversions;
     Type *arrays;
     RangeTable *tables;
+    Alternative *exception_types;
+    size_t exception_slots;
+    bool raises;
     bool uses_range_type;
     bool uses_alloc, uses_realloc, uses_free;
     bool uses_f32, uses_f64;

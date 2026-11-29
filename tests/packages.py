@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 builder, demo = (Path(arg).resolve() for arg in sys.argv[1:])
 
 
-def build(project, error=None):
-    run = subprocess.run([builder], cwd=project, capture_output=True, text=True, timeout=20)
+def build(project, error=None, args=()):
+    run = subprocess.run([builder, *args], cwd=project, capture_output=True, text=True, timeout=20)
     if error is None:
         assert run.returncode == 0, run.stderr
         assert "unused import" not in run.stderr, run.stderr
@@ -20,7 +20,8 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp)
     demo_copy = root / "point demo"
     shutil.copytree(demo, demo_copy, ignore=shutil.ignore_patterns("bin", "build"))
-    build(demo_copy)
+    build(demo_copy, error="--exception-slots is zero", args=["--exception-slots", "0"])
+    build(demo_copy, args=["--exception-slots", "1"])
     subprocess.run([demo_copy / "bin/main"], cwd=demo_copy, check=True, timeout=5)
 
     def package(directory, manifest, sources):

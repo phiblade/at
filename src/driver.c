@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <spawn.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -103,10 +104,24 @@ static bool publish(const char *from, const char *to)
     return false;
 }
 
-bool build_program(const char *input, const char *output, bool emit_c, LinkInputs objects,
-                   const char *const *import_dirs, const AtPackage *package)
+bool parse_exception_slots(const char *arg, size_t *slots)
 {
-    Compilation *unit = at_compile(input, import_dirs, package);
+    size_t value = 0;
+    if (!*arg) return false;
+    for (; *arg; ++arg) {
+        if (*arg < '0' || *arg > '9') return false;
+        unsigned digit = (unsigned)(*arg - '0');
+        if (value > (SIZE_MAX - digit) / 10) return false;
+        value = value * 10 + digit;
+    }
+    *slots = value;
+    return true;
+}
+
+bool build_program(const char *input, const char *output, bool emit_c, LinkInputs objects,
+                   const char *const *import_dirs, const AtPackage *package, size_t exception_slots)
+{
+    Compilation *unit = at_compile(input, import_dirs, package, exception_slots);
     if (!unit)
         return false;
     bool success = false;

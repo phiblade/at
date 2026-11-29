@@ -371,6 +371,8 @@ The compiler specializes unannotated parameters for the argument types used and 
 
 ## Exceptions and panics
 
+The C11 backend implements checked exceptions on direct calls to named functions with explicit result types and `throws` contracts. The panic syntax, inferred contracts, fallible callable types, and replacement-type handler shorthand below are planned.
+
 An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
 
 A function can declare its contract with `throws`. When omitted, the compiler infers the checked exceptions and panics that escape the body. Propagated failures contribute to the caller's contract. A callable type spells out its allowed failures, with a trailing `!` on each type that can escape as a panic. Assignment checks this contract along with the parameter and result types.
@@ -398,7 +400,23 @@ readPort(file) ?:
 	*: close(file)?
 ```
 
-The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. A failed `openFile` in this example never enters the protected call. If cleanup alone fails, its error propagates. If a failure is already escaping, it remains primary and the cleanup error is attached. The representation of an attached error remains open.
+The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. A failed `openFile` in this example never enters the protected call. If cleanup alone fails, its error propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order.
+
+### C11 calling convention
+
+Fallible At functions return a pointer to the primary exception node. On success they write the result through an output parameter and return `NULL`. A direct At function with the signature of `Reader` above uses this C calling convention.
+
+```c
+typedef AtException *(*Reader)(int64_t input, int64_t *result);
+```
+
+On failure the caller can propagate the same pointer through any number of calls. The runtime stores the payload once in the node alongside its type tag, throw location, and link to the next failure. Panic support will also distinguish the failure kind. A handler matches the head of the chain. A selected handler binds its payload by value when requested and releases the chain before evaluating its recovery expression. At functions with no escaping failures use ordinary C returns.
+
+The first implementation takes all exception nodes from a large, zero-initialized static array (typically in `.bss`). Each slot can hold any exception payload in the compiled program with its required alignment. Reclaiming a node makes its slot available for the next failure. Capacity is measured in simultaneously live failures. Propagating an existing failure consumes no additional slots.
+
+The build option `--exception-slots N` on both `at` and `at-build` sets the slot count for the whole executable, including its dependencies. For example, `at --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
+
+`--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 
 ## Default arguments and overloads
 
@@ -851,6 +869,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Exception handling is planned.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions on direct calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

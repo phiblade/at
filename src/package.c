@@ -197,9 +197,11 @@ static void read_project(Projects *projects, Project *p)
 
 int main(int argc, char **argv)
 {
-    if (argc != 1) {
+    size_t exception_slots = DEFAULT_EXCEPTION_SLOTS;
+    if (argc != 1 && !(argc == 3 && strcmp(argv[1], "--exception-slots") == 0 &&
+                       parse_exception_slots(argv[2], &exception_slots))) {
         bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
-        fputs("Usage: at-build\nBuild the local at.yml project into bin/main.\n", help ? stdout : stderr);
+        fputs("Usage: at-build [--exception-slots N]\nBuild the local at.yml project into bin/main.\n", help ? stdout : stderr);
         return help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     Projects projects = {.tail = &projects.first};
@@ -207,7 +209,7 @@ int main(int argc, char **argv)
     for (Project *p = app; p; p = p->next) read_project(&projects, p);
     char *entry = join(app->source, "main.at");
     if (mkdir("bin", 0777) < 0 && errno != EEXIST) error("bin", 0, "%s", strerror(errno));
-    bool ok = build_program(entry, "bin/main", false, (LinkInputs){0}, (const char *[]){NULL}, &app->package);
+    bool ok = build_program(entry, "bin/main", false, (LinkInputs){0}, (const char *[]){NULL}, &app->package, exception_slots);
     free(entry);
     while (projects.first) {
         Project *p = projects.first;

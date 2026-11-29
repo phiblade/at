@@ -176,6 +176,27 @@ advance(20)  # 41
 
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 
+## Propagate or handle a checked exception
+
+Declare an ordinary struct for the payload. A named function lists the checked errors that can escape after its result type. A direct call uses `?` to propagate the same exception or `?:` to handle it.
+
+```text
+struct InvalidPort: value: I64
+
+function port(n: I64) => I64 throws InvalidPort:
+	if n < 1 or n > 65535: throw InvalidPort{n}
+	n
+
+function readPort(n: I64) => I64 throws InvalidPort: port(n)?
+
+chosen := readPort(70000) ?:
+	InvalidPort: (err) => 8080 if err.value > 65535 else 80
+```
+
+A handler supplies the call's recovery value. Use `_:` for remaining failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. If cleanup also throws while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary and its attached cleanup errors and exits with failure.
+
+The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `at-build --exception-slots 4` to set a whole-program limit. A throw takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the throw location and terminates. Builds without an evaluated throw omit the pool. Use `--exception-slots 0` to enforce that at compile time.
+
 ## Choose a value with `if`
 
 ```text

@@ -10,8 +10,15 @@ struct Samples:
 	data: I64@
 	count: U32
 
-function last(view: Samples) => I64@:
-	&view.data[view.count - 1] if view.data != 0 and view.count > 0 else 0
+struct MissingSample:
+	index: I64
+
+function sampleAt(view: Samples, index: I64) => I64@ throws MissingSample:
+	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
+	&view.data[index]
+
+function last(view: Samples) => I64@ throws MissingSample:
+	sampleAt(view, I64(view.count) - 1)?
 
 # Step the caller's pointer back one element and read the sample there.
 function previous(cursor: I64~@@) => I64:

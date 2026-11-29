@@ -9,6 +9,7 @@
 
 enum { MAX_DEPTH = 256 };
 
+static Type never_type; /* A throw has no successful result. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
@@ -27,7 +28,15 @@ typedef struct Scope {
     Statement *current;
 } Scope;
 
+/* Lexical destinations for failures. Deferred type checks keep these arena nodes. */
+typedef struct FailureScope {
+    Function *function;
+    Match *handlers;
+    struct FailureScope *outer;
+} FailureScope;
+
 typedef struct PendingInput {
+    FailureScope *failures;
     Expr *operation;
     const Scope *scope;
     InitDependencies *init;
@@ -69,7 +78,7 @@ typedef struct PackageIndex {
 
 typedef struct PointerOrigin {
     Expr *expr;
-    size_t loads;
+    size_t loads, check;
     struct PointerOrigin *next, *next_for_expr;
 } PointerOrigin;
 
@@ -86,6 +95,7 @@ typedef union {
     Conditional branch;
     Match match;
     MatchArm arm;
+    FailureScope failure_scope;
     RangeTable table;
     RangeEntry entry;
     Loop loop;
@@ -123,7 +133,7 @@ typedef struct {
     Lexer lexer;
     Token token;
     Function *lambdas; /* Appended after the named functions of the current file. */
-    size_t next_local_id;
+    size_t next_local_id, escape_check;
     Type *pointers;
     Type *range_values[RANGE_ALL + 1];
     unsigned next_tag;
@@ -131,6 +141,8 @@ typedef struct {
     PendingInput *pending_inputs;
     InitDependencies *init;
     UnusedLocal *unused_locals;
+    FailureScope *failures;
+    bool header_expression;
     bool type_operand;
     bool unevaluated;
     jmp_buf failed;
@@ -219,7 +231,7 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
-    expr->contains_call = kind == CALL || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
+    expr->contains_call = kind == CALL || kind == RAISE || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
     return expr;
 }
 
@@ -375,9 +387,21 @@ static Expr *character_literal(Parser *p)
 }
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
+/* In a control header the colon following a propagated call opens its suite.
+   Parentheses can enclose a handler expression with its own colon. */
+static Expr *parse_context_expression(Parser *p, unsigned depth, bool header)
+{
+    bool outer = p->header_expression;
+    p->header_expression = header;
+    Expr *expr = expression(p, 1, depth);
+    p->header_expression = outer;
+    return expr;
+}
+
 static TypeRef parse_single_type(Parser *p, bool *binding_writable);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
+static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsigned depth);
 
 static Expr *conditional(Parser *p, Token header)
 {
@@ -418,7 +442,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
                 label = take(p);
                 take(p);
             }
-            Expr *item = expression(p, 1, depth + 1);
+            Expr *item = parse_context_expression(p, depth + 1, false);
             item->label = label;
             include_child(p, parent, item);
             if (parent->kind == ARRAY_LITERAL)
@@ -453,13 +477,13 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
     newlines(p);
     bool outer = p->type_operand;
     p->type_operand = kind == ALLOCATE || kind == SIZE_OF;
-    expr->memory.operand = expression(p, 1, depth + 1);
+    expr->memory.operand = parse_context_expression(p, depth + 1, false);
     p->type_operand = outer;
     include_child(p, expr, expr->memory.operand);
     newlines(p);
     if ((kind == ALLOCATE || kind == REALLOCATE) && accept(p, ',')) {
         newlines(p);
-        expr->memory.count = expression(p, 1, depth + 1);
+        expr->memory.count = parse_context_expression(p, depth + 1, false);
         include_child(p, expr, expr->memory.count);
         newlines(p);
     } else if (kind == REALLOCATE) {
@@ -520,7 +544,7 @@ static Expr *primary(Parser *p, unsigned depth)
     if (t.kind == '(' && starts_lambda(p))
         return lambda_expression(p, depth);
     if (accept(p, '(')) {
-        Expr *inner = expression(p, 1, depth + 1);
+        Expr *inner = parse_context_expression(p, depth + 1, false);
         expect(p, ')', "expected ')'");
         inner->grouped = true;
         return inner;
@@ -608,13 +632,20 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             call->call.callee = base;
             include_child(p, call, base);
             call->call.arguments = items(p, call, ')', depth);
+            if (accept(p, '?')) {
+                call->call.checked = true;
+                if (!p->header_expression && accept(p, ':')) {
+                    call->call.handlers = &allocate(p)->match;
+                    parse_arms(p, call, call->call.handlers, call->token, depth + 1);
+                }
+            }
             base = call;
             continue;
         }
         if (op.kind == '[') {
             access = node(p, INDEX, op);
             newlines(p);
-            access->operands.right = expression(p, 1, depth + 1);
+            access->operands.right = parse_context_expression(p, depth + 1, false);
             include_child(p, access, access->operands.right);
             newlines(p);
             expect(p, ']', "expected ']' after index");
@@ -936,6 +967,13 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         s->loop = parse_loop(p, depth + 1);
         return;
     }
+    Token keyword = p->token;
+    if (accept(p, TOK_THROW)) {
+        s->expr = node(p, RAISE, keyword);
+        s->expr->raised.payload = parse_context_expression(p, depth + 1, false);
+        include_child(p, s->expr, s->expr->raised.payload);
+        return;
+    }
     if (starts_binding(p)) {
         s->name = take(p);
         if (accept(p, ':')) {
@@ -944,7 +982,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         }
         expect(p, TOK_BIND, "expected ':=' in binding");
     }
-    s->expr = expression(p, 1, depth);
+    s->expr = parse_context_expression(p, depth, false);
 }
 
 /* Returns true when the next statement starts a new logical line. */
@@ -1254,15 +1292,15 @@ static Loop *parse_loop(Parser *p, unsigned depth)
             iteration->variable.expr = expression(p, 1, depth);
             if (!accept_word(p, "to"))
                 fail(p, p->token, "expected 'to' after range start");
-            iteration->stop = expression(p, 1, depth);
+            iteration->stop = parse_context_expression(p, depth, true);
             if (accept_word(p, "by"))
-                iteration->step = expression(p, 1, depth);
+                iteration->step = parse_context_expression(p, depth, true);
             else {
                 iteration->step = node(p, LITERAL, loop->keyword);
                 iteration->step->value = 1;
             }
         } else if (accept_word(p, "in")) {
-            Expr *source = expression(p, 1, depth);
+            Expr *source = parse_context_expression(p, depth, true);
             if (p->token.kind == TOK_NAME && token_is(p->token, "to"))
                 fail(p, p->token, "integer ranges use 'from' before the start");
             Expr *element = node(p, ITER_ELEMENT, source->token);
@@ -1280,7 +1318,7 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         expect(p, ':', "expected ':' after for header");
         parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
     } else if (loop->keyword.kind == TOK_WHILE) {
-        loop->precondition = expression(p, 1, depth);
+        loop->precondition = parse_context_expression(p, depth, true);
         expect(p, ':', "expected ':' after while condition");
         parse_suite(p, &loop->body, indent, depth, "expected an indented while body");
     } else {
@@ -1322,7 +1360,7 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = conditional(p, header);
     Conditional *branch = expr->branch;
-    branch->condition = expression(p, 1, depth + 1);
+    branch->condition = parse_context_expression(p, depth + 1, true);
     include_child(p, expr, branch->condition);
     expect(p, ':', "expected ':' after if condition");
     ptrdiff_t indent = (ptrdiff_t)strspn(header.line_start, " \t");
@@ -1410,6 +1448,7 @@ static void bind_arm_result(Parser *p, Body *body, TypeRef result)
     Expr *value = body_result(body);
     if (!value)
         fail(p, result.name, "match arm must end with a value");
+    if (value->kind == RAISE) return;
     Token temporary = value->token;
     temporary.length = 0; /* Unspellable in At. The C local uses its unique ID. */
     body->last->name = temporary;
@@ -1421,9 +1460,16 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = node(p, MATCH, header);
     Match *match = expr->match = &allocate(p)->match;
-    match->subject = expression(p, 1, depth + 1);
+    match->subject = parse_context_expression(p, depth + 1, true);
     include_child(p, expr, match->subject);
     expect(p, ':', "expected ':' after match subject");
+    parse_arms(p, expr, match, header, depth);
+    return expr;
+}
+
+static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsigned depth)
+{
+    if (depth > MAX_DEPTH) fail(p, header, "expression is too deeply nested");
     ptrdiff_t header_indent = (ptrdiff_t)strspn(header.line_start, " \t");
     bool indented = p->token.kind == TOK_NEWLINE;
     newlines(p);
@@ -1457,7 +1503,7 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
                 }
             }
             if (accept(p, TOK_IF)) {
-                arm->guard = expression(p, 1, depth + 1);
+                arm->guard = parse_context_expression(p, depth + 1, true);
                 include_child(p, expr, arm->guard);
             }
             fallback = !arm->labels && !arm->guard;
@@ -1497,9 +1543,8 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
             fail(p, next, "unexpected indentation in match");
         newlines(p);
     }
-    if (!match->arms)
+    if (expr->kind == MATCH && !match->arms)
         fail(p, header, "match requires an ordinary arm before cleanup");
-    return expr;
 }
 
 static void parse_parameters(Parser *p, Function *f)
@@ -1568,13 +1613,25 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     parse_parameters(p, f);
     if (accept(p, TOK_ARROW)) {
         f->result = parse_result_type(p);
+        if (accept(p, TOK_THROWS)) {
+            Member **tail = &f->errors;
+            do {
+                newlines(p);
+                Member *error = *tail = &allocate(p)->member;
+                error->type = parse_single_type(p, NULL);
+                tail = &error->next;
+            } while (accept(p, ','));
+        }
         if (p->token.kind == TOK_NEWLINE || p->token.kind == TOK_END || p->token.kind == ';') {
+            if (f->errors) fail(p, name, "external C functions cannot declare throws");
             if (token_is(name, "main"))
                 fail(p, name, "external symbol 'main' is the executable entry point");
             return f;
         }
         expect(p, ':', "expected ':' after result type");
     } else {
+        if (p->token.kind == TOK_THROWS)
+            fail(p, p->token, "declare the function result before throws");
         expect(p, ':', "expected ':' or '=>' after parameter list");
     }
     parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
@@ -1967,6 +2024,7 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result);
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
+    if (f->errors) fail(p, expr->token, "fallible function pointer types are not supported yet");
     if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
@@ -2541,7 +2599,7 @@ static void check_omitted_fields(Parser *p, const Expr *expr)
 static void defer_inputs(Parser *p, Expr *operation, const Scope *scope)
 {
     PendingInput *input = &allocate(p)->input;
-    *input = (PendingInput){.operation = operation, .scope = save_scope(p, scope),
+    *input = (PendingInput){.failures = p->failures, .operation = operation, .scope = save_scope(p, scope),
                             .init = p->init, .next = p->pending_inputs};
     p->pending_inputs = input;
 }
@@ -2571,6 +2629,81 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call)
     if (param) fail(p, call->token, "too few arguments");
 }
 
+static void register_exception(Parser *p, Type *error)
+{
+    Alternative **types = &p->unit->program.exception_types;
+    if (has_alternative(*types, error)) return;
+    if (!error->tag) error->tag = TAG_FIRST_USER + p->next_tag++;
+    add_alternative(p, types, error);
+}
+
+static FailureScope *failure_scope(Parser *p, Function *function, Match *handlers)
+{
+    FailureScope *scope = &allocate(p)->failure_scope;
+    scope->function = function;
+    scope->handlers = handlers;
+    if (handlers) scope->outer = p->failures;
+    return scope;
+}
+
+static void check_failure(Parser *p, FailureScope *scope, Type *type, Token where)
+{
+    for (; scope; scope = scope->outer) {
+        if (scope->handlers) {
+            for (MatchArm *arm = scope->handlers->arms; arm; arm = arm->next)
+                if (!arm->labels || arm->input_type == type) {
+                    arm->handles_failure = true;
+                    return;
+                }
+        } else {
+            for (Member *m = scope->function->errors; m; m = m->next)
+                if (m->type.resolved == type) return;
+            char message[192];
+            snprintf(message, sizeof message, "checked exception '%.*s' must be handled or declared in throws",
+                     (int)(type->name.length < 100 ? type->name.length : 100), type->name.text);
+            fail(p, where, message);
+        }
+    }
+    /* An explicitly propagated failure at the program boundary is reported by main. */
+}
+
+static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Function *f)
+{
+    Match *handlers = call->call.handlers;
+    for (MatchArm *arm = handlers->arms; arm; arm = arm->next) {
+        Expr *label = arm->labels;
+        arm->outer_local_id = p->next_local_id;
+        if (arm->guard || (label && (label->kind != TYPE_PATTERN || label->next_argument)))
+            fail(p, arm->token, "expected one exception struct type or '_' per handler");
+        if (label) {
+            resolve_storage_type(p, &label->pattern);
+            arm->input_type = label->pattern.resolved;
+            if (!arm->input_type->record) fail(p, arm->token, "exception handlers require a struct type");
+            for (MatchArm *old = handlers->arms; old != arm; old = old->next)
+                if (old->input_type == arm->input_type) fail(p, arm->token, "duplicate exception handler");
+        }
+        Scope nested = {.function = scope->function, .parent = scope};
+        if (arm->lambda) nested = (Scope){0}; /* Same noncapturing parameter scope as match arms. */
+        if (arm->parameter) {
+            Statement *param = arm->parameter;
+            if (!label) fail(p, param->name, "use a typed handler to bind the exception payload");
+            if (param->type.name.text) {
+                resolve_storage_type(p, &param->type);
+                if (param->type.resolved != arm->input_type)
+                    fail(p, param->name, "handler parameter must match the exception type");
+            }
+            param->type.name = param->name;
+            param->type.resolved = arm->input_type;
+            param->local_id = ++p->next_local_id;
+            nested.locals = param;
+        }
+        if (!call->discarded && !body_result(&arm->body))
+            fail(p, arm->token, "exception handler must end with a recovery value");
+        resolve_body(p, &arm->body, nested, f->result.resolved, !call->discarded);
+    }
+    resolve_body(p, &handlers->cleanup, (Scope){.function = scope->function, .parent = scope}, NULL, false);
+}
+
 /* Bind names and contextual types. The return value identifies literal arithmetic. */
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
 {
@@ -2582,6 +2715,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     expr->expected = expected;
     bool constant = false;
     switch (expr->kind) {
+    case RAISE:
+        expr->raised.scope = p->failures;
+        resolve(p, scope, expr->raised.payload, NULL);
+        expr->type = expected ? expected : &never_type;
+        if (!p->unevaluated) {
+            if (!p->unit->program.exception_slots)
+                fail(p, expr->token, "throw requires exception storage (--exception-slots is zero)");
+            p->unit->program.raises = true;
+        }
+        break;
     case ASSOCIATED:
         if (!resolve_table_constant(p, expr))
             fail(p, expr->token, "unknown range member after '$'");
@@ -2611,8 +2754,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Scope lambda = {.function = f, .parent = scope};
         InitDependencies *outer = p->init;
         p->init = p->unit->program.initializers ? &f->init : NULL;
+        FailureScope *outer_failures = p->failures;
+        p->failures = failure_scope(p, f, NULL);
         resolve_body(p, &f->body, lambda, f->result.resolved, true);
         p->init = outer;
+        p->failures = outer_failures;
         function_reference(p, expr, f);
         break;
     }
@@ -2871,6 +3017,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Expr *callee = expr->call.callee;
         Type *cast_type = NULL;
         Function *f = named_function(p, scope, callee, &cast_type, NULL);
+        if (expr->call.checked && (!f || !f->errors))
+            fail(p, expr->token, "'?' requires a direct call with a declared throws contract");
+        if (f && f->errors && !expr->call.checked && !p->unevaluated)
+            fail(p, expr->token, "checked call requires '?' or '?:'");
         if (cast_type) {
             Expr *arg = expr->call.arguments;
             if (!integer_type(cast_type) && !is_float(cast_type))
@@ -2904,7 +3054,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             }
             checked_callable(p, callee);
         }
+        FailureScope *outer = p->failures;
+        if (expr->call.handlers) {
+            resolve_handlers(p, scope, expr, f);
+            p->failures = failure_scope(p, NULL, expr->call.handlers);
+        }
+        if (f && !p->unevaluated)
+            for (Member *m = f->errors; m; m = m->next)
+                check_failure(p, p->failures, m->type.resolved, expr->token);
         resolve_arguments(p, scope, expr);
+        p->failures = outer;
         break;
     }
     }
@@ -2967,6 +3126,8 @@ typedef struct {
 static void add_branch_type(Parser *p, BranchTypes *types, Type *type, Token where)
 {
     if (!type || type == types->first) return;
+    if (types->first == &never_type) types->first = NULL;
+    if (type == &never_type && types->first) return;
     if (!types->first) {
         types->first = type;
         return;
@@ -3476,6 +3637,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 
 static void check_value_type(Parser *p, Expr *expr, Type *wanted)
 {
+    if (expr->type == &never_type) return;
     if (wanted->alternatives && !expr->type->alternatives) {
         Type *member = expr->kind == WIDE_INTEGER && expr->type == &i64_type ? NULL : variant_member(wanted, expr->type);
         int64_t key;
@@ -3670,24 +3832,33 @@ static bool carries_pointer(const Type *type)
 static void queue_pointer_source(Parser *p, PointerOrigin **pending, Expr *source, size_t loads)
 {
     if (!source) return;
-    for (PointerOrigin *seen = source->return_checks; seen; seen = seen->next_for_expr)
+    for (PointerOrigin *seen = source->return_checks; seen && seen->check == p->escape_check; seen = seen->next_for_expr)
         if (seen->loads == loads) return;
     PointerOrigin *origin = &allocate(p)->origin;
-    *origin = (PointerOrigin){source, loads, *pending, source->return_checks};
+    *origin = (PointerOrigin){source, loads, p->escape_check, *pending, source->return_checks};
     *pending = source->return_checks = origin;
 }
 
 /* Track addresses separately from the values loaded through them. Returning &p
    exposes the slot; returning *(&p) exposes whatever p holds. */
-static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
+typedef enum { RETURN_VALUE, MODULE_STORE, THROWN_PAYLOAD, HANDLER_RESULT } EscapeKind;
+
+static bool outlives_handler(const Expr *base, size_t outer_local_id)
 {
+    return base->kind == NAME_REF && (!base->binding || base->binding->local_id <= outer_local_id);
+}
+
+static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_t outer_local_id)
+{
+    ++p->escape_check;
+    bool module_store = kind == MODULE_STORE;
     PointerOrigin *pending = NULL;
     queue_pointer_source(p, &pending, result, 0);
     while (pending) {
         Expr *e = pending->expr;
         size_t loads = pending->loads;
         pending = pending->next;
-        bool aggregate = module_store && (e->type->record || e->type->element);
+        bool aggregate = kind != RETURN_VALUE && (e->type->record || e->type->element);
         if (aggregate && (e->kind == CONSTRUCT || e->kind == ARRAY_LITERAL)) {
             Expr *item = e->kind == CONSTRUCT ? e->construct.items : e->array.items;
             for (; item; item = item->next_argument)
@@ -3695,8 +3866,10 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
                     queue_pointer_source(p, &pending, item, 0);
         }
         Type *destination = e->injection ? e->injection : e->expected;
-        if (e->type->element && !loads && (!module_store || (destination && destination->pointee))) {
+        if (e->type->element && !loads && (kind == RETURN_VALUE || (destination && destination->pointee))) {
             Expr *base = storage_base(e);
+            if (kind == HANDLER_RESULT && outlives_handler(base, outer_local_id))
+                continue;
             if (base->kind == NAME_REF && base->binding && base->binding->init.order)
                 continue;
             if (module_store && e->module_init && base->kind != NAME_REF &&
@@ -3706,8 +3879,11 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
                 queue_pointer_source(p, &pending, base->operands.right, 0);
             else if (base->kind == INDEX && base->operands.left->type->pointee)
                 queue_pointer_source(p, &pending, base->operands.left, 0);
+            else if (kind == HANDLER_RESULT)
+                fail(p, e->token, "handler result borrows local array storage");
             else
-                fail(p, e->token, module_store ? "cannot store a pointer to local array storage in a module binding" :
+                fail(p, e->token, kind == THROWN_PAYLOAD ? "exception payload borrows local array storage" :
+                                 module_store ? "cannot store a pointer to local array storage in a module binding" :
                                                  "cannot return a pointer to local array storage");
         }
         if (!aggregate && !carries_pointer(e->type))
@@ -3718,8 +3894,14 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
                 continue;
             }
             Expr *base = storage_base(e->operands.right);
+            if (kind == HANDLER_RESULT && outlives_handler(base, outer_local_id))
+                continue;
             if (base->kind == NAME_REF && base->binding && base->binding->init.order)
                 continue;
+            if (base->kind == NAME_REF && kind == HANDLER_RESULT)
+                fail(p, e->token, "handler cannot return the address of a local");
+            if (base->kind == NAME_REF && kind == THROWN_PAYLOAD)
+                fail(p, e->token, "exception payload contains the address of a local or parameter");
             if (base->kind == NAME_REF && module_store)
                 fail(p, e->token, "cannot store the address of a local or parameter in a module binding");
             if (base->kind == NAME_REF)
@@ -3742,6 +3924,9 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
             queue_pointer_source(p, &pending, body_result(&e->branch->yes), loads);
         } else if (e->kind == MATCH) {
             for (MatchArm *arm = e->match->arms; arm; arm = arm->next)
+                queue_pointer_source(p, &pending, body_result(&arm->body), loads);
+        } else if (e->kind == CALL && e->call.handlers) {
+            for (MatchArm *arm = e->call.handlers->arms; arm; arm = arm->next)
                 queue_pointer_source(p, &pending, body_result(&arm->body), loads);
         } else if (e->kind == ARITHMETIC) {
             queue_pointer_source(p, &pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right, loads);
@@ -3839,7 +4024,7 @@ static void check_match(Parser *p, Expr *expr)
                        arm->input_type ? arm->input_type : subject);
         Expr *value = body_result(&arm->body);
         if (arm->lambda && carries_pointer(value->type))
-            check_pointer_escape(p, value, false);
+            check_pointer_escape(p, value, RETURN_VALUE, 0);
         /* Context can widen scalars and weaken pointers. Array temporaries still
            need one concrete storage type across all arms before any decay. */
         if (!expr->discarded && !infers_branch_type(expr) && value->type != expr->type &&
@@ -4058,6 +4243,14 @@ static bool check_files(Parser *p) {
                     fail(p, m->name, "rebinding pointer parameters is not supported yet");
             }
             resolve_storage_type(p, &f->result);
+            for (Member *m = f->errors; m; m = m->next) {
+                resolve_storage_type(p, &m->type);
+                Type *error = m->type.resolved;
+                if (!error->record) fail(p, m->type.name, "throws requires a struct type");
+                for (Member *prev = f->errors; prev != m; prev = prev->next)
+                    if (prev->type.resolved == error) fail(p, m->type.name, "duplicate exception type");
+                register_exception(p, error);
+            }
         }
     }
     if (has_initializers) order_initializers(p);
@@ -4075,7 +4268,9 @@ static bool check_files(Parser *p) {
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             if (!is_external(f)) {
                 p->init = has_initializers ? &f->init : NULL;
+                p->failures = failure_scope(p, f, NULL);
                 resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
+                p->failures = NULL;
             }
         p->init = NULL;
         if (file == program->files)
@@ -4085,6 +4280,7 @@ static bool check_files(Parser *p) {
         PendingInput *input = p->pending_inputs;
         p->pending_inputs = input->next;
         p->init = input->init;
+        p->failures = input->failures;
         Expr *e = input->operation;
         p->unevaluated = e->unevaluated;
         infer_type(p, e->type_source);
@@ -4107,6 +4303,14 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
+            if (e->kind == RAISE) {
+                Type *error = e->raised.payload->type;
+                if (!error->record) fail(p, e->token, "throw requires a struct payload");
+                if (!e->unevaluated) {
+                    check_failure(p, e->raised.scope, error, e->token);
+                    register_exception(p, error);
+                }
+            }
             if ((e->kind == ALLOCATE || e->kind == REALLOCATE) && e->memory.count && !integer_type(e->memory.count->type) &&
                 !is_ordinal(e->memory.count->type))
                 fail(p, e->memory.count->token, "allocation count must be an integer");
@@ -4228,7 +4432,7 @@ static bool check_files(Parser *p) {
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
             if (carries_pointer(f->result.resolved))
-                check_pointer_escape(p, result, false);
+                check_pointer_escape(p, result, RETURN_VALUE, 0);
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -4237,7 +4441,7 @@ static bool check_files(Parser *p) {
             if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
                 Expr *base = storage_base(e->operands.left);
                 if (base->kind == NAME_REF && base->binding && base->binding->init.order)
-                    check_pointer_escape(p, e->operands.right, true);
+                    check_pointer_escape(p, e->operands.right, MODULE_STORE, 0);
             }
             if (e->kind == WIDE_INTEGER && !native_info(e->type))
                 fail(p, e->token, "integer literal exceeds I64 range (give it U64 or a fitting native integer type)");
@@ -4247,6 +4451,17 @@ static bool check_files(Parser *p) {
                     char message[80];
                     snprintf(message, sizeof message, "integer literal outside %s range", e->type->name.text);
                     fail(p, e->token, message);
+                }
+            }
+            if (e->kind == RAISE && !e->unevaluated)
+                check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);
+            if (e->kind == CALL && e->call.handlers && !e->unevaluated) {
+                for (MatchArm *arm = e->call.handlers->arms; arm; arm = arm->next) {
+                    if (arm->labels && !arm->handles_failure)
+                        fail(p, arm->token, "handler cannot match an escaping exception");
+                    Expr *value = body_result(&arm->body);
+                    if (!e->discarded && (carries_pointer(e->type) || e->type->record))
+                        check_pointer_escape(p, value, HANDLER_RESULT, arm->outer_local_id);
                 }
             }
             if (e->type == &native_types[N_F32].type) program->uses_f32 = true;
@@ -4259,7 +4474,7 @@ static bool check_files(Parser *p) {
         for (Statement *s = file->bindings.first; s; s = s->next) {
             Type *type = s->type.resolved ? s->type.resolved : s->expr->type;
             if (carries_pointer(type) || type->record || type->element)
-                check_pointer_escape(p, s->expr, true);
+                check_pointer_escape(p, s->expr, MODULE_STORE, 0);
         }
     }
     for (Type *v = program->variants; v; v = v->next)
@@ -4270,12 +4485,13 @@ static bool check_files(Parser *p) {
     return true;
 }
 
-Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package) {
+Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package, size_t exception_slots) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
         return NULL;
     }
+    unit->program.exception_slots = exception_slots;
     char *path = strdup(entry_path);
     if (!path) {
         perror("at: allocating entry path");

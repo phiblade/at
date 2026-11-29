@@ -64,7 +64,8 @@ code := encoded if encoded is I64 else -1
 replay := trace.replay(code, U32(sampleCount))
 expectedCode: ~I64 := 0
 for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
-last := trace.last(view)
+last := trace.last(view) ?:
+	trace.MissingSample: 0
 forwardOK := U8(0b01)
 reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
