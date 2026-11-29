@@ -67,6 +67,12 @@
       "patterns": [{ "name": "constant.character.escape.at", "match": "\\\\(?:x[0-9A-Fa-f]{2}|.)" }]
     },
     {
+      "name": "constant.character.rune.at",
+      "begin": "\\bc\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.at", "match": "\\\\(?:u\\{[0-9A-Fa-f]{1,6}\\}|.)" }]
+    },
+    {
       "name": "string.quoted.double.at",
       "begin": "\"",
       "end": "\"|$",
@@ -75,7 +81,7 @@
     { "name": "constant.other.associated.at", "match": "\\$[a-zA-Z_][a-zA-Z_0-9]*" },
     { "include": "#imports" },
     {
-      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:([IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Void|ordinal|range)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]*((?:~[ \\t]*)?@(?:[ \\t]*(?:~[ \\t]*)?@)*)[ \\t]+(in)\\b",
+      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:([IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Rune|Void|ordinal|range)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]*((?:~[ \\t]*)?@(?:[ \\t]*(?:~[ \\t]*)?@)*)[ \\t]+(in)\\b",
       "captures": {
         "1": { "name": "keyword.control.at" },
         "2": { "name": "variable.other.at" },
@@ -143,7 +149,7 @@
         { "include": "#pointer-operator" }
       ]
     },
-    "builtin-type": { "name": "support.type.builtin.at", "match": "\\b(?:[IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Void|ordinal|range)\\b" },
+    "builtin-type": { "name": "support.type.builtin.at", "match": "\\b(?:[IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Rune|Void|ordinal|range)\\b" },
     "variant-operator": { "name": "keyword.operator.type.variant.at", "match": "[|]" },
     "pointer-operator": { "name": "keyword.operator.pointer.at", "match": "[@&~]" },
     "comment": {

@@ -50,7 +50,7 @@ static inline bool unsized_array(const Type *type) {
 
 extern Type i64_type;
 extern Type bool_type;
-extern Type ordinal_type, range_type, u8_type, text_type, void_type;
+extern Type ordinal_type, range_type, u8_type, rune_type, text_type, void_type;
 static inline bool opaque_type(const Type *t) {
     return t && (t == &void_type || t->native_decl);
 }
@@ -63,7 +63,7 @@ enum NativeKind {
     N_I8, N_I16, N_I32, N_U16, N_U32, N_U64, N_FLOAT, N_DOUBLE, N_F32, N_F64, N_COUNT
 };
 enum { RANGE_INTEGER = 1, RANGE_BOOL = 2, RANGE_TEXT = 4, RANGE_ALL = 7,
-       TAG_ORDINAL = 8, TAG_BYTE, TAG_NATIVE, TAG_TABLE = TAG_NATIVE + N_COUNT, TAG_FIRST_USER };
+       TAG_ORDINAL = 8, TAG_BYTE, TAG_RUNE, TAG_NATIVE, TAG_TABLE = TAG_NATIVE + N_COUNT, TAG_FIRST_USER };
 
 typedef struct {
     int64_t min;

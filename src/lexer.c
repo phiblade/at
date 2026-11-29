@@ -88,19 +88,19 @@ Token next_token(Lexer *lexer)
         default: token.kind = TOK_COMPOUND_ASSIGN; break;
         }
         s += 2;
-    } else if (*s == '"' || (*s == 'b' && s[1] == '"')) {
-        bool byte = *s == 'b';
-        s += byte ? 2 : 1;
+    } else if (*s == '"' || ((*s == 'b' || *s == 'c') && s[1] == '"')) {
+        char prefix = *s;
+        s += prefix == '"' ? 1 : 2;
         while (*s && *s != '\n' && *s != '\r' && *s != '"') {
             if (*s == '\\' && s[1] && s[1] != '\n' && s[1] != '\r')
                 ++s;
             ++s;
         }
         if (*s == '"') {
-            token.kind = byte ? TOK_BYTE : TOK_TEXT;
+            token.kind = prefix == 'b' ? TOK_BYTE : prefix == 'c' ? TOK_RUNE : TOK_TEXT;
             ++s;
         } else {
-            token.kind = byte ? TOK_UNTERMINATED_BYTE : '"';
+            token.kind = prefix == 'b' ? TOK_UNTERMINATED_BYTE : prefix == 'c' ? TOK_UNTERMINATED_RUNE : '"';
         }
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));

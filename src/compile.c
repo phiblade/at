@@ -14,6 +14,7 @@ Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
 Type range_type = {.name = {.text = "range", .length = 5}};
 Type u8_type = {.name = {.text = "U8", .length = 2}};
+Type rune_type = {.name = {.text = "Rune", .length = 4}, .tag = TAG_RUNE};
 Type void_type = {.name = {.text = "Void", .length = 4}};
 Type text_type = {.pointee = &u8_type, .pointer_access = READ_POINTER, .depth = 1};
 
@@ -138,6 +139,8 @@ static Token take(Parser *p)
     p->token = next_token(&p->lexer);
     if (p->token.kind == TOK_UNTERMINATED_BYTE)
         fail(p, p->token, "unterminated byte literal");
+    if (p->token.kind == TOK_UNTERMINATED_RUNE)
+        fail(p, p->token, "unterminated rune literal");
     return old;
 }
 
@@ -265,17 +268,66 @@ static Expr *number_literal(Parser *p, bool negative)
     return expr;
 }
 
-static Expr *byte_literal(Parser *p)
+/* Decode one multibyte UTF-8 sequence. Check the minimum to reject overlong encodings. */
+static uint32_t utf8_rune(Parser *p, Token t, const char **cursor, const char *end)
+{
+    const unsigned char *s = (const unsigned char *)*cursor;
+    unsigned width;
+    uint32_t value, minimum;
+    if (*s >= 0xc2 && *s <= 0xdf) {
+        width = 2; value = *s & 0x1f; minimum = 0x80;
+    } else if (*s >= 0xe0 && *s <= 0xef) {
+        width = 3; value = *s & 0x0f; minimum = 0x800;
+    } else if (*s >= 0xf0 && *s <= 0xf4) {
+        width = 4; value = *s & 0x07; minimum = 0x10000;
+    } else {
+        fail(p, t, "invalid UTF-8 in rune literal");
+    }
+    if ((size_t)(end - *cursor) < width) fail(p, t, "invalid UTF-8 in rune literal");
+    for (unsigned i = 1; i < width; ++i) {
+        if ((s[i] & 0xc0) != 0x80) fail(p, t, "invalid UTF-8 in rune literal");
+        value = (value << 6) | (s[i] & 0x3f);
+    }
+    if (value < minimum) fail(p, t, "invalid UTF-8 in rune literal");
+    *cursor += width;
+    return value;
+}
+
+static uint32_t unicode_escape(Parser *p, Token t, const char **cursor, const char *end)
+{
+    const char *s = *cursor + 2; /* After \u. */
+    if (s == end || *s++ != '{') fail(p, t, "expected '{' after '\\u'");
+    const char *digits = s;
+    uint32_t value = 0;
+    while (s != end && *s != '}') {
+        int digit = hex_digit(*s++);
+        if (digit < 0 || s - digits > 6) fail(p, t, "expected one to six hex digits in rune escape");
+        value = (value << 4) | (unsigned)digit;
+    }
+    if (s == digits) fail(p, t, "expected one to six hex digits in rune escape");
+    if (s == end) fail(p, t, "expected '}' after rune escape");
+    *cursor = s + 1;
+    return value;
+}
+
+static Expr *character_literal(Parser *p)
 {
     Token t = take(p);
+    bool rune = t.kind == TOK_RUNE;
+    const char *count_error = rune ? "rune literal must contain exactly one Unicode scalar" :
+                                     "byte literal must contain exactly one byte";
     const char *s = t.text + 2;
     const char *end = t.text + t.length - 1; /* Closing quote. */
-    int value;
-    if (s == end || (unsigned char)*s > 0x7f)
-        fail(p, t, "byte literal must contain exactly one byte");
-    if (*s != '\\') {
+    uint32_t value;
+    if (s == end) fail(p, t, count_error);
+    if ((unsigned char)*s > 0x7f) {
+        if (!rune) fail(p, t, count_error);
+        value = utf8_rune(p, t, &s, end);
+    } else if (*s != '\\') {
         value = (unsigned char)*s++;
-    } else if (s[1] == 'x') {
+    } else if (rune && s[1] == 'u') {
+        value = unicode_escape(p, t, &s, end);
+    } else if (!rune && s[1] == 'x') {
         if (end - s < 4)
             fail(p, t, "expected two hex digits after '\\x'");
         int high = hex_digit(s[2]), low = hex_digit(s[3]);
@@ -284,15 +336,16 @@ static Expr *byte_literal(Parser *p)
         value = high * 16 + low;
         s += 4;
     } else {
-        value = simple_escape(s[1]);
-        if (value < 0)
-            fail(p, t, "unknown byte escape");
+        int escaped = simple_escape(s[1]);
+        if (escaped < 0) fail(p, t, rune ? "unknown rune escape" : "unknown byte escape");
+        value = (unsigned)escaped;
         s += 2;
     }
-    if (s != end)
-        fail(p, t, "byte literal must contain exactly one byte");
+    if (s != end) fail(p, t, count_error);
+    if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
+        fail(p, t, "rune literal is outside the Unicode scalar range");
     Expr *expr = node(p, LITERAL, t);
-    expr->type = &u8_type;
+    expr->type = rune ? &rune_type : &u8_type;
     expr->value = value;
     return expr;
 }
@@ -359,8 +412,8 @@ static Expr *lambda_expression(Parser *p, unsigned depth);
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
-    if (t.kind == TOK_BYTE)
-        return byte_literal(p);
+    if (t.kind == TOK_BYTE || t.kind == TOK_RUNE)
+        return character_literal(p);
     if (accept(p, TOK_TEXT)) {
         Expr *expr = node(p, TEXT_LITERAL, t);
         expr->array.length = 1; /* Include the trailing NUL in an inline copy. */
@@ -657,6 +710,7 @@ static Type *builtin_type(Token name)
     if (token_is(name, "ordinal")) return &ordinal_type;
     if (token_is(name, "range")) return &range_type;
     if (token_is(name, "U8")) return &u8_type;
+    if (same_name(name, rune_type.name)) return &rune_type;
     if (same_name(name, i64_type.name))
         return &i64_type;
     if (same_name(name, bool_type.name))
@@ -1149,8 +1203,8 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 static Expr *match_label(Parser *p)
 {
     Token label = p->token;
-    if (label.kind == TOK_BYTE)
-        return byte_literal(p);
+    if (label.kind == TOK_BYTE || label.kind == TOK_RUNE)
+        return character_literal(p);
     if (accept(p, '$'))
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
     if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
@@ -3092,6 +3146,7 @@ static Type *numeric_type(Parser *p, Expr *left, Expr *right)
 /* Called after both operands have their inferred types. */
 static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right)
 {
+    if (left->type == &rune_type && right->type == &rune_type) return &rune_type;
     if (left->type->call_result || right->type->call_result) {
         if (is_zero_literal(left)) return right->type;
         if (is_zero_literal(right) || left->type == right->type) return left->type;
@@ -3445,11 +3500,13 @@ static bool check_files(Parser *p) {
                 for (Expr *source; (source = next_source(&sources)); )
                     check_value_type(p, source, e->type);
             }
-            if (e->expected && !(e->truth_test && native_info(e->type)))
+            if (e->expected && !(e->truth_test && (native_info(e->type) || e->type == &rune_type)))
                 check_value_type(p, e, e->expected);
             if (e->kind == NUMERIC_CAST) {
                 Expr *arg = e->operands.right;
-                if (!integer_type(arg->type) && !is_float(arg->type) && !is_ordinal(arg->type))
+                if (arg->type == &rune_type) {
+                    if (!integer_type(e->type)) fail(p, e->token, "a Rune can be cast to an integer type");
+                } else if (!integer_type(arg->type) && !is_float(arg->type) && !is_ordinal(arg->type))
                     fail(p, arg->token, "numeric cast requires an integer, ordinal, or floating-point operand");
                 double x;
                 if (integer_type(e->type) && known_float(arg, &x)) {
@@ -3464,9 +3521,10 @@ static bool check_files(Parser *p) {
                 }
             }
             if (e->kind == COMPARE) {
-                Type *common = is_equality(e->token.kind)
-                    ? common_scalar_type(p, e->token, e->operands.left, e->operands.right)
-                    : numeric_type(p, e->operands.left, e->operands.right);
+                Expr *left = e->operands.left, *right = e->operands.right;
+                Type *common = is_equality(e->token.kind) || (left->type == &rune_type && right->type == &rune_type)
+                    ? common_scalar_type(p, e->token, left, right)
+                    : numeric_type(p, left, right);
                 e->i64_operands = common == &i64_type;
             }
             if (e->kind == CALL && e->call.spread.kind)
@@ -3525,7 +3583,7 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, "this result type requires an explicit else");
                 if (retains_condition(e)) {
                     Expr *condition = e->branch->condition;
-                    if (!native_info(condition->type))
+                    if (!native_info(condition->type) && condition->type != &rune_type)
                         check_type(p, condition->token, &i64_type, condition->type);
                     if (!e->discarded && e->expected && e->type->alternatives)
                         check_value_type(p, condition, e->type);

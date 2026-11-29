@@ -58,6 +58,8 @@ static void emit_type(FILE *out, const Type *type)
         fputs("struct at_value", out);
     } else if (type == &u8_type) {
         fputs("uint8_t", out);
+    } else if (type == &rune_type) {
+        fputs("uint32_t", out);
     } else if (native_info(type)) {
         fputs(native_info(type)->c_name, out);
     } else {
@@ -116,6 +118,7 @@ static void payload_name(FILE *out, const Type *type)
     if (tag == RANGE_TEXT) fputs("text", out);
     else if (tag == RANGE_BOOL) fputs("boolean", out);
     else if (tag == TAG_BYTE) fputs("byte", out);
+    else if (tag == TAG_RUNE) fputs("rune", out);
     else if (native_info(type)) name(out, "n_", type->name);
     else if (tag == RANGE_INTEGER || tag == TAG_ORDINAL) fputs("number", out);
     else fprintf(out, "member_%u", tag);
@@ -227,6 +230,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case WIDE_INTEGER:
     case LITERAL:
+        if (expr->type == &rune_type) {
+            fprintf(out, "UINT32_C(%" PRId64 ")", expr->value);
+            break;
+        }
         if (native_info(expr->type))
             fprintf(out, "(%s)", native_info(expr->type)->c_name);
         if (expr->kind == WIDE_INTEGER)
@@ -1155,7 +1162,7 @@ void emit_program(FILE *out, Program *program) {
     if (headers & C_STDIO) fputs("#include <stdio.h>\n", out);
     if (headers & C_STDLIB) fputs("#include <stdlib.h>\n", out);
     if (program->variants || program->tables || program->uses_range_type)
-        fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; const uint8_t *text; } data; };\n", out);
+        fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; uint32_t rune; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
         emit_tables(out, program);
     if (program->runtime_step_check)

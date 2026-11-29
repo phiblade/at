@@ -77,6 +77,8 @@ Use `Type(value)` to convert between integer and floating-point types, including
 
 Float-to-integer casts truncate toward zero, so `U8(255.9)` gives `255`. The compiler rejects known NaN, infinity, and values outside the integer range after truncation, including `U8(-1.0)`. Dynamic casts use C11's unchecked conversion. Integer-to-integer casts retain C's unsigned wrapping, so `U8(-1)` gives `255`.
 
+Write `c"猫"` or `c"\u{732B}"` for a `Rune`. Both spellings denote the same Unicode scalar and match the same pattern. `U32(c"猫")` gives its code point, `0x732B`.
+
 Byte literals have type `U8` on their own. Write `b"A"` for ASCII 65, `b"\n"` for a line feed, and `b"\xFF"` for 255. Each literal must decode to exactly one byte.
 
 ```text

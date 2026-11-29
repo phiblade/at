@@ -227,7 +227,7 @@ At has fixed-width, native, and C ABI type names. Fixed-width types specify thei
 
 C's three character types have separate identities. The target determines the signedness of `CChar`. `F32` and `F64` are fixed-width types with their own identities. The C11 backend checks their storage widths on targets where programs use them.
 
-The planned `Rune` type holds one Unicode scalar value in four bytes. `U8` holds one byte.
+A `Rune` holds one Unicode scalar value in four bytes (`uint32_t` in C11). Runes compare in code point order. An explicit integer cast reads the code point, as in `U32(c"猫") == 0x732B`.
 
 ```text
 letter: Rune := c"猫"
@@ -235,7 +235,7 @@ newline := c"\n"
 byte := b"a"
 ```
 
-A byte literal has type `U8` and must decode to exactly one byte. It accepts a literal ASCII character, the escapes `\n`, `\r`, `\t`, `\0`, `\\`, and `\"`, or `\x` followed by exactly two hexadecimal digits. The planned `Rune` literal holds one Unicode scalar. Its proposed escapes include `\u{732B}`.
+A byte literal has type `U8` and must decode to exactly one byte. It accepts a literal ASCII character, the escapes `\n`, `\r`, `\t`, `\0`, `\\`, and `\"`, or `\x` followed by exactly two hexadecimal digits. A rune literal accepts one UTF-8 scalar, the same simple escapes, or `\u{…}` with one to six hexadecimal digits. Valid values are U+0000 through U+10FFFF, excluding U+D800 through U+DFFF. A base letter followed by a combining mark is two scalars.
 
 ## Strings
 
@@ -549,7 +549,7 @@ result := 5 if condition else 10
 
 An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
 
-`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed range value narrows the input to a one-parameter lambda. Unicode character patterns are planned.
+`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, rune, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed range value narrows the input to a one-parameter lambda.
 
 ```text
 digit := match @number:

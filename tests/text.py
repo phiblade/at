@@ -11,11 +11,15 @@ with TemporaryDirectory() as temp:
     root = Path(temp)
 
     def check(source, output=b"", error=None):
-        (root / "main.at").write_text(dedent(source).strip() + "\n", encoding="utf-8")
+        if isinstance(source, bytes):
+            (root / "main.at").write_bytes(source)
+        else:
+            (root / "main.at").write_text(dedent(source).strip() + "\n", encoding="utf-8")
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True, text=True, env=env)
+        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True,
+                                encoding="utf-8", errors="backslashreplace", env=env)
         if error:
             assert result.returncode == 1 and error in result.stderr, result.stderr
             return
@@ -69,7 +73,51 @@ with TemporaryDirectory() as temp:
         0 if formats and counts and types and nulls else 1
     ''')
 
+    check(r'''
+        type Letter = Rune
+        struct Label: first: ~Letter
+        function set(p: ~Rune@, r: Rune): p@ = r
+        function tag(x: Rune | U8 | I64):
+            match x:
+                c"A": 1
+                b"A": 2
+                65: 3
+                Rune: (r) => I64(r)
+                _: 0
+        label: ~Label := {}
+        zero := label.first == c"\0"
+        set(&label.first, c"猫")
+        marks := [c"é", c"猫", c"🍵"]
+        raw := marks[0] == c"\u{e9}" and marks[1] == c"\u{732B}" and marks[2] == c"\u{1F375}"
+        ordered := c"\u{D7FF}" < c"\u{E000}" and c"\u{FFFF}" < c"\u{10000}"
+        escaped := U32(c"\u{10ffff}") == 0x10ffff and I64(c"\\") == 92 and c"\"" == c"\u{22}"
+        typed := tag(c"A") == 1 and tag(b"A") == 2 and tag(65) == 3 and tag(label.first) == 0x732b
+        fallback := c"\0" or c"🍵"
+        0 if zero and raw and ordered and escaped and typed and fallback == marks[2] and c"\n" == c"\u{00000A}" else 1
+    ''')
+
+    for literal in ('c""', 'c"ab"', 'c"e\u0301"', r'c"\u{41}B"'):
+        check(literal, error="exactly one Unicode scalar")
+    for digits in ("D800", "dfff", "110000", "FFFFFF"):
+        check(r'c"\u{' + digits + '}"', error="outside the Unicode scalar range")
+    for digits in ("", "1234567", "0x41", "-1", "xyz"):
+        check(r'c"\u{' + digits + '}"', error="one to six hex digits")
+    for invalid in (b"\x80", b"\xc0\x80", b"\xc2", b"\xe2\x28\xa1", b"\xe0\x9f\x80",
+                    b"\xf0\x8f\xbf\xbf", b"\xf0\x9f\x8d", b"\xf5\x80\x80\x80"):
+        check(b'c"' + invalid + b'"\n', error="invalid UTF-8")
+    for invalid in (b"\xed\xa0\x80", b"\xf4\x90\x80\x80"):
+        check(b'c"' + invalid + b'"\n', error="outside the Unicode scalar range")
+
     for source, error in [
+        (r'c"\u0041"', "expected '{'"),
+        (r'c"\u{41"', "expected '}'"),
+        (r'c"\q"', "unknown rune escape"),
+        (r'c"\"', "unterminated rune literal"),
+        ('x: Rune := 65', "expected type 'Rune'"),
+        ('x: U32 := c"A"', "got 'Rune'"),
+        ('c"A" + c"B"', "got 'Rune'"),
+        ('match c"A": b"A": 0', "match pattern must have the subject's type"),
+        ('match c"A": c"A": 0', "match must cover all possible values"),
         ('x: U8[2] := "ab"', "array length does not match"),
         ('x: U8[4] := "ab"', "array length does not match"),
         ('x: I64[] := "ab"', "requires U8 or CChar array elements"),

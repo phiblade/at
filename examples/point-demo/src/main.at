@@ -21,8 +21,12 @@ east: Int := 3
 north: Int := 4
 position: ~geo.Point := {y = north, x = east}
 start := position
-offset := (dx: I64, dy: I64): geo.Offset => {dx, dy}
-steps: ~geo.Offset[] := [offset(+1, +2), {dy = 1}]
+offset := (mark: Rune): geo.Offset =>
+	match mark:
+		c"↗": {+1, +2}
+		c"↑": {dy = 1}
+		_: {}
+steps: ~geo.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 
 manhattan: distance.Metric := (dx: I64, dy: I64) =>
 	x := -dx if dx < 0 else dx
