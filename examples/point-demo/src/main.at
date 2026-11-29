@@ -1,7 +1,7 @@
 import geometry as geo,
 	geometry.measure,
 	trace,
-	cmath, cstdlib, text
+	math, stdlib, text
 
 range Checkpoint:
 	Departure = 25
@@ -36,9 +36,9 @@ manhattan: geo.Metric := (dx: I64, dy: I64) =>
 route := Route{[[&origin, &start], [&start, &origin]]}
 homeward := route.legs[1]
 blocksToOrigin := measure(homeward[0], homeward[1], manhattan)
-expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
+expectedBlocks := stdlib.abs(CInt(start.x)) + stdlib.abs(CInt(start.y))
 # The direct route is five blocks as the crow flies.
-directBlocks := cmath.hypot(Double(start.x), Double(start.y))
+directBlocks := math.hypot(Double(start.x), Double(start.y))
 # Each city block measures half a mile on this map.
 milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 

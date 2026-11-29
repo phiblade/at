@@ -176,6 +176,26 @@ with TemporaryDirectory() as temp:
     entry.write_text("import cstdio.projectOnly\n")
     assert "/lib/cstdio.at" in build(error="unknown name in import")
 
+    # The short and prefixed names share declarations, even across a re-export.
+    (src / "streams").mkdir()
+    (src / "streams/index.at").write_text("import cstdio.FILE as Stream, stdio.tmpfile as openFile\n")
+    (src / "stdio").mkdir()
+    (src / "stdio/fclose.at").write_text("function decoy(): 1\n")
+    entry.write_text("import stdio.fclose, streams, stdlib, string, ctype, errno, math as m\n"
+                     "handle: ~streams.Stream@ := streams.openFile()\n"
+                     "ok := handle != 0 and fclose(handle) == 0 and errno.ERANGE != 0\n"
+                     'wordOK := string.strlen("abc") == 3 and ctype.isalpha(b"A") != 0\n'
+                     "42 if ok and wordOK and stdlib.abs(-3) == 3 and m.hypot(3.0, 4.0) == 5.0\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+
+    # A qualified file with a short libc basename still declares its own native symbols.
+    (src / "app").mkdir()
+    (src / "app/math.at").write_text("function appHook() => CInt\nfunction answer(): 42\n")
+    entry.write_text("import app.math.answer\nanswer()\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+
     # An additional root can supply a directory module and its sibling imports.
     # Order roots before comparing prefix lengths, just as for the system root.
     first = root / "first root"

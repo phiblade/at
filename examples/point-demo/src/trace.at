@@ -1,4 +1,4 @@
-import cstdio, lines, text
+import stdio, lines, text
 
 range EncodeError:
 	InvalidInput
@@ -79,22 +79,22 @@ function checkDigit(code: I64) => I64:
 
 # Preserve the first failing trace for inspection.
 function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
-	file: ~cstdio.FILE@ := cstdio.fopen(path, "wbx")
+	file: ~stdio.FILE@ := stdio.fopen(path, "wbx")
 	if file == 0: false
 	else:
-		written := cstdio.fwrite(data, 1, count, file)
-		closed := cstdio.fclose(file)
+		written := stdio.fwrite(data, 1, count, file)
+		closed := stdio.fclose(file)
 		written == count and closed == 0
 
 # When exclusive creation fails, show the first trace if it can be read.
 function showSavedReadings(path: CChar@) => Bool:
-	file := cstdio.fopen(path, "rb")
+	file := stdio.fopen(path, "rb")
 	if file == 0: false
 	else:
 		line: ~lines.Line := {}
 		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
 		for i from 0 to line.length:
-			if ok: ok = cstdio.fputc(line.data[i], cstdio.stdout) >= 0
+			if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
 		free(line.data)
-		closed := cstdio.fclose(file)
-		ok and closed == 0 and cstdio.fputc(b"\n", cstdio.stdout) >= 0
+		closed := stdio.fclose(file)
+		ok and closed == 0 and stdio.fputc(b"\n", stdio.stdout) >= 0

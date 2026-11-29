@@ -84,15 +84,15 @@ with TemporaryDirectory() as tmp:
     assert subprocess.run([binary], cwd=app).returncode == 3
 
     # A nested package directory can sit beside the application's entry file.
-    nested = package("nested", "name: nested\nsource: .\ndependencies:\n  math: {path: math}\n", {
+    nested = package("nested", "name: nested\nsource: .\ndependencies:\n  math: {path: math, as: arith}\n", {
         "main.at": "import group.value\nvalue()\n",
-        "group/index.at": "import math.answer\nfunction value(): answer()\n",
+        "group/index.at": "import arith.answer, math.sqrt\nfunction value(): I64(sqrt(4.0)) + answer()\n",
         "math/at.yml": "name: math\n",
-        "math/src/index.at": "function answer(): 42\n",
+        "math/src/index.at": "function answer(): 40\n",
     })
     build(nested)
     assert subprocess.run([nested / "bin/main"], cwd=nested).returncode == 42
-    (nested / "group/math.at").write_text("function answer(): 1\n")
+    (nested / "group/arith.at").write_text("function answer(): 1\n")
     build(nested, error="conflicts with package dependency")
 
     for text, diagnostic in [
@@ -110,6 +110,7 @@ with TemporaryDirectory() as tmp:
         (manifest.replace("path: ../right", "path: ../missing"), "missing"),
         (manifest.replace("as: l", "as: if"), "At identifier"),
         (manifest.replace("as: l", "as: right"), "duplicate dependency namespace"),
+        (manifest.replace("as: l", "as: math"), "dependency namespace 'math' conflicts"),
         (manifest.replace("as: l", "as: text"), "conflicts with"),
         (manifest.replace("as: l", "as: calc"), "conflicts with"),
     ]:

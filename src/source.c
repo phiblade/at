@@ -14,10 +14,16 @@ const CHeaderBinding c_bindings[C_HEADER_COUNT] = {
     [C_MATH]   = {"cmath.at",   "math.h"},
 };
 
-static CHeader binding_header(const char *base)
+static CHeader binding_header(const char *path, const char *base)
 {
-    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
-        if (strcmp(base, c_bindings[i].module) == 0) return i;
+    /* Unprefixed aliases live directly in the bundled library. A project's
+       own geometry/math.at remains an ordinary At module. */
+    size_t dir = (size_t)(base - path);
+    bool bundled = dir == strlen(AT_LIBRARY_DIR "/") && memcmp(path, AT_LIBRARY_DIR "/", dir) == 0;
+    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i) {
+        const char *module = c_bindings[i].module;
+        if (strcmp(base, module) == 0 || (bundled && strcmp(base, module + 1) == 0)) return i;
+    }
     return C_NONE;
 }
 
@@ -46,7 +52,7 @@ static bool stat_directory(char *path, struct stat *info) {
 SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    CHeader header = binding_header(base);
+    CHeader header = binding_header(path, base);
     bool barrel = strcmp(base, "index.at") == 0;
     if (missing) *missing = false;
     FILE *input = fopen(path, "rb");

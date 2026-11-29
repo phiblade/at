@@ -67,10 +67,10 @@ name: calculator
 dependencies:
   arithmetic:
     path: ../arithmetic
-    as: math
+    as: arith
 ```
 
-If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `math.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import math.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
+If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
 
 A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
 
@@ -584,7 +584,7 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. At searches the bundled `lib/` first, the importing file’s directory second, and any `-I` directories in command-line order. For example, `at src/main.at -I shared -I vendor` also lets `import math.geometry as geo` find `shared/math/geometry.at`. Relative `-I` paths start at the compiler’s working directory. All imported sources compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. At searches the bundled `lib/` first, the importing file’s directory second, and any `-I` directories in command-line order. For example, `at src/main.at -I shared -I vendor` also lets `import shapes.geometry as geo` find `shared/shapes/geometry.at`. Relative `-I` paths start at the compiler’s working directory. All imported sources compile into one C11 translation unit.
 
 To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
 
@@ -604,37 +604,39 @@ For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/
 ## Call C from At
 
 ```text
-import cstdlib
-cstdlib.abs(-42)  # Exits with 42.
+import stdlib
+stdlib.abs(-42)  # Exits with 42.
 ```
 
-`lib/cstdlib.at` declares the C signature in At.
+`lib/stdlib.at` declares the C signature in At.
 
 ```text
 function abs(value: CInt) => CInt
 ```
 
-A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import cstdio.fopen` selects the bundled declaration even when the project contains `cstdio/fopen.at`.
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio.fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+
+Use the C header name for an import. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `at.yml`.
 
 | Import | C11 facilities available in At |
 | --- | --- |
-| `cstdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
-| `cstdlib` | Integer absolute value, string-to-number conversion, `rand`, `system`, exit status constants |
-| `cstring` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
-| `cctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `cstdio.EOF`. |
-| `cerrno` | Read the current `errno` after a failing call and the C11 constants `EDOM`, `EILSEQ`, and `ERANGE` |
-| `cmath` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
+| `stdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
+| `stdlib` | Integer absolute value, string-to-number conversion, `rand`, `system`, exit status constants |
+| `string` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
+| `ctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `stdio.EOF`. |
+| `errno` | Read the current `errno` after a failing call and the C11 constants `EDOM`, `EILSEQ`, and `ERANGE` |
+| `math` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
 
 ```text
-import cmath, cstring
+import math, string
 
-radius := cmath.hypot(3.0, 4.0)
-42 if radius == 5.0 and cstring.strlen("猫") == 3
+radius := math.hypot(3.0, 4.0)
+42 if radius == 5.0 and string.strlen("猫") == 3
 ```
 
-Both At drivers link the math library when an import reaches `cmath`. When compiling emitted C yourself on Unix, put `-lm` after the source or objects. C string functions operate on bytes up to the first NUL. For binary data, pass an explicit byte count to `memcmp`, `memcpy`, or `memmove`. Use `memmove` when the buffers overlap.
+Both At drivers link the math library when an import reaches `math`. When compiling emitted C yourself on Unix, put `-lm` after the source or objects. C string functions operate on bytes up to the first NUL. For binary data, pass an explicit byte count to `memcmp`, `memcpy`, or `memmove`. Use `memmove` when the buffers overlap.
 
-Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `cstdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
+Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `stdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
 
 ```text
 shortest: Short := -12
@@ -643,7 +645,7 @@ scale: Float := 0.5
 weight: Double := 1.25
 ```
 
-`CInt` means the target's signed C `int`. It accepts in-range integer literals, `U8`, and `Bool`, and widens to `I64`. For example, `cstdio.getchar()` returns a `CInt` so the caller can distinguish every input byte from the negative end-of-file indicator.
+`CInt` means the target's signed C `int`. It accepts in-range integer literals, `U8`, and `Bool`, and widens to `I64`. For example, `stdio.getchar()` returns a `CInt` so the caller can distinguish every input byte from the negative end-of-file indicator.
 
 To call your own C function, declare it in any At source file and supply the object that defines it. For example, this entry file expects the C signature `int64_t checksum(const uint8_t *data, int64_t count)`.
 
@@ -663,26 +665,26 @@ Repeat `--link-object` to pass additional objects or static archives in link ord
 ## Open a file with libc
 
 ```text
-import cstdio
+import stdio
 
 function readFirst(path: CChar@) => CInt:
-	file := cstdio.fopen(path, "rb")
+	file := stdio.fopen(path, "rb")
 	if file == 0: -1
 	else:
-		byte := cstdio.fgetc(file)
-		closed := cstdio.fclose(file)
+		byte := stdio.fgetc(file)
+		closed := stdio.fclose(file)
 		byte if closed == 0 else -1
 
 first := readFirst("input.bin")
 0 if first >= 0 else 1
 ```
 
-The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its definition. A stream has type `~cstdio.FILE@` because libc updates its position and buffers even during reads. At lets you compare a handle with `0`, store it, pass it, and return it. Close each successfully opened stream once. After `fgetc` returns a negative result, `feof` and `ferror` distinguish end of file from a read error while the stream is still open.
+The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its definition. A stream has type `~stdio.FILE@` because libc updates its position and buffers even during reads. At lets you compare a handle with `0`, store it, pass it, and return it. Close each successfully opened stream once. After `fgetc` returns a negative result, `feof` and `ferror` distinguish end of file from a read error while the stream is still open.
 
-`cstdio.stdin`, `cstdio.stdout`, and `cstdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~cstdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
+`stdio.stdin`, `stdio.stdout`, and `stdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~stdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
 
 ```text
-import cstdio as io
+import stdio as io
 
 byte := io.fgetc(io.stdin)
 if byte != io.EOF:
@@ -696,4 +698,4 @@ else:
 
 `fopen` accepts a NUL-terminated `CChar@` path and mode. A quoted literal in that context supplies the C string directly. Use `path: CChar@ := "input.bin"` to keep one for later, or `path: ~CChar[] := "input.bin"` for a writable copy. An unannotated string still has type `U8@`.
 
-For binary I/O, `cstdio.fread(buffer, 1, count, file)` borrows writable storage through `~Void@`. `cstdio.fwrite(buffer, 1, count, file)` borrows readable storage through `Void@`. Both return the number of complete elements transferred as a `CSize`. With element size 1, this is a byte count. The caller supplies a count that fits the buffer.
+For binary I/O, `stdio.fread(buffer, 1, count, file)` borrows writable storage through `~Void@`. `stdio.fwrite(buffer, 1, count, file)` borrows readable storage through `Void@`. Both return the number of complete elements transferred as a `CSize`. With element size 1, this is a byte count. The caller supplies a count that fits the buffer.

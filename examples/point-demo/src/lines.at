@@ -1,4 +1,4 @@
-import cstdio
+import stdio
 
 range ReadStatus:
 	LineReady
@@ -12,10 +12,10 @@ struct Line:
 
 # Start with an empty Line. Reuse it across reads and free its data when done.
 # The length excludes the newline. Embedded NUL bytes belong to the line.
-function readLine(file: ~cstdio.FILE@, line: ~Line@) => ReadStatus:
+function readLine(file: ~stdio.FILE@, line: ~Line@) => ReadStatus:
 	@line.length = 0
 	ok: ~Bool := true
-	byte: ~CInt := cstdio.fgetc(file)
+	byte: ~CInt := stdio.fgetc(file)
 	while ok and byte >= 0 and byte != b"\n":
 		if @line.length == @line.capacity:
 			next: U64 := 64 if @line.capacity == 0 else U64(@line.capacity) * 2
@@ -27,6 +27,6 @@ function readLine(file: ~cstdio.FILE@, line: ~Line@) => ReadStatus:
 		if ok:
 			@line.data[@line.length] = U8(byte)
 			@line.length += 1
-			byte = cstdio.fgetc(file)
-	if not ok or cstdio.ferror(file) != 0: ReadFailed
+			byte = stdio.fgetc(file)
+	if not ok or stdio.ferror(file) != 0: ReadFailed
 	else: LineReady if byte >= 0 or @line.length > 0 else EndOfFile

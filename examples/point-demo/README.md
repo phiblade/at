@@ -13,7 +13,7 @@ cd examples/point-demo
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/at src/main.at -o bin/main`.
+The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry file imports `math`, `stdlib`, and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/at src/main.at -o bin/main`.
 
 ## Where to look
 
@@ -32,6 +32,6 @@ The manifest selects `src/main.at`. The package builder creates `bin/` and write
 | Pack and unpack with pre-test and post-test loops, integer arithmetic, and block and inline conditionals. `samples == 0` guards the first read. `takeNewest(&code)` edits a value parameter's local copy. The recursive check digit uses the zero supplied by an omitted `else`. | [trace.at](src/trace.at) |
 | Build the readable trace in a writable byte array initialized from `"00/00/00"`. On failure, `sizeof(readings) - 1` gives `trace.saveReadings` the number of bytes preceding the terminator. Exclusive creation preserves any earlier report. | [main.at](src/main.at) |
 | Read the first saved trace when a subsequent run fails. `readLine` doubles its byte buffer with `realloc` as needed and accepts a final line without a newline. The caller can reuse the buffer for another line or free it. | [lines.at](src/lines.at), [trace.at](src/trace.at) |
-| Cross-check the Manhattan distance with libc's `abs`. The call converts the coordinates to the binding's parameter type with `CInt(start.x)` and `CInt(start.y)`. Multiplying `Double(blocksToOrigin)` by the half-mile `Float` scale converts seven blocks to 3.5 miles. | [main.at](src/main.at), [cstdlib.at](../../lib/cstdlib.at) |
+| Cross-check the Manhattan distance with libc's `abs`. The call converts the coordinates to the binding's parameter type with `CInt(start.x)` and `CInt(start.y)`. Multiplying `Double(blocksToOrigin)` by the half-mile `Float` scale converts seven blocks to 3.5 miles. | [main.at](src/main.at), [stdlib.at](../../lib/stdlib.at) |
 | In `takeNewest`, the `match` arm extracts the newest reading. Its final `*:` drops that pair of digits from the packed number after saving the reading to return. | [trace.at](src/trace.at) |
 | Try the trace encoder at both ends of a byte's range. The `U8[]` buffer supplies hexadecimal `0x00`, which packs successfully, and octal `0o377` (255), which exceeds the two-digit reading limit and produces `InvalidReading`. | [main.at](src/main.at) |

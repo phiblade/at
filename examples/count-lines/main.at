@@ -1,15 +1,15 @@
-import cstdio, text
+import stdio, text
 
 lines: ~I64 := 0
 do:
-	byte := cstdio.fgetc(cstdio.stdin)
+	byte := stdio.fgetc(stdio.stdin)
 	if byte == b"\n": lines += 1
-while byte != cstdio.EOF
+while byte != stdio.EOF
 
-if cstdio.ferror(cstdio.stdin) != 0:
-	cstdio.fputs("count-lines: read error\n", cstdio.stderr)
+if stdio.ferror(stdio.stdin) != 0:
+	stdio.fputs("count-lines: read error\n", stdio.stderr)
 	1
 else:
-	ok := text.print("%d\n", [lines], 1) and cstdio.fflush(cstdio.stdout) == 0
-	if not ok: cstdio.fputs("count-lines: write error\n", cstdio.stderr)
+	ok := text.print("%d\n", [lines], 1) and stdio.fflush(stdio.stdout) == 0
+	if not ok: stdio.fputs("count-lines: write error\n", stdio.stderr)
 	0 if ok else 1
