@@ -466,10 +466,51 @@ with TemporaryDirectory() as temp:
         result := select(p, &calls)@ += replace(p)
         42 if x == 42 and result == 42 and calls == 1
     """)
+    check("""
+        function relay(slot: I64@@) => I64@: slot@
+        struct Cursor: p: I64~@
+        function redirect(slot: I64~@@, dest: I64@): @slot = dest
+        a := 10
+        b := 42
+        cursor: ~Cursor := {&a}
+        slot: I64~@@ := &cursor.p
+        redirect(slot, &b)
+        42 if relay(slot) == &b and slot[0][0] == 42
+    """)
+    check("""
+        function borrow(p: ~I64@) => ~I64@: slot := &p; @slot
+        n: ~I64 := 0
+        p := borrow(&n)
+        slot := &p
+        indirect: ~I64@@@ := &slot
+        indirect@@@ = 42
+        n
+    """)
+    # Snapshot the store destination before the RHS redirects the caller's pointer.
+    check("""
+        function redirect(slot: ~I64~@@, dest: ~I64@) => I64: @slot = dest; 21
+        a: ~I64 := 0
+        b: ~I64 := 0
+        p: ~I64~@ := &a
+        p@ = redirect(&p, &b)
+        p[0] = redirect(&p, &a)
+        a + b
+    """)
+    check("""
+        a := 1; b := 42
+        first := &a; second := &b
+        p: I64@~@ := &first
+        p = &second
+        @@p
+    """)
     local_address = "cannot return the address of a local"
     param_address = "cannot return the address of a value parameter"
     for source, error in [
         ("function f(): n := 1; &n", local_address),
+        ("function f(p: I64@): &p", param_address),
+        ("function f(p: I64@): copy := p; &copy", local_address),
+        ("function f(): n := 1; p := &n; slot := &p; slot@", local_address),
+        ("function f(): n := 1; p := &n; slot := &p; triple := &slot; triple[0][0]", local_address),
         ("function f(n: ~I64) => ~I64@: &n", param_address),
         ("import lib\nfunction f(b: lib.Box): &b.n", param_address),
         ("function f(): a := [1]; p := &a[0]; 0 + p", local_address),
@@ -488,7 +529,11 @@ with TemporaryDirectory() as temp:
         ("p: @I64 := 0", "pointer types use postfix '@'"),
         ("function f() => @~I64: 0", "pointer types use postfix '@'"),
         ("p: I64~ := 0", "expected '@' after pointer qualifier"),
-        ("p: I64@@ := 0", "pointers to pointers"),
+        ("function f(p: I64@@): @p = 0", "assignment requires writable storage"),
+        ("function f(p: I64~@@): p@@ = 1", "assignment requires writable storage"),
+        ("function f(p: ~I64~@@) => I64~@@: p", "expected pointer of type 'I64~@@'"),
+        ("function f(p: I64~@@) => ~I64~@@: p", "expected pointer of type '~I64~@@'"),
+        ("function f(p: ~I64@@) => ~I64~@@: p", "writable pointer requires writable storage"),
         ("p: I64@[4] := [0, 0, 0, 0]", "arrays of pointers"),
         ("p: I64[4]@ := 0", "pointers to whole arrays"),
         ("p: I64@ := 0; q: Bool@ := 0; p == q", "pointers to the same type"),
@@ -518,7 +563,6 @@ with TemporaryDirectory() as temp:
         ("struct S: n: I64\nfunction make(): S{1}\np := &make().n", "address of a temporary"),
         ("p := &[1][0]", "address of a temporary"),
         ("a := [1]; p := &a", "pointers to whole arrays"),
-        ("n := 1; p := &n; q := &p", "pointers to pointers"),
         ("function f(p: ~I64@): p@ = 1\na := [0]; f(a)", "requires writable storage"),
         ("function f(p: ~I64@): p[0] += 1\nf([0])", "requires writable storage"),
         ("function f(p: ~I64@): p@ = 1\nfunction g(q: I64@): f(q)", "requires writable storage"),

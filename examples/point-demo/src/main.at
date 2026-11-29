@@ -66,8 +66,7 @@ reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
 if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
 for reading: I64@ in samples:
-	reverse -= 1
-	if @reverse != @reading:
+	if trace.previous(&reverse) != @reading:
 		verified &= !reverseOK
 
 readings: ~U8[] := "00/00/00"

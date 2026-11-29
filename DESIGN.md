@@ -640,7 +640,7 @@ Both forms allow reads through `T@` and updates through `~T@`. For example, `@p 
 
 Local annotations support all four combinations of pointer and pointee permissions. A local of type `T~@` or `~T~@` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
 
-`&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `~T@` and read-only storage produces `T@`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
+`&` takes the address of a local, value parameter, field, or indexed element, including a pointer stored there. The new pointer grants write access when that storage is writable. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
 
 A named array argument supplies its original storage. Passing writable storage to `T@` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
 
@@ -689,9 +689,13 @@ sizeof(array) % cursorStride == 0
 
 Construction over larger backing arrays and casts from raw pointers remain open.
 
-### Planned nested pointer types
+### Pointers to pointers
 
-For a double pointer `p`, `Point~@@` would allow `p@ = &otherPoint`, while `Point@~@` would allow `p = &otherPointer`. With `~Point@@`, a writable field of the underlying point could be updated through `@@p.x`. The same left-to-right reading would give `I64@[4]` for an array of four pointers and `I64[4]@` for a pointer to an array of four integers. These nested forms are design examples.
+Each postfix `@` adds a pointer layer. In `I64~@@`, the callee can redirect the caller’s `I64@` through `@p = other`. With `~I64@@` it can update the integer through `p@@`. A local declared `I64@~@` can itself take a new address. Taking `&` of a pointer local, parameter, or field preserves the permissions of that slot and its pointee.
+
+A conversion can drop write access to the immediate pointee. All deeper layers must match, including their permissions. This keeps a writable pointer slot from accepting an address its original type would forbid. Returning the address of a local pointer slot follows the same lifetime rule as returning the address of any other local.
+
+Arrays of pointers (`I64@[4]`) and pointers to whole arrays (`I64[4]@`) are planned.
 
 ## Allocation and runtime libraries
 

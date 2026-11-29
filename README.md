@@ -365,6 +365,21 @@ function readOr(p: I64@, fallback: I64) => I64:
 	fallback if p == 0 else @p
 ```
 
+## Redirect a caller’s pointer
+
+```text
+function redirect(slot: I64~@@, target: I64@):
+	@slot = target
+
+first := 10
+second := 42
+p: I64~@ := &first
+redirect(&p, &second)
+@p  # 42
+```
+
+The middle `~` makes the pointer stored in the caller’s slot writable. `slot@@` reads the integer through both pointers. Use `~I64@@` to let a function write the integer through a fixed slot, or `~I64~@@` to grant both permissions.
+
 ## Walk an array with a pointer
 
 ```text

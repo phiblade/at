@@ -11,6 +11,11 @@ struct Samples:
 function last(view: Samples) => I64@:
 	&view.data[view.count - 1] if view.data != 0 and view.count > 0 else 0
 
+# Step the caller's pointer back one element and read the sample there.
+function previous(cursor: I64~@@) => I64:
+	@cursor -= 1
+	cursor@@
+
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
 function encode(samples: I64@, count: I64):
 	if samples == 0 or count <= 0 or count > 9:

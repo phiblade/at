@@ -90,11 +90,17 @@ static inline bool unsigned_integer(const Type *t) {
 static inline bool is_ordinal(const Type *t) { return t == &ordinal_type || t->keys; }
 static inline bool is_table(const Type *t) { return t == &range_type || t->table; }
 
+/* In source order, starting with the pointer closest to the named type. */
+typedef struct PointerLayer {
+    PointerAccess access;
+    struct PointerLayer *next;
+} PointerLayer;
+
 typedef struct TypeRef {
     struct TypeRef *next;
     Token name;
     Token qualifier;
-    PointerAccess pointer_access;
+    PointerLayer *pointers;
     Type *resolved;
 } TypeRef;
 
@@ -144,14 +150,13 @@ typedef struct Expr {
     struct Expr *second_type_source;
     struct Inference *inference; /* Active frame for a forward type dependency. */
     struct Expr *next_check;
-    struct Expr *next_return_check;
+    struct PointerOrigin *return_checks;
     Type *expected;
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool discarded;
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
-    bool return_checked;
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
     struct Expr *next_argument;

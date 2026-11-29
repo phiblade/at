@@ -561,6 +561,20 @@ with TemporaryDirectory() as tmp:
         number if slot is Bool else 0
     """)
 
+    check("""
+        type Ref = I64@
+        type Slot = Ref@
+        type Load = (Slot) => Ref
+        function read(slot: I64@@): slot@
+        function inspect(v: Slot | Bool):
+            match v:
+                I64@@: (slot) => slot@@
+                Bool: 0
+        n := 42; p := &n; slot := &p
+        f: Load := read
+        inspect(slot) if f(slot) == p
+    """)
+
     (root / "a.at").write_text("import b\ntype First = b.Second\n")
     (root / "b.at").write_text("import a\ntype Second = I64 | a.First\n")
     check("import a", "cyclic type alias")
@@ -581,7 +595,7 @@ with TemporaryDirectory() as tmp:
         ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
         ("v: Bool | U8 := 256", "outside U8 range"),
         ("type P = I64@\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
-        ("type P = I64@\ntype Bad = P@", "pointers to pointers"),
+        ("function f(v: ~I64~@@ | Bool): match v: Bool: 0", "missing coverage for '~I64~@@'"),
         ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive struct has no finite"),
         ("type AB = I64 | Bool\nfunction f(v: AB | U8): match v: AB: 0", "missing coverage"),
         ("type AB = I64 | Bool\nfunction f(v: U8@): v is AB", "cannot match the subject"),

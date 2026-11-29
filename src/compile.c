@@ -50,10 +50,17 @@ typedef struct Inference {
     struct Inference *parent, *next;
 } Inference;
 
+typedef struct PointerOrigin {
+    Expr *expr;
+    size_t loads;
+    struct PointerOrigin *next, *next_for_expr;
+} PointerOrigin;
+
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     Type type;
     TypeRef ref;
+    PointerLayer pointer_layer;
     TypeAlias alias;
     Alternative alternative;
     VariantConversion conversion;
@@ -73,6 +80,7 @@ typedef union {
     Scope scope;
     Inference inference;
     PendingInput input;
+    PointerOrigin origin;
     UnusedLocal unused;
 } Node;
 typedef struct Block {
@@ -589,13 +597,14 @@ static TypeRef parse_single_type(Parser *p, bool *binding_writable)
         type.qualifier = type.name;
         type.name = expect(p, TOK_NAME, "expected a type name after '.'");
     }
-    if (p->token.kind == '~' || p->token.kind == '@') {
-        type.pointer_access = writable ? WRITE_POINTER : READ_POINTER;
+    PointerLayer **tail = &type.pointers;
+    while (p->token.kind == '~' || p->token.kind == '@') {
+        PointerLayer *layer = *tail = &allocate(p)->pointer_layer;
+        layer->access = writable ? WRITE_POINTER : READ_POINTER;
+        tail = &layer->next;
         qualifier = p->token;
         writable = accept(p, '~');
         expect(p, '@', "expected '@' after pointer qualifier '~'");
-        if (p->token.kind == '@' || p->token.kind == '~')
-            fail(p, p->token, "pointers to pointers are not supported yet");
     }
     if (binding_writable)
         *binding_writable = writable;
@@ -1787,8 +1796,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
 
-static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access)
+static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access, Token where)
 {
+    if (pointee->pointee && pointee->depth >= MAX_DEPTH)
+        fail(p, where, "pointer type is too deeply nested");
     if (pointee == &u8_type && access == READ_POINTER)
         return &text_type;
     for (Type *t = p->pointers; t; t = t->next)
@@ -1814,11 +1825,9 @@ static void finish_storage_type(Parser *p, TypeRef *type)
 {
     Alternative *list = NULL;
     for (TypeRef *part = type; part; part = part->next) {
-        if (part->pointer_access) {
-            check_writable_type(p, part, part->pointer_access == WRITE_POINTER);
-            if (part->resolved->pointee)
-                fail(p, part->name, "pointers to pointers are not supported yet");
-            part->resolved = pointer_type(p, part->resolved, part->pointer_access);
+        for (PointerLayer *layer = part->pointers; layer; layer = layer->next) {
+            check_writable_type(p, part, layer->access == WRITE_POINTER);
+            part->resolved = pointer_type(p, part->resolved, layer->access, part->name);
         }
         if (!type->next) continue;
         if (part->resolved->alternatives) {
@@ -2280,7 +2289,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                     if (!resolve_table_constant(p, label))
                         fail(p, label->token, "unknown associated value in match");
                 } else if (label->kind == TYPE_PATTERN &&
-                           (label->pattern.pointer_access || label->pattern.qualifier.text || !resolve_table_constant(p, label))) {
+                           (label->pattern.pointers || label->pattern.qualifier.text || !resolve_table_constant(p, label))) {
                     resolve_storage_type(p, &label->pattern);
                     label->type = label->pattern.resolved;
                 }
@@ -2525,9 +2534,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
             fail(p, expr->token, "taking the address of a temporary is not supported yet");
         if (type->element)
             fail(p, expr->token, "pointers to whole arrays are not supported yet");
-        if (type->pointee)
-            fail(p, expr->token, "pointers to pointers are not supported yet");
-        type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER);
+        type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER, expr->token);
     } else if (expr->kind == ITER_VALUE || (is_table(type) &&
                (expr->kind == INDEX || expr->kind == ITER_ELEMENT))) {
         if (!is_table(type))
@@ -2839,6 +2846,24 @@ static void record_conversion(Parser *p, Type *from, Type *to)
     *list = c;
 }
 
+/* Spell a resolved type from the base out, including each pointer's permissions. */
+static void describe_type(char *buf, size_t size, const Type *type, bool writable)
+{
+    if (!type->pointee) {
+        snprintf(buf, size, "%s%.*s", writable ? "~" : "",
+                 (int)(type->name.length < size ? type->name.length : size), type->name.text);
+        return;
+    }
+    const char *suffix = writable ? "~@" : "@";
+    size_t length = strlen(suffix);
+    if (size <= length + 3) {
+        snprintf(buf, size, "...");
+        return;
+    }
+    describe_type(buf, size - length, type->pointee, type->pointer_access == WRITE_POINTER);
+    strcat(buf, suffix);
+}
+
 static void check_type(Parser *p, Token where, Type *wanted, Type *found)
 {
     if (wanted == found) return;
@@ -2882,11 +2907,9 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
                 fail(p, where, "writable pointer requires writable storage");
             return;
         }
-        Token element = wanted->pointee->name;
-        char message[160];
-        snprintf(message, sizeof message, "expected pointer of type '%s%.*s@'",
-                 wanted->pointer_access == WRITE_POINTER ? "~" : "",
-                 (int)(element.length < 100 ? element.length : 100), element.text);
+        char name[128], message[160];
+        describe_type(name, sizeof name, wanted, false);
+        snprintf(message, sizeof message, "expected pointer of type '%s'", name);
         fail(p, where, message);
     }
     if (found->pointee)
@@ -3105,47 +3128,57 @@ static bool carries_pointer(const Type *type)
     return false;
 }
 
-static void queue_pointer_source(Expr **pending, Expr *source)
+static void queue_pointer_source(Parser *p, PointerOrigin **pending, Expr *source, size_t loads)
 {
-    if (source && !source->return_checked) {
-        source->return_checked = true;
-        source->next_return_check = *pending;
-        *pending = source;
-    }
+    if (!source) return;
+    for (PointerOrigin *seen = source->return_checks; seen; seen = seen->next_for_expr)
+        if (seen->loads == loads) return;
+    PointerOrigin *origin = &allocate(p)->origin;
+    *origin = (PointerOrigin){source, loads, *pending, source->return_checks};
+    *pending = source->return_checks = origin;
 }
 
-/* Check the origins visible in this function. Following fixed aliases on a
-   work list visits shared initializers once, even in long chains of locals. */
+/* Track addresses separately from the values loaded through them. Returning &p
+   exposes the slot; returning *(&p) exposes whatever p holds. */
 static void check_pointer_return(Parser *p, Expr *result)
 {
-    Expr *pending = NULL;
-    queue_pointer_source(&pending, result);
+    PointerOrigin *pending = NULL;
+    queue_pointer_source(p, &pending, result, 0);
     while (pending) {
-        Expr *e = pending;
-        pending = e->next_return_check;
-        if (e->type->element)
+        Expr *e = pending->expr;
+        size_t loads = pending->loads;
+        pending = pending->next;
+        if (e->type->element && !loads)
             fail(p, e->token, "cannot return a pointer to local array storage");
         if (!carries_pointer(e->type))
             continue;
         if (e->kind == ADDRESS_OF) {
+            if (loads) {
+                queue_pointer_source(p, &pending, e->operands.right, loads - 1);
+                continue;
+            }
             Expr *base = storage_base(e->operands.right);
             if (base->kind == NAME_REF)
                 fail(p, e->token, base->binding ? "cannot return the address of a local" :
                                                  "cannot return the address of a value parameter");
             /* The address designates storage reached through a pointer. */
-            queue_pointer_source(&pending, base->kind == DEREFERENCE ? base->operands.right : base->operands.left);
+            queue_pointer_source(p, &pending, base->kind == DEREFERENCE ? base->operands.right : base->operands.left, 0);
+        } else if (e->kind == DEREFERENCE) {
+            queue_pointer_source(p, &pending, e->operands.right, loads + 1);
+        } else if (e->kind == INDEX && e->operands.left->type->pointee) {
+            queue_pointer_source(p, &pending, e->operands.left, loads + 1);
         } else if (e->kind == NAME_REF && e->binding && !e->binding->reassigned) {
-            queue_pointer_source(&pending, e->binding->expr);
+            queue_pointer_source(p, &pending, e->binding->expr, loads);
         } else if (e->kind == CONDITIONAL) {
-            queue_pointer_source(&pending, alternative_value(e));
-            queue_pointer_source(&pending, body_result(&e->branch->yes));
+            queue_pointer_source(p, &pending, alternative_value(e), loads);
+            queue_pointer_source(p, &pending, body_result(&e->branch->yes), loads);
         } else if (e->kind == MATCH) {
             for (MatchArm *arm = e->match->arms; arm; arm = arm->next)
-                queue_pointer_source(&pending, body_result(&arm->body));
+                queue_pointer_source(p, &pending, body_result(&arm->body), loads);
         } else if (e->kind == ARITHMETIC) {
-            queue_pointer_source(&pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right);
+            queue_pointer_source(p, &pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right, loads);
         } else if (e->kind == ASSIGN) {
-            queue_pointer_source(&pending, e->token.kind == '=' ? e->operands.right : e->operands.left);
+            queue_pointer_source(p, &pending, e->token.kind == '=' ? e->operands.right : e->operands.left, loads);
         }
     }
 }
@@ -3205,11 +3238,9 @@ static void check_coverage(Parser *p, const Expr *expr, Type *type)
         return;
     }
     if (expr->match->subject->type->alternatives) {
-        Token name = type->pointee ? type->pointee->name : type->name;
-        const char *prefix = type->pointer_access == WRITE_POINTER ? "~" : "";
-        char message[220];
-        snprintf(message, sizeof message, "match must cover all possible values (missing coverage for '%s%.*s%s')",
-                 prefix, (int)(name.length < 140 ? name.length : 140), name.text, type->pointee ? "@" : "");
+        char name[144], message[220];
+        describe_type(name, sizeof name, type, false);
+        snprintf(message, sizeof message, "match must cover all possible values (missing coverage for '%s')", name);
         fail(p, expr->token, message);
     }
     fail(p, expr->token, "match must cover all possible values or provide an '_' arm");

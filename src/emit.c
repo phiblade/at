@@ -31,9 +31,12 @@ static void function_name(FILE *out, const Function *f) {
 static void emit_type(FILE *out, const Type *type)
 {
     if (type->pointee) {
-        if (type->pointer_access == READ_POINTER)
+        bool read_only = type->pointer_access == READ_POINTER;
+        if (read_only && !type->pointee->pointee)
             fputs("const ", out);
         emit_type(out, type->pointee);
+        if (read_only && type->pointee->pointee)
+            fputs(" const", out);
         fputs(" *", out);
     } else if (type->call_result) {
         fprintf(out, "at_callable_%zu", type->callable_id);
@@ -701,6 +704,24 @@ static void reserve_branch_arrays(Writer *w, Expr *expr)
     }
 }
 
+/* Preserve the storage of a field or array, but snapshot an address if later
+   side effects (including a write through a pointer-to-pointer) can redirect it. */
+static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
+{
+    while (expr->kind == FIELD)
+        expr = expr->operands.left;
+    if (expr->kind == DEREFERENCE) {
+        emit_temporary(w, expr->operands.right, before_write);
+    } else if (expr->kind == INDEX) {
+        Expr *base = expr->operands.left;
+        bool capture = before_write || may_write(expr->operands.right);
+        emit_temporary(w, base, capture && (base->type->pointee || is_table(base->type)));
+        emit_temporary(w, expr->operands.right, true);
+    } else {
+        emit_inputs(w, expr);
+    }
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
@@ -718,14 +739,12 @@ static void emit_inputs(Writer *w, Expr *expr) {
         else
             emit_inputs(w, subject);
     } else if (expr->kind == ASSIGN) {
-        /* Prepare the target before any RHS side effects. */
-        emit_inputs(w, expr->operands.left);
+        emit_access_inputs(w, expr->operands.left, may_write(expr->operands.right));
         if (shift_operator(expr->token) || (expr->token.kind == TOK_COMPOUND_ASSIGN && expr->operands.right->contains_call))
             emit_compound_store(w, expr);
         else
             emit_inputs(w, expr->operands.right);
-    } else if (expr->kind == ARITHMETIC || expr->kind == BITWISE || expr->kind == COMPARE || expr->kind == LOGICAL_NOT ||
-               expr->kind == DEREFERENCE) {
+    } else if (expr->kind == ARITHMETIC || expr->kind == BITWISE || expr->kind == COMPARE || expr->kind == LOGICAL_NOT) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, false);
@@ -734,13 +753,8 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == ADDRESS_OF) {
         /* Prepare indices in place so the address refers to the original object. */
         emit_inputs(w, expr->operands.right);
-    } else if (expr->kind == FIELD) {
-        emit_inputs(w, expr->operands.left);
-    } else if (expr->kind == INDEX) {
-        /* Keep a named array in place so an element store reaches its original storage. */
-        Expr *base = expr->operands.left;
-        emit_temporary(w, base, (base->type->pointee || is_table(base->type)) && may_write(expr->operands.right));
-        emit_temporary(w, expr->operands.right, true);
+    } else if (expr->kind == FIELD || expr->kind == INDEX || expr->kind == DEREFERENCE) {
+        emit_access_inputs(w, expr, false);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
         Expr *first;
         if (expr->kind == CALL)

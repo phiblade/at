@@ -103,6 +103,23 @@ with TemporaryDirectory() as tmp:
         for kind in ('CInt', 'CInt | Bool'):
             build(f'n: {kind} := {limit + 1}\n42', error='literal outside target CInt range')
 
+    # Type-check the generated prototype against C at every pointer layer.
+    prototype = 'int redirect(const int *const *r, int *const *w, const int **dst, int **out)'
+    (root / 'slots.h').write_text(prototype + ';\n')
+    (root / 'slots.c').write_text(prototype + ' { *dst = *r; *out = *w; **out = 21; return **dst; }\n')
+    subprocess.run([cc, '-std=c11', '-c', 'slots.c', '-o', 'slots.o'], cwd=root, check=True)
+    build("""
+        function redirect(r: CInt@@, w: ~CInt@@, dst: CInt~@@, out: ~CInt~@@) => CInt
+        x: CInt := 21; y: ~CInt := 0
+        r := &x; w := &y
+        dst: CInt~@ := 0; out: ~CInt~@ := 0
+        got := redirect(&r, &w, &dst, &out)
+        got + y if dst == &x and out == &y
+    """, '--link-object', 'slots.o', '--emit-c')
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-include', 'slots.h',
+                    'main.c', 'slots.o', '-o', 'main'], cwd=root, check=True)
+    run()
+
     # Supply two native translation units. The caller uses read-only byte storage.
     (root / 'checksum.c').write_text(dedent("""
         #include <stdint.h>
