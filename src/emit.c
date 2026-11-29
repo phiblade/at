@@ -341,7 +341,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             emit_payload(out, expr->type);
             break;
         }
-        if (expr->kind == ITER_ELEMENT && expr->type->pointee)
+        if (expr->kind == ITER_ELEMENT && expr->expected)
             fputc('&', out);
         emit_expr(out, expr->operands.left);
         fputs(expr->operands.left->type->pointee ? "[" : ".items[", out);
@@ -385,25 +385,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         else
             emit_expr(out, expr->call.callee);
         fputc('(', out);
-        if (expr->call.spread.kind) {
-            Expr *source = expr->call.arguments;
-            /* emit_inputs has already captured any computed operand. */
-            Member *param = call_parameters(expr);
-            for (Member *field = source->type->record->fields; field; field = field->next) {
-                const char *end = begin_conversion(out, param->type.resolved, field->type.resolved);
-                emit_expr(out, source);
-                name(out, ".at_field_", field->name);
-                fputs(end, out);
-                param = param->next;
-                if (field->next)
-                    fputs(", ", out);
-            }
-        } else {
-            for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
-                emit_value(out, arg);
-                if (arg->next_argument)
-                    fputs(", ", out);
-            }
+        for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
+            emit_value(out, arg);
+            if (arg->next_argument)
+                fputs(", ", out);
         }
         fputc(')', out);
         break;
@@ -693,7 +678,10 @@ static bool may_write(const Expr *expr)
 static void reserve_branch_arrays(Writer *w, Expr *expr)
 {
     if (!expr) return;
-    if (expr->type->element && expr->injection && expr->kind != NAME_REF) {
+    if (expr->type->element && expr->injection) {
+        Expr *base = storage_base(expr);
+        if (base->kind == NAME_REF || base->kind == DEREFERENCE || base->kind == INDEX)
+            return;
         if (!expr->array_backing) {
             expr->array_backing = ++w->counter;
             statement_line(w, expr->token);
@@ -722,10 +710,13 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
     } else if (expr->kind == INDEX) {
         Expr *base = expr->operands.left;
         bool capture = before_write || may_write(expr->operands.right);
-        emit_temporary(w, base, capture && (base->type->pointee || is_table(base->type)));
+        if (base->type->element)
+            emit_access_inputs(w, base, capture);
+        else
+            emit_temporary(w, base, capture);
         emit_temporary(w, expr->operands.right, true);
     } else {
-        emit_inputs(w, expr);
+        emit_temporary(w, expr, false);
     }
 }
 
@@ -770,6 +761,13 @@ static void emit_inputs(Writer *w, Expr *expr) {
             first = expr->construct.items;
         else
             first = expr->array.items;
+        if (expr->kind == CALL && expr->call.spread_source) {
+            Expr *source = expr->call.spread_source;
+            if (!expr->call.target)
+                emit_temporary(w, expr->call.callee, may_write(source));
+            emit_access_inputs(w, source, false);
+            return;
+        }
         Expr *last_write = NULL;
         for (Expr *arg = first; arg; arg = arg->next_argument)
             if (may_write(arg))
@@ -779,7 +777,10 @@ static void emit_inputs(Writer *w, Expr *expr) {
         for (Expr *arg = first; arg; arg = arg->next_argument) {
             if (arg == last_write)
                 last_write = NULL;
-            emit_temporary(w, arg, last_write && !array_decays(arg));
+            if (array_decays(arg))
+                emit_access_inputs(w, arg, last_write != NULL);
+            else
+                emit_temporary(w, arg, last_write != NULL);
         }
     }
 }
@@ -847,7 +848,7 @@ static void emit_for(Writer *w, const Loop *loop)
     } else {
         Expr *array = variable->expr->operands.left;
         /* Keep named storage live and capture a computed array before the loop. */
-        emit_temporary(w, array, false);
+        emit_access_inputs(w, array, true);
         statement_line(w, loop->keyword);
         fputs("for (uint64_t at_cursor = 0; at_cursor < sizeof ", out);
         emit_expr(out, array);
@@ -1151,6 +1152,13 @@ void emit_program(FILE *out, Program *program) {
     }
     emit_callable_types(out, program);
     for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
+        if (layout->element) {
+            emit_type(out, layout);
+            fputs(" { ", out);
+            emit_type(out, layout->element);
+            fprintf(out, " items[%" PRId64 "]; };\n", layout->length);
+            continue;
+        }
         if (layout->custom_layout) {
             emit_variant_layout(out, layout);
             continue;
@@ -1170,14 +1178,6 @@ void emit_program(FILE *out, Program *program) {
     }
     for (VariantConversion *c = program->conversions; c; c = c->next)
         emit_variant_conversion(out, c);
-    for (Type *t = program->arrays; t; t = t->next) {
-        if (unsized_array(t))
-            continue;
-        emit_type(out, t);
-        fputs(" { ", out);
-        emit_type(out, t->element);
-        fprintf(out, " items[%" PRId64 "]; };\n", t->length);
-    }
     /* Check header declarations before an At prototype can introduce the name. */
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);

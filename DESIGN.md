@@ -632,7 +632,7 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional local arrays of fixed-width integers, native scalars, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `T@` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
+The current compiler supports positive-length, one-dimensional arrays in locals and struct fields. A field requires an explicit length. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A struct copy includes its inline array storage. A call expecting `T@` can borrow an array of `T`, including an inline field. By-value array parameters and array returns are deferred.
 
 ## Pointers and cursors
 
@@ -697,7 +697,7 @@ Each postfix `@` adds a pointer layer. In `I64~@@`, the callee can redirect the 
 
 A conversion can drop write access to the immediate pointee. All deeper layers must match, including their permissions. This keeps a writable pointer slot from accepting an address its original type would forbid. Returning the address of a local pointer slot follows the same lifetime rule as returning the address of any other local.
 
-Arrays of pointers (`I64@[4]`) and pointers to whole arrays (`I64[4]@`) are planned.
+`I64@[4]` stores four pointers to read-only integers. In `I64~@[4]` the slots can be reassigned. In `~I64@[4]` the integers can be changed through fixed slots. A value loop copies each pointer, while a reference loop such as `for slot: I64~@@ in slots` borrows each writable slot. Pointers to whole arrays (`I64[4]@`) are planned.
 
 ## Allocation and runtime libraries
 
@@ -841,6 +841,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size local arrays support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and structs, forward references, and namespace aliases. Exception handling is planned.
+The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and structs, forward references, and namespace aliases. Exception handling is planned.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

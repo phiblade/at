@@ -711,6 +711,23 @@ static bool file_name_taken(SourceFile *file, Token name)
 
 static Loop *parse_loop(Parser *p, unsigned depth);
 
+/* The opening bracket has already been consumed. */
+static Expr *parse_array_length(Parser *p, unsigned depth)
+{
+    Expr *length = NULL;
+    newlines(p);
+    if (!accept(p, ']')) {
+        length = expression(p, 1, depth + 1);
+        newlines(p);
+        expect(p, ']', "expected ']' after array length");
+    }
+    if (p->token.kind == '@')
+        fail(p, p->token, "pointers to whole arrays are not supported yet");
+    if (p->token.kind == '[')
+        fail(p, p->token, "multidimensional arrays are not supported yet");
+    return length;
+}
+
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
     Statement *s = append_statement(p, body);
     if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO || p->token.kind == TOK_FOR) {
@@ -726,16 +743,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
                 s->type = parse_storage_type(p, &s->writable);
                 if (accept(p, '[')) {
                     s->array_annotation = true;
-                    newlines(p);
-                    if (!accept(p, ']')) {
-                        s->length = expression(p, 1, depth + 1);
-                        newlines(p);
-                        expect(p, ']', "expected ']' after array length");
-                    }
-                    if (p->token.kind == '@')
-                        fail(p, p->token, "pointers to whole arrays are not supported yet");
-                    if (p->token.kind == '[')
-                        fail(p, p->token, "multidimensional arrays are not supported yet");
+                    s->length = parse_array_length(p, depth);
                 }
             }
             expect(p, TOK_BIND, "expected ':=' in binding");
@@ -969,8 +977,11 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         Member *m = &allocate(p)->member;
         m->name = field;
         m->type = parse_storage_type(p, &m->writable);
-        if (p->token.kind == '[')
-            fail(p, p->token, "array struct fields are not supported yet");
+        if (accept(p, '[')) {
+            m->length = parse_array_length(p, 0);
+            if (!m->length)
+                fail(p, field, "array fields require an explicit length");
+        }
         if (p->token.kind == '=')
             fail(p, p->token, "declared field defaults are not supported yet");
         *tail = m;
@@ -1596,7 +1607,7 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type)
     return NULL;
 }
 
-static void resolve_storage_type(Parser *p, TypeRef *type);
+static Type *field_type(Parser *p, Structure *record, Member *field);
 
 static bool needs_initializer(const Type *type)
 {
@@ -1614,19 +1625,20 @@ static void check_writable_type(Parser *p, const TypeRef *type, bool writable)
 
 static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
 {
-    if ((!type->record && !type->custom_layout) || type->complete)
+    if ((!type->record && !type->custom_layout && !type->element) || type->complete)
         return tail;
     if (type->visiting)
         fail(p, where, "recursive struct has no finite by-value layout");
     type->visiting = true;
-    if (type->record) {
+    if (type->element) {
+        tail = resolve_layout(p, type->element, where, tail);
+    } else if (type->record) {
         Structure *s = type->record;
         for (Member *m = s->fields; m; m = m->next) {
             p->file = s->file;
-            resolve_storage_type(p, &m->type);
-            check_writable_type(p, &m->type, m->writable);
-            tail = resolve_layout(p, m->type.resolved, m->type.name, tail);
-            if (needs_initializer(m->type.resolved))
+            Type *member_type = field_type(p, s, m);
+            tail = resolve_layout(p, member_type, m->type.name, tail);
+            if (needs_initializer(member_type))
                 s->needs_initializer = true;
         }
     } else {
@@ -1940,8 +1952,6 @@ static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
         fail(p, where, "opaque types can only be used through pointers");
     if (element->element)
         fail(p, where, "multidimensional arrays are not supported yet");
-    if (element->pointee)
-        fail(p, where, "arrays of pointers are not supported yet");
     Type **arrays = &p->unit->program.arrays;
     for (Type *t = *arrays; t; t = t->next)
         if (t->element == element && t->length == length)
@@ -1954,6 +1964,36 @@ static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
     t->next = *arrays;
     *arrays = t;
     return t;
+}
+
+static int64_t resolve_array_length(Parser *p, const Scope *scope, Expr *expr)
+{
+    int64_t length;
+    resolve(p, scope, expr, &i64_type);
+    if (!constant_integer(expr, &length))
+        fail(p, expr->token, "array length must be a compile-time integer");
+    if (length <= 0)
+        fail(p, expr->token, "array length must be positive in this compiler");
+    return length;
+}
+
+/* A bound can mention another record before its layout is visited. */
+static Type *field_type(Parser *p, Structure *record, Member *field)
+{
+    Type *element = field->type.resolved;
+    if (!element) {
+        p->file = record->file;
+        fail(p, field->name, "recursive array field length");
+    }
+    if (field->length && !element->element) {
+        SourceFile *file = p->file;
+        p->file = record->file;
+        field->type.resolved = NULL;
+        int64_t length = resolve_array_length(p, &(Scope){0}, field->length);
+        field->type.resolved = array_type(p, element, length, field->name);
+        p->file = file;
+    }
+    return field->type.resolved;
 }
 
 static Expr *alternative_value(const Expr *expr)
@@ -2072,23 +2112,28 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
         }
         if (!field)
             fail(p, item->token, "too many struct initializers");
-        resolve(p, scope, item, field->type.resolved);
+        resolve(p, scope, item, field_type(p, expr->type->record, field));
         field = field->next;
     }
     if (first && !first->label.text && field)
         fail(p, expr->token, "too few struct initializers");
-    if (expr->type->record->needs_initializer && (!first || first->label.text)) {
-        for (Member *m = expr->type->record->fields; m; m = m->next) {
-            if (!needs_initializer(m->type.resolved)) continue;
-            Expr *item = first;
-            while (item && !same_name(m->name, item->label))
-                item = item->next_argument;
-            if (!item) {
-                char message[192];
-                snprintf(message, sizeof message, "field '%.*s' requires an explicit initializer",
-                         (int)(m->name.length < 140 ? m->name.length : 140), m->name.text);
-                fail(p, expr->token, message);
-            }
+}
+
+/* Required fields are known once all by-value layouts have been checked. */
+static void check_omitted_fields(Parser *p, const Expr *expr)
+{
+    Expr *first = expr->construct.items;
+    if (!expr->type->record->needs_initializer || (first && !first->label.text)) return;
+    for (Member *m = expr->type->record->fields; m; m = m->next) {
+        if (!needs_initializer(m->type.resolved)) continue;
+        Expr *item = first;
+        while (item && !same_name(m->name, item->label))
+            item = item->next_argument;
+        if (!item) {
+            char message[192];
+            snprintf(message, sizeof message, "field '%.*s' requires an explicit initializer",
+                     (int)(m->name.length < 140 ? m->name.length : 140), m->name.text);
+            fail(p, expr->token, message);
         }
     }
 }
@@ -2431,15 +2476,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     return constant;
 }
 
-/* Field and array projections use their base's storage. Pointer indexing
-   and dereference designate the pointee even when the pointer was computed. */
-static Expr *storage_base(Expr *expr)
-{
-    while (expr->kind == FIELD || (expr->kind == INDEX && expr->operands.left->type->element))
-        expr = expr->operands.left;
-    return expr;
-}
-
 static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right);
 static Type *arithmetic_type(Parser *p, const Expr *expr);
 
@@ -2621,7 +2657,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         if (!field)
             fail(p, expr->token, "unknown struct field");
         expr->writable = expr->operands.left->writable && field->writable;
-        type = field->type.resolved;
+        type = field_type(p, type->record, field);
     }
     if (is_ordinal(type))
         expr->writable = false;
@@ -2825,14 +2861,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         }
         resolve_storage_type(p, &s->type);
         if (s->array_annotation) {
-            int64_t length = 0;
-            if (s->length) {
-                resolve(p, &scope, s->length, &i64_type);
-                if (!constant_integer(s->length, &length))
-                    fail(p, s->length->token, "array length must be a compile-time integer");
-                if (length <= 0)
-                    fail(p, s->length->token, "array length must be positive in this compiler");
-            }
+            int64_t length = s->length ? resolve_array_length(p, &scope, s->length) : 0;
             s->type.resolved = array_type(p, s->type.resolved, length, s->name);
         }
         check_writable_type(p, &s->type, s->writable);
@@ -3127,17 +3156,26 @@ static Type *arithmetic_type(Parser *p, const Expr *expr)
     return right->type->pointee ? right->type : &i64_type;
 }
 
-static void check_spread(Parser *p, const Expr *call)
+static void check_spread(Parser *p, Expr *call)
 {
     Token where = call->call.spread;
-    Structure *source = call->call.arguments->type->record;
-    if (!source)
+    Expr *source = call->call.arguments;
+    if (!source->type->record)
         fail(p, where, "argument spread requires a struct");
+    call->call.spread_source = source;
+    Expr **tail = &call->call.arguments;
     Member *param = call_parameters(call);
-    for (Member *field = source->fields; field; field = field->next) {
+    for (Member *field = source->type->record->fields; field; field = field->next) {
         if (!param)
             fail(p, where, "too many arguments from struct spread");
-        check_type(p, where, param->type.resolved, field->type.resolved);
+        Expr *arg = *tail = node(p, FIELD, where);
+        arg->operands.left = source;
+        arg->type = field->type.resolved;
+        arg->writable = source->writable && field->writable;
+        arg->expected = param->type.resolved;
+        check_value_type(p, arg, arg->expected);
+        arg->token = field->name;
+        tail = &arg->next_argument;
         param = param->next;
     }
     if (param)
@@ -3172,8 +3210,15 @@ static void check_pointer_return(Parser *p, Expr *result)
         Expr *e = pending->expr;
         size_t loads = pending->loads;
         pending = pending->next;
-        if (e->type->element && !loads)
-            fail(p, e->token, "cannot return a pointer to local array storage");
+        if (e->type->element && !loads) {
+            Expr *base = storage_base(e);
+            if (base->kind == DEREFERENCE)
+                queue_pointer_source(p, &pending, base->operands.right, 0);
+            else if (base->kind == INDEX && base->operands.left->type->pointee)
+                queue_pointer_source(p, &pending, base->operands.left, 0);
+            else
+                fail(p, e->token, "cannot return a pointer to local array storage");
+        }
         if (!carries_pointer(e->type))
             continue;
         if (e->kind == ADDRESS_OF) {
@@ -3335,11 +3380,15 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next)
         for (TypeAlias *a = file->aliases; a; a = a->next)
             resolve_alias(p, a);
-    Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next) {
-        for (Structure *s = file->structures; s; s = s->next)
-            tail = resolve_layout(p, &s->type, s->type.name, tail);
         p->file = file;
+        for (Structure *s = file->structures; s; s = s->next) {
+            for (Member *m = s->fields; m; m = m->next) {
+                resolve_storage_type(p, &m->type);
+                if (!m->length)
+                    check_writable_type(p, &m->type, m->writable);
+            }
+        }
         for (Function *f = file->functions; f; f = f->next) {
             for (Member *m = f->parameters; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
@@ -3350,6 +3399,10 @@ static bool check_files(Parser *p) {
             resolve_storage_type(p, &f->result);
         }
     }
+    Type **tail = &program->layouts;
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (Structure *s = file->structures; s; s = s->next)
+            tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
@@ -3401,6 +3454,8 @@ static bool check_files(Parser *p) {
             }
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
+            if (e->kind == CONSTRUCT)
+                check_omitted_fields(p, e);
             if (e->kind == NAME_REF && e->unrefined) {
                 infer_type(p, e->unrefined);
                 p->file = file;
@@ -3498,6 +3553,9 @@ static bool check_files(Parser *p) {
     }
     for (Type *v = program->variants; v; v = v->next)
         tail = resolve_layout(p, v, v->name, tail);
+    for (Type *t = program->arrays; t; t = t->next)
+        if (!unsized_array(t))
+            tail = resolve_layout(p, t, t->name, tail);
     return true;
 }
 

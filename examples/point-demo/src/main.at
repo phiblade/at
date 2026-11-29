@@ -13,6 +13,9 @@ range Failure from 1 to 3:
 	RouteMismatch
 	TraceMismatch
 
+struct Leg:
+	ends: geo.Point@[2]
+
 origin: geo.Point := {}
 east: Int := 3
 north: Int := 4
@@ -25,7 +28,8 @@ manhattan: distance.Metric := (dx: I64, dy: I64) =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
 	x + y
-blocksToOrigin := distance.measure(&start, &origin, manhattan)
+homeward := Leg{[&start, &origin]}
+blocksToOrigin := distance.measure(homeward.ends[0], homeward.ends[1], manhattan)
 expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
 # Each city block measures half a mile on this map.
 milesPerBlock: Float := 0.5

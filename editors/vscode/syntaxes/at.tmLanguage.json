@@ -75,7 +75,7 @@
     { "name": "constant.other.associated.at", "match": "\\$[a-zA-Z_][a-zA-Z_0-9]*" },
     { "include": "#imports" },
     {
-      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:([IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Void|ordinal|range)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]*(@)[ \\t]+(in)\\b",
+      "match": "\\b(for)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*:[ \\t]*(~)?[ \\t]*(?:([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*\\.[ \\t]*)?(?:([IU](?:8|16|32|64)|Bool|C?(?:U?(?:Int|Short|Long(?:Long)?)|[SU]?Char|Float|Double)|C(?:Bool|Size|PtrDiff)|F32|F64|Void|ordinal|range)|([a-zA-Z_][a-zA-Z_0-9]*))[ \\t]*((?:~[ \\t]*)?@(?:[ \\t]*(?:~[ \\t]*)?@)*)[ \\t]+(in)\\b",
       "captures": {
         "1": { "name": "keyword.control.at" },
         "2": { "name": "variable.other.at" },

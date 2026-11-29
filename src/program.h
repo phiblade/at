@@ -125,6 +125,7 @@ typedef struct TypeAlias {
 typedef struct Member {
     Token name;
     TypeRef type;
+    struct Expr *length; /* Explicit bound of an inline array field. */
     bool writable;
     struct Member *next;
 } Member;
@@ -186,13 +187,22 @@ typedef struct Expr {
         struct { struct Expr *items; int64_t length; } array;
         struct {
             struct Expr *callee;
-            Token spread; /* When present, arguments holds the one struct operand. */
+            Token spread;
+            struct Expr *spread_source; /* Shared base of the checked field arguments. */
             Function *target;
             struct Expr *arguments;
         } call;
         struct { struct Expr *left, *right; } operands;
     };
 } Expr;
+
+/* Inline projections share their base's storage; pointer indexing starts a new one. */
+static inline Expr *storage_base(Expr *expr)
+{
+    while (expr->kind == FIELD || (expr->kind == INDEX && expr->operands.left->type->element))
+        expr = expr->operands.left;
+    return expr;
+}
 
 struct RangeEntry {
     Token name;

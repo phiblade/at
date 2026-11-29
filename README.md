@@ -267,7 +267,21 @@ This program exits with `42`. The loop visits elements in index order. Each iter
 
 Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
-One-dimensional local arrays hold `I64`, `U8`, `Bool`, or named structs inline. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements, and `~` on the declaration allows writes through that binding.
+One-dimensional arrays store their elements inline, including numbers, structs, and pointers. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
+
+Struct fields require an explicit length. Copying a struct copies its array elements. When those elements are pointers, the copies still point to the same objects.
+
+```text
+struct Pair:
+	values: ~I64[2]
+
+pair: ~Pair := {[20, 21]}
+slots: ~I64@[2] := [&pair.values[0], &pair.values[1]]
+slots[1]@ += 1
+pair.values[0] + pair.values[1]  # 42
+```
+
+`~I64@[2]` gives each pointer write access to its integer. To replace a pointer in the array, use `I64~@[2]` for read-only integers or `~I64~@[2]` for writable ones. Updating an inline field's elements also requires a writable struct and field.
 
 To work on the elements in place, bind a pointer in the loop header.
 
