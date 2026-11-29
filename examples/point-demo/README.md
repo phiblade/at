@@ -4,15 +4,16 @@ The point starts at `(3, 4)`, walks to `(4, 6)` and `(4, 7)`, then follows the s
 
 ## Run it
 
-Run these commands from the repository root after building the compiler.
+From the repository root, run the package builder against the demo's [at.yml](at.yml).
 
 ```sh
-./build/at examples/point-demo/src/main.at -o build/point-demo
+cd examples/point-demo
+../../build/at-build
 ./build/point-demo
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-Meson builds and runs these same sources with `meson test -C build 'point demo'`. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. The manifest records the `src` root for planned project builds.
+The manifest selects `src/main.at` and names the output `build/point-demo`. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build, run `./build/at examples/point-demo/src/main.at -o build/point-demo` from the repository root.
 
 ## Where to look
 

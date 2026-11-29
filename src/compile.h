@@ -7,8 +7,21 @@
 
 typedef struct Compilation Compilation;
 
-/* Search the null-terminated list of additional import directories in order. */
-Compilation *at_compile(const char *entry_path, const char *const *import_dirs);
+typedef struct AtPackage AtPackage;
+
+typedef struct {
+    const char *name; /* Namespace visible in the declaring package. */
+    const AtPackage *target;
+} AtDependency;
+
+struct AtPackage {
+    const char *source_dir;
+    AtDependency *dependencies;
+    size_t dependency_count;
+};
+
+/* import_dirs is null-terminated. A supplied package graph lives until at_free. */
+Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package);
 bool at_is_input(const Compilation *unit, const struct stat *info);
 bool at_write_c(Compilation *unit, FILE *output);
 void at_free(Compilation *unit);

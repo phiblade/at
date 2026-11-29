@@ -354,13 +354,14 @@ typedef struct Import {
     Token member; /* Empty for a namespace. Otherwise a declaration in file. */
     NamePart *pending;
     struct Import *parent; /* While resolving a chain of re-exports. */
-    bool used;
+    bool used, implicit;
     struct Import *next;
 } Import;
 
 enum { C_STDIO = 1, C_STDLIB = 2 };
 
 struct SourceFile {
+    const struct AtPackage *package;
     char *path;
     char *text;
     dev_t device;
@@ -414,7 +415,7 @@ int float_integer_magnitude(double value, uint64_t *magnitude);
 bool known_wide_integer(const Expr *expr, uint64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
-SourceFile *load_source(Program *program, char *path, bool *missing);
+SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package);
 SourceFile *find_input(const Program *program, const struct stat *info);
 void free_sources(Program *program);
 

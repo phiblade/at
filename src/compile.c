@@ -61,6 +61,12 @@ typedef struct ModuleVisit {
     struct ModuleVisit *parent, *next;
 } ModuleVisit;
 
+typedef struct PackageIndex {
+    const AtPackage *package;
+    SourceFile *file; /* NULL for a package that only exposes submodules. */
+    struct PackageIndex *next;
+} PackageIndex;
+
 typedef struct PointerOrigin {
     Expr *expr;
     size_t loads;
@@ -92,6 +98,7 @@ typedef union {
     Scope scope;
     Inference inference;
     ModuleVisit module_visit;
+    PackageIndex package_index;
     PendingInput input;
     PointerOrigin origin;
     UnusedLocal unused;
@@ -110,6 +117,7 @@ struct Compilation {
 typedef struct {
     Compilation *unit;
     const char *const *import_dirs;
+    PackageIndex *package_indexes;
     SourceFile *file;
     Lexer lexer;
     Token token;
@@ -791,6 +799,7 @@ static bool file_name_taken(SourceFile *file, Token name)
 static Import *visible_import(SourceFile *file, Token name, bool qualified)
 {
     Import *import = !qualified || file->barrel ? find_import(file, name) : NULL;
+    if (qualified && import && import->implicit) return NULL;
     if (import) import->used = true;
     return import;
 }
@@ -914,19 +923,21 @@ static ptrdiff_t column(Token t) {
 static RangeTable *find_table(Parser *p, Token name)
 {
     for (RangeTable *t = p->unit->program.tables; t; t = t->next)
-        if (same_name(t->key_type.name, name))
+        if (t->file->package == p->file->package && same_name(t->key_type.name, name))
             return t;
     return NULL;
 }
 
 static RangeEntry *find_entry(Parser *p, Token name, RangeTable **owner)
 {
-    for (RangeTable *t = p->unit->program.tables; t; t = t->next)
+    for (RangeTable *t = p->unit->program.tables; t; t = t->next) {
+        if (t->file->package != p->file->package) continue;
         for (RangeEntry *e = t->entries; e; e = e->next)
             if (same_name(e->name, name)) {
                 if (owner) *owner = t;
                 return e;
             }
+    }
     return NULL;
 }
 
@@ -1548,44 +1559,97 @@ static char *import_path(Parser *p, const char *root, size_t dir, Token first, T
     return path;
 }
 
+static void select_module(Import *import, SourceFile *file, NamePart *path, NamePart *prefix)
+{
+    import->file = import->source = file;
+    while (path != prefix) {
+        NamePart *next = path->next;
+        path->next = import->pending;
+        import->pending = path;
+        path = next;
+    }
+}
+
 /* Within one root the longest matching module owns the remaining names. */
 static bool load_from_root(Parser *p, Import *import, Token first, NamePart *path,
-                           const char *root, size_t dir)
+                           const char *root, size_t dir, const AtPackage *package)
 {
     Program *program = &p->unit->program;
     for (NamePart *part = path; part; part = part->next) {
         Token last = part->name;
         bool missing;
-        SourceFile *file = load_source(program, import_path(p, root, dir, first, last, ".at"), &missing);
+        SourceFile *file = load_source(program, import_path(p, root, dir, first, last, ".at"), &missing, package);
         if (file && token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
         if (missing)
-            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing);
+            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing, package);
         if (missing) continue;
         if (!file) fail(p, first, "could not load imported file or directory module");
         if (file == program->files) fail(p, first, "cannot import the entry file main.at");
-        import->file = file;
-        while (path != part) {
-            NamePart *prefix = path->next;
-            path->next = import->pending;
-            import->pending = path;
-            path = prefix;
-        }
+        select_module(import, file, path, part);
         return true;
     }
     return false;
 }
 
+static SourceFile *package_index(Parser *p, const AtPackage *package, Token where)
+{
+    for (PackageIndex *i = p->package_indexes; i; i = i->next)
+        if (i->package == package) return i->file;
+    Token index = {.text = "index", .length = 5};
+    char *path = import_path(p, package->source_dir, strlen(package->source_dir), index, index, ".at");
+    bool missing;
+    SourceFile *file = load_source(&p->unit->program, path, &missing, package);
+    if (!file && !missing) fail(p, where, "could not load dependency index");
+    if (file == p->unit->program.files) fail(p, where, "cannot import the entry file main.at");
+    PackageIndex *i = &allocate(p)->package_index;
+    *i = (PackageIndex){package, file, p->package_indexes};
+    p->package_indexes = i;
+    return file;
+}
+
 static void load_import(Parser *p, Import *import, Token first, NamePart *path)
 {
-    if (load_from_root(p, import, first, path, AT_LIBRARY_DIR, strlen(AT_LIBRARY_DIR))) return;
+    bool system_module = load_from_root(p, import, first, path, AT_LIBRARY_DIR, strlen(AT_LIBRARY_DIR), NULL);
     const char *origin = p->file->path;
     const char *slash = strrchr(origin, '/');
     size_t dir = slash ? (size_t)(slash + 1 - origin) : 0;
-    if (load_from_root(p, import, first, path, origin, dir)) return;
+    const AtPackage *package = p->file->package;
+    if (package) {
+        for (size_t i = 0; i < package->dependency_count; ++i) {
+            const AtDependency *dep = &package->dependencies[i];
+            if (!token_is(first, dep->name)) continue;
+            if (system_module || load_from_root(p, import, first, path, origin, dir, package))
+                fail(p, first, "module conflicts with package dependency (choose an alias with 'as')");
+            const AtPackage *target = dep->target;
+            if (path->next) {
+                /* Strip the namespace before searching the dependency's source root. */
+                NamePart *head = path;
+                while (head->next->next) head = head->next;
+                head->next = NULL;
+                if (load_from_root(p, import, head->name, path, target->source_dir,
+                                   strlen(target->source_dir), target)) return;
+            } else {
+                path = NULL;
+            }
+            SourceFile *index = package_index(p, target, first);
+            if (!index) fail(p, first, "dependency has no matching module or index.at");
+            select_module(import, index, path, NULL);
+            return;
+        }
+    }
+    if (system_module || load_from_root(p, import, first, path, origin, dir, package)) return;
     for (const char *const *root = p->import_dirs; *root; ++root)
-        if (load_from_root(p, import, first, path, *root, strlen(*root))) return;
+        if (load_from_root(p, import, first, path, *root, strlen(*root), package)) return;
     fail(p, first, "could not load imported file or directory module");
+}
+
+static void append_import(SourceFile *file, Import *import)
+{
+    import->owner = file;
+    if (file->last_import) file->last_import->next = import;
+    else file->imports = import;
+    file->last_import = import;
 }
 
 static void import_files(Parser *p, ptrdiff_t top_indent) {
@@ -1604,12 +1668,8 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
             fail(p, name, "import name already in use");
         Import *import = &allocate(p)->import;
         import->name = name;
-        import->owner = p->file;
         load_import(p, import, first, path);
-        import->source = import->file;
-        if (p->file->last_import) p->file->last_import->next = import;
-        else p->file->imports = import;
-        p->file->last_import = import;
+        append_import(p->file, import);
         if (!accept(p, ',') || p->token.kind == TOK_END)
             return;
         if (p->token.kind == TOK_NEWLINE) {
@@ -3752,6 +3812,34 @@ static void check_initializers(Parser *p)
     }
 }
 
+/* Implicit dependencies are local namespaces, including inside a barrel.
+   An explicit import of the namespace can still publish it from index.at. */
+static void bind_package_dependencies(Parser *p)
+{
+    SourceFile *file = p->file;
+    const AtPackage *package = file->package;
+    for (size_t i = 0; i < package->dependency_count; ++i) {
+        const AtDependency *dep = &package->dependencies[i];
+        Token name = {.kind = TOK_NAME, .text = dep->name, .line_start = dep->name,
+                      .length = strlen(dep->name), .line = 1};
+        SourceFile *index = package_index(p, dep->target, p->token);
+        Import *existing = find_import(file, name);
+        if (existing && index && existing->file == index && !existing->pending)
+            continue;
+        if (builtin_type(name) || file_name_taken(file, name)) {
+            char message[200];
+            snprintf(message, sizeof message, "name conflicts with package dependency '%s'", dep->name);
+            fail(p, existing ? existing->name : p->token, message);
+        }
+        if (!index) continue; /* Files in the package can still be imported directly. */
+        Import *import = &allocate(p)->import;
+        import->name = name;
+        import->implicit = true;
+        import->file = import->source = index;
+        append_import(file, import);
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -3763,6 +3851,7 @@ static bool check_files(Parser *p) {
         const char *text = file->text ? file->text : "";
         p->lexer = (Lexer){text, text, 1};
         parse_file(p);
+        if (file->package) bind_package_dependencies(p);
         if (file->bindings.first) has_initializers = true;
     }
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -3845,7 +3934,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !file->barrel && !i->source->initializes)
+            if (!i->used && !i->implicit && !file->barrel && !i->source->initializes)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
@@ -4004,7 +4093,7 @@ static bool check_files(Parser *p) {
     return true;
 }
 
-Compilation *at_compile(const char *entry_path, const char *const *import_dirs) {
+Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
@@ -4013,7 +4102,7 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs) 
     char *path = strdup(entry_path);
     if (!path) {
         perror("at: allocating entry path");
-    } else if (load_source(&unit->program, path, NULL)) {
+    } else if (load_source(&unit->program, path, NULL, package)) {
         Parser p = {.unit = unit, .import_dirs = import_dirs, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;

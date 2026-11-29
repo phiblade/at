@@ -785,7 +785,7 @@ An initializer may call a function declared later. Every module binding that the
 
 ## Package manifest
 
-at.yml declares the package, source root, dependencies, and native build requirements. The following shape is provisional:
+`at-build` reads `at.yml` in the working directory. Each package has a required name, an optional source directory (default `src`), and optional local dependencies.
 
 ```yaml
 name: example
@@ -794,18 +794,15 @@ dependencies:
   glib:
     path: ../at-glib
     as: g
-native:
-  pkg-config:
-    - glib-2.0
 ```
 
-Dependencies initially use local filesystem paths. The manifest may explicitly name paths outside the package even though source imports cannot traverse upward. Registry and version-resolution features are deferred.
+Each dependency path identifies a directory containing its own manifest. Relative paths start at the declaring manifest, including when a library declares its own dependencies. Multiple paths to the same package directory share one instance.
 
-Declaring a dependency automatically binds its namespace throughout the consuming package. The manifest alias takes precedence over the dependency name. Source imports can bind individual names or files from that package.
+The dependency key supplies its namespace unless `as` gives an alias. The dependency's source-root `index.at`, when present, is implicitly imported throughout the consuming package and participates in module initialization. Implicit dependencies follow the file's explicit imports in manifest order. A package can re-export a dependency by explicitly importing it in its own `index.at`. Direct imports such as `import g.widgets` can load a dependency submodule even without a source-root index.
 
-Local/dependency root-name collisions must be rejected or resolved by manifest aliasing. The exact YAML schema is not final.
+An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including range members, belong to their declaring package.
 
-Native binding packages can declare pkg-config requirements; dependent applications inherit those native build needs.
+Registry dependencies, version resolution, and inherited native build requirements through `pkg-config` are planned extensions.
 
 ## Entry point and build tools
 
@@ -821,7 +818,7 @@ For fast compilation, the intended front end parses each source file once per bu
 
 For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
 
-The project build interface is open. Earlier proposals include `at build` (`at bd`) and `at build --release` (`at br`). Whether project builds share the compiler executable can be decided after measuring the standalone compiler.
+For a local package, `at-build` compiles its entry point into `build/<name>`. The separate executable uses LibYAML and shares the C11 compiler driver with `at`. Whether to combine the two commands remains open.
 
 Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Both profiles use the same indexing rules and omit lifetime tracking.
 

@@ -1,7 +1,15 @@
 project('at', 'c', default_options: ['c_std=c11', 'warning_level=3'])
 
-at = executable('at', 'src/main.c', 'src/compile.c', 'src/lexer.c', 'src/emit.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
-                c_args: ['-DAT_LIBRARY_DIR="' + (meson.current_source_dir() / 'lib') + '"'])
+library_dir = '-DAT_LIBRARY_DIR="' + (meson.current_source_dir() / 'lib') + '"'
+core = static_library('at-core', 'src/driver.c', 'src/compile.c', 'src/lexer.c',
+    'src/emit.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
+    c_args: [library_dir])
+at = executable('at', 'src/main.c', link_with: core)
+yaml = dependency('yaml-0.1', required: get_option('package_builder'))
+if yaml.found()
+    at_build = executable('at-build', 'src/package.c', c_args: [library_dir],
+                          dependencies: yaml, link_with: core)
+endif
 
 test('driver help', at, args: ['--help'])
 python = find_program('python3')
@@ -22,3 +30,8 @@ test('point demo', python,
      args: [files('tests/point_demo.py'), at, files('examples/point-demo/src/main.at')])
 test('count lines', python,
      args: [files('tests/count_lines.py'), at, files('examples/count-lines/main.at')])
+
+if yaml.found()
+    test('local package builds', python,
+         args: [files('tests/packages.py'), at_build, meson.current_source_dir() / 'examples/point-demo'])
+endif

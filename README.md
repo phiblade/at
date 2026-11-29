@@ -6,16 +6,16 @@ Syntax highlighting is available for VS Code and Visual Studio. [Editor setup](e
 
 ## Build the compiler
 
-On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3.
+On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3. The package builder, `at-build`, also uses LibYAML. Install `libyaml` and `pkg-config` with Homebrew, or `libyaml-dev` and `pkg-config` on Debian and Ubuntu.
 
 ```sh
-meson setup build
+meson setup build -Dpackage_builder=enabled
 meson compile -C build
 ./build/at --help
 meson test -C build
 ```
 
-Run `meson setup build` once per checkout. After editing the compiler, repeat the compile and test commands.
+Run setup once per checkout. For an existing build, use `meson configure build -Dpackage_builder=enabled`. After editing the compiler, repeat the compile and test commands. Plain `meson setup build` detects LibYAML automatically and builds the standalone compiler on either configuration.
 
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
@@ -49,6 +49,30 @@ echo $?    # 25
 ```
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
+
+## Build a local package
+
+Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at` and writes `build/<name>`. The point demo has a working manifest. From the repository root, run
+
+```sh
+cd examples/point-demo
+../../build/at-build
+./build/point-demo
+```
+
+A package can depend on another local package by naming the directory containing its manifest. Paths are relative to the manifest that declares them. The source directory defaults to `src`.
+
+```yaml
+name: calculator
+dependencies:
+  arithmetic:
+    path: ../arithmetic
+    as: math
+```
+
+If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `math.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import math.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
+
+## Function and expression basics
 
 The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.
 

@@ -1,0 +1,1 @@
+option('package_builder', type: 'feature', value: 'auto', description: 'Build the at-build project driver with LibYAML')

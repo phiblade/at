@@ -27,7 +27,7 @@ static bool stat_directory(char *path, struct stat *info) {
     return ok;
 }
 
-SourceFile *load_source(Program *program, char *path, bool *missing) {
+SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     unsigned header = 0;
@@ -53,7 +53,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing) {
        An alias of the entry file is always the entry, regardless of directory. */
     for (SourceFile *seen = program->files; seen; seen = seen->next) {
         if (same_input(seen, &info) && (seen == program->files ||
-            (seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
+            (seen->package == package && seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
              seen->c_header == header && seen->barrel == barrel))) {
             file = seen;
             goto done;
@@ -80,6 +80,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing) {
         perror("at: allocating source file");
         goto done;
     }
+    file->package = package;
     file->path = path;
     file->text = text;
     file->c_header = header;
