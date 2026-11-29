@@ -155,7 +155,7 @@ typedef struct Expr {
     bool contains_call;
     bool grouped;
     size_t temporary;
-    size_t array_backing; /* An array borrowed by a variant across a branch boundary. */
+    size_t array_backing; /* Backing for a borrowed array that outlives the generated expression. */
     size_t known_slot; /* One plus a statically known range-table index. */
     SourceFile *file;
     Type *type;
@@ -163,9 +163,11 @@ typedef struct Expr {
     struct Expr *second_type_source;
     struct Inference *inference; /* Active frame for a forward type dependency. */
     struct Expr *next_check;
+    struct Expr *next_init_use; /* Call or module binding referenced by the same body. */
     struct PointerOrigin *return_checks;
     Type *expected;
     Type *injection; /* Destination alternative selected by a contextual conversion. */
+    bool module_init; /* Evaluated in the startup code, outside a function body. */
     bool discarded;
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
@@ -240,8 +242,13 @@ typedef struct VariantConversion {
     struct VariantConversion *next;
 } VariantConversion;
 
+typedef struct {
+    Expr *uses; /* References to module storage and calls made during execution. */
+    size_t order; /* Nonzero for module storage, in startup order. */
+} InitDependencies;
+
 typedef struct Statement {
-    Token name; /* Present for a local declaration. */
+    Token name; /* Present for a storage declaration. */
     Expr *expr; /* Expression or initializer. NULL for a loop. */
     struct Loop *loop;
     struct Statement *next;
@@ -254,6 +261,7 @@ typedef struct Statement {
     Expr *length;
     bool writable;
     bool integer_known, wide_integer_known, float_known;
+    InitDependencies init;
     union { int64_t integer_value; uint64_t wide_integer_value; double float_value; };
     const Expr *constant_initializer; /* Read-only local with a target C integer constant. */
 } Statement;
@@ -327,6 +335,10 @@ struct Function {
     TypeRef result;
     Body body;
     struct Function *next;
+    InitDependencies init;
+    Statement *init_visit;
+    Function *next_init_check;
+    bool address_taken;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }
@@ -338,6 +350,7 @@ static inline Member *call_parameters(const Expr *call) {
 typedef struct Import {
     Token name;
     SourceFile *owner, *file;
+    SourceFile *source; /* Direct edge, even after resolving a re-export. */
     Token member; /* Empty for a namespace. Otherwise a declaration in file. */
     NamePart *pending;
     struct Import *parent; /* While resolving a chain of re-exports. */
@@ -362,6 +375,11 @@ struct SourceFile {
     TypeAlias *aliases;
     Expr *checks;
     Import *imports;
+    Import *last_import;
+    Body bindings;
+    SourceFile *next_init;
+    struct ModuleVisit *visit;
+    bool initializes; /* This module or a dependency runs startup code. */
     SourceFile *next;
 };
 
@@ -369,6 +387,7 @@ typedef struct {
     SourceFile *files; /* The entry file is first. */
     SourceFile *last_file;
     Body entry;
+    SourceFile *initializers;
     Type *layouts; /* By-value dependencies precede their containing aggregates. */
     Type *variants;
     Type *callables; /* Dependency-first for C typedef declarations. */

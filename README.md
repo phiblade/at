@@ -466,7 +466,7 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. All imported sources compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its declarations available through `geo`. All imported sources compile into one C11 translation unit.
 
 To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
 
@@ -478,6 +478,10 @@ measure(&origin, &point, geo.squaredLength)  # 25
 ```
 
 Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. At first tries the longest file or directory path. If both `geometry.at` and `geometry/index.at` exist, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index.
+
+An imported file can own a binding such as `count: ~I64 := initialCount()`. Its functions and importers share that storage. Initializers run once before `main.at`. Dependencies run first, independent imports run left to right, and bindings within a file initialize from top to bottom. Importing a module just for its startup effects is valid.
+
+For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/index.at`. The entry file reads it as `geo.milesPerBlock`.
 
 ## Call C from At
 

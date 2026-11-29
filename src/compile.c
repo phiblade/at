@@ -30,6 +30,7 @@ typedef struct Scope {
 typedef struct PendingInput {
     Expr *operation;
     const Scope *scope;
+    InitDependencies *init;
     struct PendingInput *next;
 } PendingInput;
 
@@ -51,6 +52,14 @@ typedef struct Inference {
     size_t index, low;
     struct Inference *parent, *next;
 } Inference;
+
+typedef struct ModuleVisit {
+    SourceFile *file;
+    Import *edge;
+    size_t index, low;
+    bool complete;
+    struct ModuleVisit *parent, *next;
+} ModuleVisit;
 
 typedef struct PointerOrigin {
     Expr *expr;
@@ -82,6 +91,7 @@ typedef union {
     Import import;
     Scope scope;
     Inference inference;
+    ModuleVisit module_visit;
     PendingInput input;
     PointerOrigin origin;
     UnusedLocal unused;
@@ -109,6 +119,7 @@ typedef struct {
     unsigned next_tag;
     size_t max_type_depth;
     PendingInput *pending_inputs;
+    InitDependencies *init;
     UnusedLocal *unused_locals;
     jmp_buf failed;
 } Parser;
@@ -762,10 +773,17 @@ static Import *find_import(SourceFile *file, Token name) {
     return NULL;
 }
 
+static Statement *find_global(SourceFile *file, Token name)
+{
+    for (Statement *s = file->bindings.first; s; s = s->next)
+        if (same_name(s->name, name)) return s;
+    return NULL;
+}
+
 static bool file_name_taken(SourceFile *file, Token name)
 {
     return find_alias(file, name) || find_structure(file, name) ||
-           find_function(file, name) || find_import(file, name);
+           find_function(file, name) || find_import(file, name) || find_global(file, name);
 }
 
 /* Ordinary imports are file-local. An index file also publishes its imports. */
@@ -802,14 +820,15 @@ static void resolve_import(Parser *p, Import *root)
             i->member = export->member;
         } else {
             if (!find_function(i->file, part->name) && !find_alias(i->file, part->name) &&
-                !find_structure(i->file, part->name))
+                !find_structure(i->file, part->name) && !find_global(i->file, part->name))
                 fail(p, part->name, "unknown name in import");
             i->member = part->name;
         }
         i->pending = part->next;
         if (i->member.text && i->pending)
             fail(p, part->name, "import path continues past a declaration");
-        if (i->member.text && builtin_type(i->name) && !find_function(i->file, i->member))
+        if (i->member.text && builtin_type(i->name) &&
+            (find_structure(i->file, i->member) || find_alias(i->file, i->member)))
             fail(p, i->name, "imported type name conflicts with a built-in type");
     }
 }
@@ -842,26 +861,30 @@ static Expr *parse_array_length(Parser *p, unsigned depth)
     return length;
 }
 
+static bool starts_binding(Parser *p)
+{
+    if (p->token.kind != TOK_NAME) return false;
+    Lexer lookahead = p->lexer;
+    int next = next_token(&lookahead).kind;
+    return next == TOK_BIND || next == ':';
+}
+
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
     Statement *s = append_statement(p, body);
     if (p->token.kind == TOK_WHILE || p->token.kind == TOK_DO || p->token.kind == TOK_FOR) {
         s->loop = parse_loop(p, depth + 1);
         return;
     }
-    if (p->token.kind == TOK_NAME) {
-        Lexer lookahead = p->lexer;
-        int next = next_token(&lookahead).kind;
-        if (next == TOK_BIND || next == ':') {
-            s->name = take(p);
-            if (accept(p, ':')) {
-                s->type = parse_storage_type(p, &s->writable);
-                if (accept(p, '[')) {
-                    s->array_annotation = true;
-                    s->length = parse_array_length(p, depth);
-                }
+    if (starts_binding(p)) {
+        s->name = take(p);
+        if (accept(p, ':')) {
+            s->type = parse_storage_type(p, &s->writable);
+            if (accept(p, '[')) {
+                s->array_annotation = true;
+                s->length = parse_array_length(p, depth);
             }
-            expect(p, TOK_BIND, "expected ':=' in binding");
         }
+        expect(p, TOK_BIND, "expected ':=' in binding");
     }
     s->expr = expression(p, 1, depth);
 }
@@ -1480,6 +1503,8 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         fail(p, name, "function name conflicts with a struct");
     if (find_alias(p->file, name))
         fail(p, name, "function name conflicts with a type alias");
+    if (find_global(p->file, name))
+        fail(p, name, "function name conflicts with a file-scope binding");
     Function *f = &allocate(p)->function;
     f->name = name;
     f->file = p->file;
@@ -1563,8 +1588,10 @@ static void import_files(Parser *p, ptrdiff_t top_indent) {
         import->name = name;
         import->owner = p->file;
         load_import(p, import, first, path);
-        import->next = p->file->imports;
-        p->file->imports = import;
+        import->source = import->file;
+        if (p->file->last_import) p->file->last_import->next = import;
+        else p->file->imports = import;
+        p->file->last_import = import;
         if (!accept(p, ',') || p->token.kind == TOK_END)
             return;
         if (p->token.kind == TOK_NEWLINE) {
@@ -1649,8 +1676,13 @@ static void parse_file(Parser *p)
                 import_files(p, top_indent);
             else if (p->file == p->unit->program.files)
                 parse_statement(p, &p->unit->program.entry, 1);
-            else
+            else if (starts_binding(p)) {
+                if (file_name_taken(p->file, p->token) || builtin_type(p->token))
+                    fail(p, p->token, "file-scope binding name already in use");
+                parse_statement(p, &p->file->bindings, 1);
+            } else {
                 fail(p, p->token, "expected a declaration or import in an imported file");
+            }
             line_start = end_statement(p);
         }
     }
@@ -1816,6 +1848,7 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result);
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
+    f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
     if (f->result.resolved)
@@ -1824,18 +1857,26 @@ static void function_reference(Parser *p, Expr *expr, Function *f)
         expr->type_source = body_result(&f->body);
 }
 
+static void bind_storage(Expr *expr, Statement *s)
+{
+    /* A qualified reference was parsed as FIELD and still holds its base. */
+    expr->kind = NAME_REF;
+    expr->binding = s;
+    expr->unrefined = NULL;
+    expr->tested = NULL;
+    expr->writable = s->writable;
+    s->used = true;
+    if (s->type.resolved)
+        expr->type = s->type.resolved;
+    if (!s->type.name.text || (s->array_annotation && !s->local_id) || unsized_array(s->type.resolved))
+        expr->type_source = s->expr;
+}
+
 static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
 {
     Binding binding = find_binding(p, scope, expr->token);
-    Statement *local = binding.local;
-    if (local) {
-        local->used = true;
-        expr->writable = local->writable;
-        expr->binding = local;
-        if (local->type.resolved)
-            expr->type = local->type.resolved;
-        if (!local->type.name.text || unsized_array(local->type.resolved))
-            expr->type_source = local->expr;
+    if (binding.local) {
+        bind_storage(expr, binding.local);
         return;
     }
     Member *param = binding.parameter;
@@ -1843,6 +1884,11 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         SourceFile *file = p->file;
         Token name = expr->token;
         follow_import(&file, &name, false);
+        Statement *global = find_global(file, name);
+        if (global) {
+            bind_storage(expr, global);
+            return;
+        }
         Function *f = find_function(file, name);
         if (f) {
             function_reference(p, expr, f);
@@ -1864,8 +1910,8 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
     expr->type = param->type.resolved;
 }
 
-/* Facts belong to a control-flow path. Match the binding as well as its
-   spelling so shadowing and deferred inputs use the right declaration. */
+/* A global may be referenced by several aliases. Parameters have no binding
+   node and are identified by name within their function. */
 static bool refine_name(Expr *name, Expr *condition, bool truth)
 {
     if (condition->kind == LOGICAL_NOT)
@@ -1877,7 +1923,7 @@ static bool refine_name(Expr *name, Expr *condition, bool truth)
 
     Expr *subject = condition->operands.left;
     if (subject->kind != NAME_REF || subject->binding != name->binding ||
-        !same_name(subject->token, name->token))
+        (!name->binding && !same_name(subject->token, name->token)))
         return false;
     name->unrefined = subject->unrefined ? subject->unrefined : subject;
     Type *tested = condition->operands.right->type;
@@ -1950,11 +1996,12 @@ static SourceFile *expression_namespace(Parser *p, const Scope *scope, Expr *exp
         return NULL;
     }
     Import *import = visible_import(file, expr->token, expr->kind == FIELD);
-    if (!import && diagnose) unbound(p, scope, expr->token, "unknown import namespace");
+    if (!import && diagnose && !find_global(file, expr->token))
+        unbound(p, scope, expr->token, "unknown import namespace");
     return import && !import->member.text ? import->file : NULL;
 }
 
-static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type **cast_type)
+static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type **cast_type, Statement **storage)
 {
     SourceFile *file = p->file;
     if (expr->kind == FIELD) {
@@ -1970,6 +2017,11 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
     follow_import(&file, &name, expr->kind == FIELD);
     Function *f = find_function(file, name);
     if (f) return f;
+    Statement *global = find_global(file, name);
+    if (global) {
+        if (storage) *storage = global;
+        return NULL;
+    }
     if (cast_type) {
         TypeAlias *alias = find_alias(file, name);
         if (alias) *cast_type = alias->resolved;
@@ -2296,13 +2348,16 @@ static void check_omitted_fields(Parser *p, const Expr *expr)
 static void defer_inputs(Parser *p, Expr *operation, const Scope *scope)
 {
     PendingInput *input = &allocate(p)->input;
-    *input = (PendingInput){.operation = operation, .scope = save_scope(p, scope), .next = p->pending_inputs};
+    *input = (PendingInput){.operation = operation, .scope = save_scope(p, scope),
+                            .init = p->init, .next = p->pending_inputs};
     p->pending_inputs = input;
 }
 
 static Type *checked_callable(Parser *p, const Expr *callee)
 {
     if (callee->type->call_result) return callee->type;
+    if (callee->kind == NAME_REF && callee->binding && callee->binding->init.order)
+        fail(p, callee->token, "module binding cannot be called");
     if (callee->kind == NAME_REF)
         fail(p, callee->token, callee->binding ? "local cannot be called" : "parameter cannot be called");
     fail(p, callee->token, "call requires a function value");
@@ -2327,6 +2382,7 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call)
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
 {
     expr->file = p->file;
+    expr->module_init = p->init && p->init->order;
     expr->next_check = p->file->checks;
     p->file->checks = expr;
     expr->expected = expected;
@@ -2358,7 +2414,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         /* Bind the body at its declaration, before resolving this function value. */
         Function *f = expr->function;
         Scope lambda = {.function = f, .parent = scope};
+        InitDependencies *outer = p->init;
+        p->init = p->unit->program.initializers ? &f->init : NULL;
         resolve_body(p, &f->body, lambda, f->result.resolved, true);
+        p->init = outer;
         function_reference(p, expr, f);
         break;
     }
@@ -2411,10 +2470,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case NAME_REF:
         resolve_name(p, scope, expr);
-        if (expr->kind == NAME_REF && !expr->writable)
-            for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
-                if (s->condition && refine_name(expr, s->condition, s->condition_true))
-                    break;
         constant = expr->kind == LITERAL;
         break;
     case ARRAY_LITERAL: {
@@ -2454,7 +2509,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type_source = expr->operands.right;
         break;
     case FIELD: {
-        Function *f = named_function(p, scope, expr, NULL);
+        Statement *global = NULL;
+        Function *f = named_function(p, scope, expr, NULL, &global);
+        if (global) {
+            bind_storage(expr, global);
+            break;
+        }
         if (f) {
             function_reference(p, expr, f);
             break;
@@ -2575,7 +2635,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case CALL: {
         Expr *callee = expr->call.callee;
         Type *cast_type = NULL;
-        Function *f = named_function(p, scope, callee, &cast_type);
+        Function *f = named_function(p, scope, callee, &cast_type, NULL);
         if (cast_type) {
             Expr *arg = expr->call.arguments;
             if (!integer_type(cast_type) && !is_float(cast_type))
@@ -2612,6 +2672,17 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve_arguments(p, scope, expr);
         break;
     }
+    }
+    if (expr->kind == NAME_REF && !expr->writable)
+        for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
+            if (s->condition && refine_name(expr, s->condition, s->condition_true))
+                break;
+    if (p->init && (expr->kind == CALL ||
+        (expr->kind == NAME_REF && expr->binding && expr->binding->init.order))) {
+        if (expr->kind == NAME_REF && p->init->order && expr->binding->init.order >= p->init->order)
+            fail(p, expr->token, "module binding used before initialization");
+        expr->next_init_use = p->init->uses;
+        p->init->uses = expr;
     }
     bool ready = true;
     if (expr->type_source) {
@@ -3006,6 +3077,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     bool runtime_result = false;
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
+        if (s->init.order) p->init = &s->init;
         if (s->loop) {
             resolve_loop(p, &scope, s->loop);
             continue;
@@ -3016,7 +3088,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
         }
-        resolve_storage_type(p, &s->type);
+        if (!s->init.order)
+            resolve_storage_type(p, &s->type);
         if (s->array_annotation) {
             int64_t length = s->length ? resolve_array_length(p, &scope, s->length) : 0;
             s->type.resolved = array_type(p, s->type.resolved, length, s->name);
@@ -3039,8 +3112,10 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                 if (integer_type(s->expr->type))
                     s->constant_initializer = integer_constant_source(s->expr);
             }
-            s->previous_binding = scope.locals;
-            scope.locals = s;
+            if (!s->init.order) {
+                s->previous_binding = scope.locals;
+                scope.locals = s;
+            }
         }
     }
     if (use_result && !result && (scope.parent || scope.function)) {
@@ -3049,7 +3124,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
              "conditional branch must end with a value");
     }
     for (Statement *s = body->first; s; s = s->next)
-        if (s->name.text)
+        if (s->name.text && !s->init.order)
             warn_unused_local(p, s, "unused local");
     return runtime_result;
 }
@@ -3364,7 +3439,7 @@ static void queue_pointer_source(Parser *p, PointerOrigin **pending, Expr *sourc
 
 /* Track addresses separately from the values loaded through them. Returning &p
    exposes the slot; returning *(&p) exposes whatever p holds. */
-static void check_pointer_return(Parser *p, Expr *result)
+static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
 {
     PointerOrigin *pending = NULL;
     queue_pointer_source(p, &pending, result, 0);
@@ -3372,16 +3447,30 @@ static void check_pointer_return(Parser *p, Expr *result)
         Expr *e = pending->expr;
         size_t loads = pending->loads;
         pending = pending->next;
-        if (e->type->element && !loads) {
+        bool aggregate = module_store && (e->type->record || e->type->element);
+        if (aggregate && (e->kind == CONSTRUCT || e->kind == ARRAY_LITERAL)) {
+            Expr *item = e->kind == CONSTRUCT ? e->construct.items : e->array.items;
+            for (; item; item = item->next_argument)
+                if (carries_pointer(item->type) || item->type->element || item->type->record)
+                    queue_pointer_source(p, &pending, item, 0);
+        }
+        Type *destination = e->injection ? e->injection : e->expected;
+        if (e->type->element && !loads && (!module_store || (destination && destination->pointee))) {
             Expr *base = storage_base(e);
+            if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+                continue;
+            if (module_store && e->module_init && base->kind != NAME_REF &&
+                base->kind != DEREFERENCE && base->kind != INDEX)
+                continue; /* Startup borrows a computed array in static storage. */
             if (base->kind == DEREFERENCE)
                 queue_pointer_source(p, &pending, base->operands.right, 0);
             else if (base->kind == INDEX && base->operands.left->type->pointee)
                 queue_pointer_source(p, &pending, base->operands.left, 0);
             else
-                fail(p, e->token, "cannot return a pointer to local array storage");
+                fail(p, e->token, module_store ? "cannot store a pointer to local array storage in a module binding" :
+                                                 "cannot return a pointer to local array storage");
         }
-        if (!carries_pointer(e->type))
+        if (!aggregate && !carries_pointer(e->type))
             continue;
         if (e->kind == ADDRESS_OF) {
             if (loads) {
@@ -3389,6 +3478,10 @@ static void check_pointer_return(Parser *p, Expr *result)
                 continue;
             }
             Expr *base = storage_base(e->operands.right);
+            if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+                continue;
+            if (base->kind == NAME_REF && module_store)
+                fail(p, e->token, "cannot store the address of a local or parameter in a module binding");
             if (base->kind == NAME_REF)
                 fail(p, e->token, base->binding ? "cannot return the address of a local" :
                                                  "cannot return the address of a value parameter");
@@ -3398,7 +3491,7 @@ static void check_pointer_return(Parser *p, Expr *result)
             queue_pointer_source(p, &pending, e->operands.right, loads + 1);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
-        } else if (e->kind == NAME_REF && e->binding && !e->binding->reassigned) {
+        } else if (e->kind == NAME_REF && e->binding && !e->binding->init.order && !e->binding->reassigned) {
             queue_pointer_source(p, &pending, e->binding->expr, loads);
         } else if (e->kind == CONDITIONAL) {
             queue_pointer_source(p, &pending, alternative_value(e), loads);
@@ -3502,7 +3595,7 @@ static void check_match(Parser *p, Expr *expr)
                        arm->input_type ? arm->input_type : subject);
         Expr *value = body_result(&arm->body);
         if (arm->lambda && carries_pointer(value->type))
-            check_pointer_return(p, value);
+            check_pointer_escape(p, value, false);
         /* Context can widen scalars and weaken pointers. Array temporaries still
            need one concrete storage type across all arms before any decay. */
         if (!expr->discarded && !infers_branch_type(expr) && value->type != expr->type &&
@@ -3517,16 +3610,142 @@ static void check_match(Parser *p, Expr *expr)
     }
 }
 
+/* Visit imports in written order. Collapse declaration cycles before scheduling
+   their initializer, so even a back edge can bring an outside dependency first. */
+static void order_initializers(Parser *p)
+{
+    Program *program = &p->unit->program;
+    SourceFile **tail = &program->initializers;
+    size_t index = 0, order = 0;
+    ModuleVisit *parent = NULL, *stack = NULL;
+    SourceFile *file = program->files;
+    while (file) {
+        ModuleVisit *v = file->visit;
+        if (!v) {
+            file->visit = v = &allocate(p)->module_visit;
+            ++index;
+            *v = (ModuleVisit){.file = file, .edge = file->imports, .parent = parent,
+                               .next = stack, .index = index, .low = index};
+            stack = v;
+        }
+        if (v->edge) {
+            SourceFile *dependency = v->edge->source;
+            v->edge = v->edge->next;
+            if (!dependency->visit) {
+                parent = v;
+                file = dependency;
+            } else if (dependency->visit->complete) {
+                file->initializes |= dependency->initializes;
+            } else if (dependency->visit->index < v->low) {
+                v->low = dependency->visit->index;
+            }
+            continue;
+        }
+        if (v->index == v->low) {
+            SourceFile *owner = NULL;
+            bool initializes = false;
+            for (ModuleVisit *m = stack; m != v->next; m = m->next) {
+                if (m->file->bindings.first) {
+                    if (owner) {
+                        char message[256];
+                        snprintf(message, sizeof message, "module initialization cycle with %s", owner->path);
+                        p->file = m->file;
+                        fail(p, m->file->bindings.first->name, message);
+                    }
+                    owner = m->file;
+                }
+                initializes |= m->file->initializes;
+            }
+            if (owner) {
+                *tail = owner;
+                tail = &owner->next_init;
+                for (Statement *s = owner->bindings.first; s; s = s->next)
+                    s->init.order = ++order;
+            }
+            while (stack != v->next) {
+                stack->complete = true;
+                stack->file->initializes = initializes || owner;
+                stack = stack->next;
+            }
+        }
+        parent = v->parent;
+        if (parent) {
+            if (v->low < parent->low) parent->low = v->low;
+            parent->file->initializes |= file->initializes;
+        }
+        file = parent ? parent->file : NULL;
+    }
+}
+
+static void queue_init_call(Function **pending, Function *f, Statement *initializer)
+{
+    if (f->init_visit != initializer && f->init.uses) {
+        f->init_visit = initializer;
+        f->next_init_check = *pending;
+        *pending = f;
+    }
+}
+
+/* An unknown indirect call can reach any address-taken function with its
+   signature. An immutable function binding identifies its target directly. */
+static void queue_init_targets(Parser *p, Function **pending, Expr *call, Statement *s)
+{
+    if (call->call.target) {
+        queue_init_call(pending, call->call.target, s);
+        return;
+    }
+    Expr *callee = call->call.callee;
+    while (callee->kind == NAME_REF && callee->binding && !callee->writable &&
+           !callee->unrefined && callee->binding->expr->type == callee->type)
+        callee = callee->binding->expr;
+    if (callee->kind == FUNCTION_REF) {
+        queue_init_call(pending, callee->function, s);
+        return;
+    }
+    for (SourceFile *file = p->unit->program.files; file; file = file->next)
+        for (Function *f = file->functions; f; f = f->next)
+            if (f->address_taken && callable_type(p, f->parameters, f->result.resolved) == call->call.callee->type)
+                queue_init_call(pending, f, s);
+}
+
+static void check_initializers(Parser *p)
+{
+    Program *program = &p->unit->program;
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        for (Statement *s = file->bindings.first; s; s = s->next) {
+            Function *pending = NULL;
+            Expr *use = s->init.uses;
+            while (use || pending) {
+                if (!use) {
+                    use = pending->init.uses;
+                    pending = pending->next_init_check;
+                }
+                if (use->kind == NAME_REF) {
+                    if (use->binding->init.order >= s->init.order) {
+                        p->file = use->file;
+                        fail(p, use->token, "module binding used before initialization");
+                    }
+                } else {
+                    queue_init_targets(p, &pending, use, s);
+                }
+                use = use->next_init_use;
+            }
+        }
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
     Program *program = &p->unit->program;
+    bool has_initializers = false;
     /* Parsing an import appends a previously unseen file to this work list. */
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         const char *text = file->text ? file->text : "";
         p->lexer = (Lexer){text, text, 1};
         parse_file(p);
+        if (file->bindings.first) has_initializers = true;
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
@@ -3536,6 +3755,8 @@ static bool check_files(Parser *p) {
             check_package_name(p, f->name);
         for (Structure *s = file->structures; s; s = s->next)
             check_package_name(p, s->type.name);
+        for (Statement *s = file->bindings.first; s; s = s->next)
+            check_package_name(p, s->name);
         for (Import *i = file->imports; i; i = i->next)
             check_package_name(p, i->name);
     }
@@ -3547,6 +3768,8 @@ static bool check_files(Parser *p) {
             resolve_alias(p, a);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
+        for (Statement *s = file->bindings.first; s; s = s->next)
+            resolve_storage_type(p, &s->type);
         for (Structure *s = file->structures; s; s = s->next) {
             for (Member *m = s->fields; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
@@ -3564,6 +3787,12 @@ static bool check_files(Parser *p) {
             resolve_storage_type(p, &f->result);
         }
     }
+    if (has_initializers) order_initializers(p);
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        p->file = file;
+        resolve_body(p, &file->bindings, (Scope){0}, NULL, false);
+    }
+    p->init = NULL;
     Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next)
         for (Structure *s = file->structures; s; s = s->next)
@@ -3571,14 +3800,18 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
-            if (!is_external(f))
+            if (!is_external(f)) {
+                p->init = has_initializers ? &f->init : NULL;
                 resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
+            }
+        p->init = NULL;
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
     while (p->pending_inputs) {
         PendingInput *input = p->pending_inputs;
         p->pending_inputs = input->next;
+        p->init = input->init;
         Expr *e = input->operation;
         infer_type(p, e->type_source);
         p->file = e->file;
@@ -3594,7 +3827,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !file->barrel)
+            if (!i->used && !file->barrel && !i->source->initializes)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
@@ -3711,12 +3944,17 @@ static bool check_files(Parser *p) {
             if (f->result.resolved->element)
                 fail(p, f->name, "array return types are not supported yet");
             if (carries_pointer(f->result.resolved))
-                check_pointer_return(p, result);
+                check_pointer_escape(p, result, false);
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Expr *e = file->checks; e; e = e->next_check) {
+            if (e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
+                Expr *base = storage_base(e->operands.left);
+                if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+                    check_pointer_escape(p, e->operands.right, true);
+            }
             if (e->kind == WIDE_INTEGER && !native_info(e->type))
                 fail(p, e->token, "integer literal exceeds I64 range (give it U64 or a fitting native integer type)");
             if (is_integer_literal(e)) {
@@ -3729,6 +3967,15 @@ static bool check_files(Parser *p) {
             }
             if (e->type == &native_types[N_F32].type) program->uses_f32 = true;
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
+        }
+    }
+    check_initializers(p);
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        p->file = file;
+        for (Statement *s = file->bindings.first; s; s = s->next) {
+            Type *type = s->type.resolved ? s->type.resolved : s->expr->type;
+            if (carries_pointer(type) || type->record || type->element)
+                check_pointer_escape(p, s->expr, true);
         }
     }
     for (Type *v = program->variants; v; v = v->next)

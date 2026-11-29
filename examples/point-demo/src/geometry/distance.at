@@ -1,5 +1,7 @@
 import point
 
+milesPerBlock: Float := 0.5
+
 type Metric = (I64, I64) => I64
 
 function distanceSquared(a: point.Point@, b: point.Point@) => I64:

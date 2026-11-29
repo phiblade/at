@@ -1,2 +1,2 @@
 import point.Point, point.Offset, point.translate
-import distance.Metric, distance.measure, distance.squaredLength, distance.distanceSquared
+import distance.milesPerBlock, distance.Metric, distance.measure, distance.squaredLength, distance.distanceSquared

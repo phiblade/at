@@ -162,3 +162,68 @@ with TemporaryDirectory() as temp:
     entry.write_text("import cstdlib.abs as absolute\nabsolute(-42)\n")
     build()
     assert subprocess.run([native]).returncode == 42
+
+    # The barrel selects a value from left and still runs its own initializer.
+    # Shared imports, repeated aliases and a side-effect-only import run once.
+    pkg = src / "startup"
+    pkg.mkdir()
+    (pkg / "shared.at").write_text("import cstdio.putchar\nbase := putchar(65)\n")
+    (pkg / "left.at").write_text("import shared, cstdio.putchar\n"
+                                 "b := putchar(shared.base + 1)\nc := putchar(b + 1)\n")
+    (pkg / "right.at").write_text("import shared.base, cstdio.putchar\ne := putchar(base + 4)\n")
+    (pkg / "index.at").write_text("import left.c as value, cstdio.putchar\nd := putchar(value + 1)\n")
+    entry.write_text("import startup.value as c, startup.right, startup as again, cstdio.putchar\n"
+                     "putchar(70)\n42 if c == 67 and again.d == 68\n")
+    assert "unused import" not in build("--emit-c")
+    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+                    saved, "-o", rebuilt], check=True)
+    for executable in (native, rebuilt):
+        run = subprocess.run([executable], capture_output=True)
+        assert (run.stdout, run.returncode) == (b"ABCDEF", 42), run
+
+    # An import cycle can call declarations on either side when just one side
+    # owns storage. A function can return the module's persistent storage.
+    (pkg / "shared.at").write_text("import left\nfunction initial(): left.seed()\n")
+    (pkg / "left.at").write_text("import shared\ncount: ~I64 := shared.initial()\n"
+                                 "values: ~I64[] := [count, 1]\np := &count\n"
+                                 "function seed(): 40\nfunction address() => ~I64@: values\n"
+                                 "increment := (n: I64) => count += n\n")
+    entry.write_text("import startup.left as l, startup.left.count as count\n"
+                     "l.increment(1)\ncount += 1\n"
+                     "42 if l.p@ == 42 and l.address()[0] == 40\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+    (pkg / "shared.at").write_text("import left\nvalue := left.count\nfunction initial(): value\n")
+    build(error="module initialization cycle")
+
+    entry.write_text("import startup.left as state\nstate.value\n")
+    for module in [
+        "value := later\nlater := 1\n",
+        "value: I64 := value\n",
+        "value := outer()\nfunction outer(): inner()\nfunction inner(): later\nlater := 1\n",
+        "type Read = () => I64\nfunction apply(f: Read): f()\n"
+        "value := apply(() => later)\nlater := 1\n",
+    ]:
+        (pkg / "left.at").write_text(module)
+        build(error="module binding used before initialization")
+    (pkg / "left.at").write_text("reader := () => later\nlater := 42\nvalue := reader()\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+
+    # Module storage keeps a callback's declared result, including when the
+    # callback mentions a later variant. A literal borrowed in a constructor
+    # has backing storage after its initializer's conditional arm exits.
+    (pkg / "left.at").write_text(
+        "type Number = I64 | Bool\nreader := () => item\nitem: Number := 40\n"
+        "struct View: data: I64@\n"
+        "view := View{[2]} if true else View{[3]}\n"
+        "function add(n: Number):\n  match n:\n    I64: (v) => v + view.data[0]\n    _: 0\n"
+        "value := add(reader())\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+    (pkg / "left.at").write_text("slot: I64~@ := 0\nfunction escape(n: I64): slot = &n; 0\nvalue := 42\n")
+    build(error="cannot store the address of a local or parameter in a module binding")
+    (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"
+                                 "  local := 42\n  View{&local}\nelse:\n  View{0}\n")
+    entry.write_text("import startup.left as state\nstate.value.data@\n")
+    build(error="cannot store the address of a local or parameter in a module binding")

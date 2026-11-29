@@ -276,7 +276,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         if (expr->unrefined)
             emit_narrowed(out, expr->unrefined, expr->type);
         else
-            variable_name(out, expr->binding ? expr->binding->local_id : 0, expr->token);
+            variable_name(out, expr->binding ? expr->binding->local_id : 0,
+                          expr->binding ? expr->binding->name : expr->token);
         break;
     case CONDITIONAL:
     case MATCH:
@@ -680,21 +681,25 @@ static bool may_write(const Expr *expr)
     return expr->contains_assignment || expr->contains_call;
 }
 
+static void reserve_array_backing(Writer *w, Expr *expr)
+{
+    Expr *base = storage_base(expr);
+    if (expr->array_backing || base->kind == NAME_REF || base->kind == DEREFERENCE || base->kind == INDEX)
+        return;
+    expr->array_backing = ++w->counter;
+    statement_line(w, expr->token);
+    if (expr->module_init) fputs("static ", w->out);
+    emit_type(w->out, expr->type);
+    fprintf(w->out, " at_backing_%zu;\n", expr->array_backing);
+}
+
 /* A computed array borrowed by a result must outlive the generated C arm.
    Reserve its storage outside the entire choice, but initialize only the taken arm. */
 static void reserve_branch_arrays(Writer *w, Expr *expr)
 {
     if (!expr) return;
     if (expr->type->element && expr->injection) {
-        Expr *base = storage_base(expr);
-        if (base->kind == NAME_REF || base->kind == DEREFERENCE || base->kind == INDEX)
-            return;
-        if (!expr->array_backing) {
-            expr->array_backing = ++w->counter;
-            statement_line(w, expr->token);
-            emit_type(w->out, expr->type);
-            fprintf(w->out, " at_backing_%zu;\n", expr->array_backing);
-        }
+        reserve_array_backing(w, expr);
     } else if (expr->type->alternatives) {
         if (expr->kind == CONDITIONAL) {
             reserve_branch_arrays(w, body_result(&expr->branch->yes));
@@ -730,6 +735,8 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
+    if (expr->module_init && array_decays(expr))
+        reserve_array_backing(w, expr);
     if (expr->kind == MATCH) {
         reserve_branch_arrays(w, expr);
         emit_match(w, expr);
@@ -925,6 +932,17 @@ static void emit_loop(Writer *w, const Loop *loop)
     fputs("}\n", w->out);
 }
 
+static void binding_declaration(FILE *out, const Statement *s)
+{
+    Type *type = s->type.resolved;
+    emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
+    /* Module objects receive their first value during startup. */
+    if (!s->init.order && !s->writable)
+        fputs(" const", out);
+    fputc(' ', out);
+    variable_name(out, s->local_id, s->name);
+}
+
 /* The caller consumes the final expression when this body supplies a value. */
 static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
     FILE *out = w->out;
@@ -940,12 +958,10 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         statement_line(w, s->expr->token);
         if (s->name.text) {
-            Type *type = s->type.resolved;
-            emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
-            if (!s->writable)
-                fputs(" const", out);
-            fputc(' ', out);
-            variable_name(out, s->local_id, s->name);
+            if (s->init.order)
+                variable_name(out, s->local_id, s->name);
+            else
+                binding_declaration(out, s);
             fputs(" = ", out);
         } else {
             fputs("(void)", out);
@@ -1209,6 +1225,14 @@ void emit_program(FILE *out, Program *program) {
     }
     for (VariantConversion *c = program->conversions; c; c = c->next)
         emit_variant_conversion(out, c);
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        source_file(out, file->path);
+        for (Statement *s = file->bindings.first; s; s = s->next) {
+            fprintf(out, "#line %zu\nstatic ", s->name.line);
+            binding_declaration(out, s);
+            fputs(";\n", out);
+        }
+    }
     /* Check header declarations before an At prototype can introduce the name. */
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
@@ -1259,6 +1283,11 @@ void emit_program(FILE *out, Program *program) {
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
     Writer w = {.out = out, .indent = 1};
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        source_file(out, file->path);
+        emit_statements(&w, &file->bindings, false);
+    }
+    if (program->initializers) source_file(out, program->files->path);
     Expr *entry = emit_statements(&w, &program->entry, true);
     if (!entry) {
         fputs("    return 0;\n", out);

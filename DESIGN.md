@@ -331,6 +331,8 @@ A file-scope declaration may end at its explicit result type. For example, `func
 
 The binding module determines the native header. The first bundled modules are `cstdio.at` for `<stdio.h>` and `cstdlib.at` for `<stdlib.h>`. The target C compiler checks each bodyless declaration in those modules against the header. Ordinary At modules can declare functions supplied by native objects. The standalone driver accepts these through repeatable `--link-object FILE` arguments.
 
+The goal is generated At bindings for the public C runtime. The portable baseline is the C11 standard library, with platform extensions derived from the target SDK. Generate the bindings ahead of ordinary At builds so imports can read ordinary At declarations. A function-like macro with no linker symbol may need a generated C wrapper.
+
 A bodyless `type FILE` in `cstdio.at` names the typedef supplied by its C header. Such declarations are available in header binding modules and use the exact native name. An opaque type can be aliased and used behind pointers at any depth. Values, dereference, indexing, and pointer arithmetic on the opaque object require its layout and are rejected. The bundled stream functions take `~FILE@` and return libc’s ordinary status codes.
 
 `CInt` represents the target C compiler's signed `int`. In-range integer literals can take this type, `U8` and `Bool` widen to it, and it widens to `I64`. Its identity is distinct from `I64` in callable signatures and variants.
@@ -509,7 +511,7 @@ A type pattern narrows the input to an arm's lambda. A group of labels with diff
 
 `value is T` evaluates its operand once and returns a `Bool`. It uses the same type pattern as `match`. A constrained ordinal tests both the ordinal tag and membership in the named range. The compiler rejects an incompatible type. Any ordinal can be tested for membership in a named range.
 
-A direct test of a read-only local or parameter narrows that name to `T` on the matching path. The other path narrows when excluding `T` leaves a single alternative. These facts apply in block and inline `if`, in a `while` body or guarded non-lambda `match` arm, and wherever short-circuit `and`, `or`, or `not` establishes the test's outcome. A test on writable storage, a field, or a call still produces a Boolean. Bind its value to a read-only local to narrow the same snapshot.
+A direct test of a read-only local, module binding, or parameter narrows that name to `T` on the matching path. The other path narrows when excluding `T` leaves a single alternative. These facts apply in block and inline `if`, in a `while` body or guarded non-lambda `match` arm, and wherever short-circuit `and`, `or`, or `not` establishes the test's outcome. A test on writable storage, a field, or a call still produces a Boolean. Bind its value to a read-only local to narrow the same snapshot.
 
 Without a destination type, `if` and `match` keep a shared branch type or infer the set of distinct alternatives across their result expressions. Existing variants contribute their individual alternatives. A constrained ordinal retains its range, and arithmetic on it contributes `I64`. The retained operand of `and` or `or` participates in inference. An explicit result annotation can request compatible conversions in each branch.
 
@@ -760,9 +762,11 @@ import tools.run
 run()
 ```
 
-Source imports resolve from the importing file's directory downward. A declared dependency shares code across directory branches.
+The planned At import path searches installed system library roots, including the generated runtime bindings, before user source roots. The proposed order among user roots starts with the importing file's directory and continues through user-supplied paths in their listed order. A declared dependency shares code across directory branches.
 
-An import selects the longest prefix that names a source file or directory module. Any remaining components select public names. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
+Within a root, an import selects the longest prefix that names a source file or directory module. Any remaining components select public names. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
+
+Under system-first lookup, the first root with a matching module owns the import. For example, `import cstdio.fopen` selects `fopen` from the system `cstdio` even if a project contains `cstdio/fopen.at`. A missing export is an error in the selected module. The current standalone compiler still searches beside the importing file before falling back to its bundled library.
 
 For example, from the directory containing foo:
 
@@ -775,7 +779,9 @@ Local functions obey lexical scope.
 
 File-scope initializers run once before the executable entry file runs, in source order within each file. Initialization dependencies take precedence across files. Independent imports initialize in their written order, including from left to right in a comma-separated import list. A shared dependency initializes once.
 
-Cycles among function and type declarations are allowed where layouts remain finite. Initialization cycles are errors.
+An import cycle may contain declarations and at most one file with initialized storage. Two files in the cycle with file-scope initializers would each require the other to run first. At rejects that cycle before code generation.
+
+An initializer may call a function declared later. Every module binding that the call can access must already be initialized. The compiler follows calls through At function bodies and checks all branches. For an indirect call with an unknown target it considers address-taken functions of the same signature. A function value may refer to a later binding if the call occurs after that binding initializes.
 
 ## Package manifest
 
@@ -811,7 +817,7 @@ If the final top-level executable statement is an expression, its value supplies
 
 The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
-For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The backend uses the resolved declarations and dependency order to emit C forward declarations and initialization calls.
+For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The C11 backend emits forward declarations and places module initialization at the start of the generated entry point.
 
 For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
 
@@ -839,7 +845,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
 - Array-by-value ABI lowering and temporary writable qualifiers need backend rules.
-- Cross-file initialization dependencies through function calls need a precise rule.
+- Initialization effects of callbacks invoked from foreign code remain open.
 - alloc permissions, realloc signatures, and entry-file exit conversion need reconciliation with the final type rules.
 
 The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
