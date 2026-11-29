@@ -209,6 +209,14 @@ static void include_child(Parser *p, Expr *parent, const Expr *child)
         parent->height = child->height + 1;
 }
 
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static Expr *number_literal(Parser *p, bool negative)
 {
     Token t = take(p);
@@ -218,17 +226,29 @@ static Expr *number_literal(Parser *p, bool negative)
         expr->value = negative ? -1 : 1;
         return expr;
     }
+    unsigned base = integer_base(t.text);
+    size_t first = base == 10 ? 0 : 2;
+    if (first == t.length)
+        fail(p, t, "expected digits after integer prefix");
     uint64_t magnitude = 0;
     uint64_t limit = negative ? (uint64_t)INT64_MAX + 1 : UINT64_MAX;
+    uint64_t cutoff = limit / base;
+    unsigned last_digit = (unsigned)(limit % base);
     size_t signed_digits = t.length;
-    for (size_t i = 0; i < t.length; ++i) {
-        unsigned digit = (unsigned)(t.text[i] - '0');
-        if (magnitude > (limit - digit) / 10) {
+    for (size_t i = first; i < t.length; ++i) {
+        unsigned digit = (unsigned)hex_digit(t.text[i]);
+        if (digit >= base) {
+            char message[64];
+            snprintf(message, sizeof message, "invalid digit '%c' in base-%u integer", t.text[i], base);
+            t.text += i;
+            fail(p, t, message);
+        }
+        if (magnitude > cutoff || (magnitude == cutoff && digit > last_digit)) {
             t.text += signed_digits < i ? signed_digits : i;
             fail(p, t, negative ? "integer literal exceeds I64 range" :
                                   "integer literal exceeds I64 range and U64 range");
         }
-        magnitude = magnitude * 10 + digit;
+        magnitude = magnitude * base + digit;
         if (!negative && magnitude > INT64_MAX && i < signed_digits)
             signed_digits = i;
     }
@@ -243,14 +263,6 @@ static Expr *number_literal(Parser *p, bool negative)
     else
         expr->value = negative ? -(int64_t)magnitude : (int64_t)magnitude;
     return expr;
-}
-
-static int hex_digit(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
 }
 
 static Expr *byte_literal(Parser *p)
@@ -1978,7 +1990,7 @@ static bool accepts_byte_literal(Parser *p, const Expr *expr)
     return true;
 }
 
-static bool decimal_integer(const Expr *expr)
+static bool is_integer_literal(const Expr *expr)
 {
     return expr->kind == WIDE_INTEGER || (expr->kind == LITERAL && expr->token.kind == TOK_INTEGER);
 }
@@ -2185,9 +2197,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *context = expr->kind == ARITHMETIC && native_info(expected) ? expected : NULL;
         if (expr->kind == BITWISE && integer_type(expected)) context = expected;
         bool left = !left_operand || resolve(p, scope, left_operand,
-            left_operand->kind == REAL_LITERAL || decimal_integer(left_operand) ? context : NULL);
+            left_operand->kind == REAL_LITERAL || is_integer_literal(left_operand) ? context : NULL);
         bool right = resolve(p, scope, right_operand,
-            !shift_operator(expr->token) && (right_operand->kind == REAL_LITERAL || decimal_integer(right_operand)) ? context : NULL);
+            !shift_operator(expr->token) && (right_operand->kind == REAL_LITERAL || is_integer_literal(right_operand)) ? context : NULL);
         if (expr->kind != COMPARE) {
             expr->type_source = left_operand ? left_operand : right_operand;
             expr->second_type_source = left_operand ? right_operand : NULL;
@@ -2310,7 +2322,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                     resolve_storage_type(p, &label->pattern);
                     label->type = label->pattern.resolved;
                 }
-                if (label->kind == REAL_LITERAL || decimal_integer(label)) {
+                if (label->kind == REAL_LITERAL || is_integer_literal(label)) {
                     resolve(p, scope, label, native_info(match->subject->type) ? match->subject->type : NULL);
                     if (!match->subject->type_known) {
                         label->type_source = match->subject;
@@ -2524,7 +2536,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     Type *type = expr->type_source->type;
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
         return NULL;
-    if (expr->kind == REAL_LITERAL || decimal_integer(expr)) {
+    if (expr->kind == REAL_LITERAL || is_integer_literal(expr)) {
         /* A literal pattern follows a forward-inferred scalar subject. On a
            variant subject its spelling selects the tag, as in a direct match. */
         if (expr->kind == REAL_LITERAL)
@@ -2979,7 +2991,7 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
                 member = a->type;
             }
         }
-        if (!member && (decimal_integer(expr) || expr->kind == REAL_LITERAL)) {
+        if (!member && (is_integer_literal(expr) || expr->kind == REAL_LITERAL)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next) {
                 if (!native_info(a->type) || (expr->kind == REAL_LITERAL && !is_float(a->type)) ||
                     (expr->kind == WIDE_INTEGER && is_float(a->type))) continue;
@@ -3015,7 +3027,7 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
 static bool adapt_literal(Expr *e, Type *target)
 {
     if (e->kind == REAL_LITERAL && !is_float(target)) return false;
-    if (e->kind != REAL_LITERAL && !decimal_integer(e)) return false;
+    if (e->kind != REAL_LITERAL && !is_integer_literal(e)) return false;
     if (e->kind == WIDE_INTEGER && is_float(target)) return false;
     e->type = target;
     return true;
@@ -3473,7 +3485,7 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             if (e->kind == WIDE_INTEGER && !native_info(e->type))
                 fail(p, e->token, "integer literal exceeds I64 range (give it U64 or a fitting native integer type)");
-            if (decimal_integer(e)) {
+            if (is_integer_literal(e)) {
                 const IntegerRange *range = fixed_integer_range(e->type);
                 if (range && !literal_fits(e, range)) {
                     char message[80];

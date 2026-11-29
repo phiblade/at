@@ -61,7 +61,7 @@ for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 separateBuffers := first != sample
 reverse: I64~@ := sample + sampleCount
 last := trace.last(view)
-forwardOK := U8(1)
+forwardOK := U8(0b01)
 reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
 if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
@@ -86,7 +86,7 @@ for j from stepCount - 1 to -1 by -1:
 home := distance.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
-byteLimits: U8[] := [0, b"\xFF"]
+byteLimits: U8[] := [0x00, 0o377]
 zeroPacked := match trace.encode([byteLimits[0]], 1):
 	I64: (packed) => packed == 0
 	EncodeError: false

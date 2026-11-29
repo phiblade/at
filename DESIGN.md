@@ -192,7 +192,7 @@ The C11 backend maps each fixed-width integer to its exact-width typedef in `<st
 
 Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
-The compiler accepts decimal integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | I64@`, `0` selects the null pointer.
+The compiler accepts integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | I64@`, `0` selects the null pointer.
 
 ```text
 small: U8 := 5
@@ -209,7 +209,7 @@ fraction := 1e-3
 
 Integral scientific literals must be parsed exactly, without an intermediate floating-point conversion.
 
-Hexadecimal, binary, and octal prefixes are 0x, 0b, and 0o. A leading zero alone does not imply octal. There are no numeric suffixes or underscore digit separators.
+Integer literals use the lowercase prefixes `0x`, `0b`, and `0o` for hexadecimal, binary, and octal. Hexadecimal digits accept either case. The base affects only the spelling of the value. A leading zero alone keeps the value decimal. There are no numeric suffixes or underscore digit separators.
 
 At has fixed-width, native, and C ABI type names. Fixed-width types specify their storage width. The C-prefixed names specify the target C type. The current compiler maps each native At name to its C counterpart. The two spellings identify the same type in annotations, pointers, function signatures, and variant alternatives. A future At implementation may change a native mapping. Use the C spelling in bindings that must follow the C ABI.
 
@@ -267,7 +267,7 @@ native := CInt(value)
 
 Floating-point conversions such as `F64(integer)` are planned. Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
 
-For two different fixed-width integer operands, arithmetic uses the operand type that can represent both ranges. For example, adding a `U16` to a `U32` produces a `U32`. If neither operand type covers the other, the compiler uses `I64` when both ranges fit. Mixing a signed value with a `U64` value requires an explicit conversion. An in-range decimal literal can take its peer's type.
+For two different fixed-width integer operands, arithmetic uses the operand type that can represent both ranges. For example, adding a `U16` to a `U32` produces a `U32`. If neither operand type covers the other, the compiler uses `I64` when both ranges fit. Mixing a signed value with a `U64` value requires an explicit conversion. An in-range integer literal can take its peer's type.
 
 `&`, `^`, and `|` compute integer AND, XOR, and OR. Prefix `!` complements every bit at the operand's width. For example, `!U8(0)` produces `U8(255)`. Two operands of the same integer type preserve that type. Mixed widths use the arithmetic conversion rules, and an ordinal contributes its `I64` value. Logical negation is `not`. Prefix `&` takes an address and `~` qualifies writable storage.
 

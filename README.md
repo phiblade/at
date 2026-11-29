@@ -54,7 +54,9 @@ The compiler accepts uniquely named file-scope functions with positional paramet
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
-Expressions support decimal integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+Expressions support integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+
+Write integers in decimal, hexadecimal (`0x2A`), binary (`0b101010`), or octal (`0o52`). All three examples equal `42`. A leading zero alone keeps the number decimal, so `052` equals `52`.
 
 Integer masks use `&` (AND), `|` (OR), `^` (XOR), and prefix `!` (complement). Complement keeps the operand's width, so `!U8(0)` gives `255`. Bitwise operators follow C precedence. Parenthesize a mask test as in `(flags & mask) == mask`.
 
@@ -67,7 +69,7 @@ flags &= !U8(2)     # Clear bit 1.
 
 Shifts keep the left operand's width. `U8(1) << 7` gives `U8(128)`, and `-3 << 1` gives `-6`. The count must be nonnegative and smaller than the width. The compiler checks counts it can determine at compile time. Use `<<=` and `>>=` to shift a writable value in place.
 
-Where a `U8` is expected, decimal integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 255]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
+Where a `U8` is expected, integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 0xff]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
 
 At supports signed and unsigned integers of 8, 16, 32, and 64 bits. A declaration such as `n: U64 := 18446744073709551615` accepts the full unsigned 64-bit range. In a C binding, `U32` maps to `uint32_t` and `CUInt` maps to `unsigned int`. These have distinct At type identities, even on targets where their widths agree.
 

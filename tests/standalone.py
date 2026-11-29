@@ -41,6 +41,23 @@ with TemporaryDirectory() as temp:
     run(root, at)
     run(root, root / "main", status=42)
 
+    entry.write_text("""range Flags from 0b10 to 0o10 by 0x2:
+    Read = 0xfF
+    Write = -0b10
+bytes: U8[0b10] := [0o377, 0x2A]
+mask: U64 := 0xffffffffffffffff
+low := -0x8000000000000000
+limitsOK := mask == 18446744073709551615 and low == -9223372036854775808
+flagsOK := Flags[2] == 255 and Flags[0b100] == -2
+match I64(bytes[0x0]):
+    0b11111111: I64(bytes[0o1]) if limitsOK and flagsOK
+    _: 0
+""")
+    run(root, at, "--emit-c")
+    run(root, os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+        "main.c", "-o", "from-c")
+    run(root, root / "from-c", status=42)
+
     for source, location, message in [
         ("# comment\n40 +\n", "2:5", "expected an expression"),
         ("40 +", "1:5", "expected an expression"),
@@ -48,6 +65,17 @@ with TemporaryDirectory() as temp:
         ("(40 + 2", "1:8", "expected ')'"),
         ("40 2", "1:4", "unexpected text"),
         ("9" * 20, "1:19", "integer literal exceeds I64 range"),
+        ("0x", "1:1", "expected digits after integer prefix"),
+        ("-0o", "1:2", "expected digits after integer prefix"),
+        ("0b102", "1:5", "invalid digit '2' in base-2 integer"),
+        ("0o8", "1:3", "invalid digit '8' in base-8 integer"),
+        ("0x1G", "1:4", "invalid digit 'G' in base-16 integer"),
+        ("0xFF_FF", "1:5", "invalid digit '_' in base-16 integer"),
+        ("0b1u", "1:4", "invalid digit 'u' in base-2 integer"),
+        ("0x10000000000000000", "1:19", "integer literal exceeds I64 range and U64 range"),
+        ("-0x8000000000000001", "1:19", "integer literal exceeds I64 range"),
+        ("0b1" + "0" * 64, "1:66", "integer literal exceeds I64 range and U64 range"),
+        ("n: U8 := 0o400", "1:10", "integer literal outside U8 range"),
         ('b""', "1:1", "byte literal must contain exactly one byte"),
         ('b"ab"', "1:1", "byte literal must contain exactly one byte"),
         ('b"é"', "1:1", "byte literal must contain exactly one byte"),

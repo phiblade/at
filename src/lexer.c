@@ -23,6 +23,18 @@ static bool digit(char c)
     return c >= '0' && c <= '9';
 }
 
+unsigned integer_base(const char *text)
+{
+    if (*text == '0') {
+        switch (text[1]) {
+        case 'x': return 16;
+        case 'b': return 2;
+        case 'o': return 8;
+        }
+    }
+    return 10;
+}
+
 /* Shared by quoted strings and byte literals. */
 int simple_escape(char c)
 {
@@ -93,6 +105,11 @@ Token next_token(Lexer *lexer)
     } else if (letter(*s)) {
         do { ++s; } while (letter(*s) || digit(*s));
         token.kind = TOK_NAME;
+    } else if (integer_base(s) != 10) {
+        s += 2;
+        /* Keep invalid digits and suffixes with the literal for diagnostics. */
+        while (letter(*s) || digit(*s)) ++s;
+        token.kind = TOK_INTEGER;
     } else if (digit(*s)) {
         do { ++s; } while (digit(*s));
         token.kind = TOK_INTEGER;
