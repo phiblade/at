@@ -28,7 +28,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     int status = EXIT_FAILURE;
-    LinkInputs objects = {.paths = argv + 1}; /* Reuse already consumed argument slots. */
+    NativeInputs native = {.objects.items = argv + 1}; /* Reuse already consumed argument slots. */
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (strcmp(arg, "-o") == 0 && !output && i + 1 < argc && *argv[i + 1]) {
@@ -45,7 +45,7 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--emit-c") == 0) {
             emit_c = true;
         } else if (strcmp(arg, "--link-object") == 0 && i + 1 < argc && *argv[i + 1]) {
-            objects.paths[objects.count++] = argv[++i];
+            native.objects.items[native.objects.count++] = argv[++i];
         } else if (*arg && *arg != '-' && !input) {
             input = arg;
         } else {
@@ -60,7 +60,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
         goto done;
     }
-    if (build_program(input, output ? output : "main", emit_c, objects, import_dirs, NULL, exception_slots))
+    if (build_program(input, output ? output : "main", emit_c, native, import_dirs, NULL, exception_slots))
         status = EXIT_SUCCESS;
 done:
     free(import_dirs);

@@ -17,43 +17,39 @@
 
 extern char **environ;
 
-static char *with_suffix(const char *path, const char *suffix);
-
-static bool run_cc(const char *source, const char *output, LinkInputs objects)
+bool run_tool(char *const args[], FILE *output)
 {
-    const char *cc = getenv("CC");
-    if (!cc || !*cc)
-        cc = "cc";
-    char *base[] = {(char *)cc, "-std=c11", "-O0", "-g", "-o", (char *)output, (char *)source};
-    size_t n = sizeof base / sizeof base[0];
-    char **args = calloc(n + objects.count + 1, sizeof *args);
-    if (!args) {
-        perror("at: allocating C compiler arguments");
-        return false;
-    }
-    memcpy(args, base, sizeof base);
-    for (size_t i = 0; i < objects.count; ++i) {
-        const char *path = objects.paths[i];
-        args[n + i] = with_suffix(*path == '/' ? "" : "./", path);
+    posix_spawn_file_actions_t actions;
+    if (output) {
+        int error = posix_spawn_file_actions_init(&actions);
+        if (!error) {
+            error = posix_spawn_file_actions_adddup2(&actions, fileno(output), STDOUT_FILENO);
+            if (!error && fileno(output) != STDOUT_FILENO)
+                error = posix_spawn_file_actions_addclose(&actions, fileno(output));
+            if (error) posix_spawn_file_actions_destroy(&actions);
+        }
+        if (error) {
+            fprintf(stderr, "at: redirecting %s output: %s\n", args[0], strerror(error));
+            return false;
+        }
     }
     pid_t pid;
-    int error = posix_spawnp(&pid, cc, NULL, NULL, args, environ);
-    for (size_t i = 0; i < objects.count; ++i) free(args[n + i]);
-    free(args);
+    int error = posix_spawnp(&pid, args[0], output ? &actions : NULL, NULL, args, environ);
+    if (output) posix_spawn_file_actions_destroy(&actions);
     if (error) {
-        fprintf(stderr, "at: cannot start %s: %s\n", cc, strerror(error));
+        fprintf(stderr, "at: cannot start %s: %s\n", args[0], strerror(error));
         return false;
     }
     int status;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno == EINTR)
             continue;
-        perror("at: waiting for C compiler");
+        fprintf(stderr, "at: waiting for %s: %s\n", args[0], strerror(errno));
         return false;
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
         return true;
-    fprintf(stderr, "at: C compiler %s failed\n", cc);
+    fprintf(stderr, "at: %s failed\n", args[0]);
     return false;
 }
 
@@ -69,7 +65,36 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool output_allowed(const char *path, const Compilation *unit, LinkInputs objects)
+static bool run_cc(const char *source, const char *output, NativeInputs native)
+{
+    const char *cc = getenv("CC");
+    if (!cc || !*cc) cc = "cc";
+    char *base[] = {(char *)cc, "-std=c11", "-O0", "-g"};
+    size_t n = sizeof base / sizeof base[0];
+    char **args = calloc(n + native.cflags.count + 3 + native.objects.count + native.libs.count + 1,
+                         sizeof *args);
+    if (!args) {
+        perror("at: allocating C compiler arguments");
+        return false;
+    }
+    memcpy(args, base, sizeof base);
+    for (size_t i = 0; i < native.cflags.count; ++i) args[n++] = native.cflags.items[i];
+    args[n++] = "-o";
+    args[n++] = (char *)output;
+    args[n++] = (char *)source;
+    size_t first_object = n;
+    for (size_t i = 0; i < native.objects.count; ++i) {
+        const char *path = native.objects.items[i];
+        args[n++] = with_suffix(*path == '/' ? "" : "./", path);
+    }
+    for (size_t i = 0; i < native.libs.count; ++i) args[n++] = native.libs.items[i];
+    bool ok = run_tool(args, NULL);
+    for (size_t i = 0; i < native.objects.count; ++i) free(args[first_object + i]);
+    free(args);
+    return ok;
+}
+
+static bool output_allowed(const char *path, const Compilation *unit, Arguments objects)
 {
     struct stat target;
     if (stat(path, &target) < 0) {
@@ -84,7 +109,7 @@ static bool output_allowed(const char *path, const Compilation *unit, LinkInputs
     }
     for (size_t i = 0; i < objects.count; ++i) {
         struct stat obj;
-        if (stat(objects.paths[i], &obj) == 0 && obj.st_ino == target.st_ino && obj.st_dev == target.st_dev) {
+        if (stat(objects.items[i], &obj) == 0 && obj.st_ino == target.st_ino && obj.st_dev == target.st_dev) {
             fprintf(stderr, "at: output would overwrite link input: %s\n", path);
             return false;
         }
@@ -118,7 +143,7 @@ bool parse_exception_slots(const char *arg, size_t *slots)
     return true;
 }
 
-bool build_program(const char *input, const char *output, bool emit_c, LinkInputs objects,
+bool build_program(const char *input, const char *output, bool emit_c, NativeInputs native,
                    const char *const *import_dirs, const AtPackage *package, size_t exception_slots)
 {
     Compilation *unit = at_compile(input, import_dirs, package, exception_slots);
@@ -127,7 +152,7 @@ bool build_program(const char *input, const char *output, bool emit_c, LinkInput
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
     char *saved_c = emit_c ? with_suffix(output, ".c") : NULL;
-    if (!output_allowed(output, unit, objects) || (emit_c && !output_allowed(saved_c, unit, objects)))
+    if (!output_allowed(output, unit, native.objects) || (emit_c && !output_allowed(saved_c, unit, native.objects)))
         goto done;
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
@@ -157,7 +182,7 @@ bool build_program(const char *input, const char *output, bool emit_c, LinkInput
         perror(c_file);
         goto done;
     }
-    if (!translated || !run_cc(c_file, binary, objects))
+    if (!translated || !run_cc(c_file, binary, native))
         goto done;
     if (emit_c && !publish(c_file, saved_c))
         goto done;

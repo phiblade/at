@@ -72,6 +72,16 @@ dependencies:
 
 If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `math.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import math.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
 
+A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
+
+```yaml
+name: at-sdl
+pkg-config:
+  - sdl3
+```
+
+The binding's `.at` files declare the functions. When a game depends on the binding, `at-build` inherits `sdl3` and uses the compiler and linker flags from the installed `sdl3.pc`. Each list entry is a module name. Set `PKG_CONFIG_PATH` to locate metadata outside the default search paths, or `PKG_CONFIG` to select a different pkg-config executable.
+
 ## Function and expression basics
 
 The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.

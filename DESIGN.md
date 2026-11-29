@@ -811,7 +811,7 @@ An initializer may call a function declared later. Every module binding that the
 
 ## Package manifest
 
-`at-build` reads `at.yml` in the working directory. Each package has a required name, an optional source directory (default `src`), and optional local dependencies.
+`at-build` reads `at.yml` in the working directory. Each package has a required name, an optional source directory (default `src`), and optional local and native dependencies.
 
 ```yaml
 name: example
@@ -828,7 +828,9 @@ The dependency key supplies its namespace unless `as` gives an alias. The depend
 
 An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including range members, belong to their declaring package.
 
-Registry dependencies, version resolution, and inherited native build requirements through `pkg-config` are planned extensions.
+An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
+
+Registry dependencies and package version resolution are planned extensions.
 
 The first target for native dependencies is a game prototype written in At, with Flecs for entities and systems and SDL for the window, input, and rendering.
 
