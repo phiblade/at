@@ -367,15 +367,15 @@ type LabeledOperation = (left: I64, right: I64) => I64
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
 
-The compiler specializes unannotated parameters for the argument types used and checks the operations in each specialization. Recursive functions are supported. Inference limits for recursive definitions remain open.
+Named functions and standalone lambdas currently require parameter types. Specializing unannotated parameters for the argument types used is a design proposal. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
 ## Exceptions and panics
 
-The C11 backend implements checked exceptions on direct calls to named functions with explicit result types and `throws` contracts. The panic syntax, inferred contracts, fallible callable types, and replacement-type handler shorthand below are planned.
+The C11 backend implements checked exceptions and panics on direct calls to named functions with explicit result types and `throws` contracts. Inferred contracts, fallible callable types, and replacement-type handler shorthand are planned.
 
 An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
 
-A function can declare its contract with `throws`. When omitted, the compiler infers the checked exceptions and panics that escape the body. Propagated failures contribute to the caller's contract. A callable type spells out its allowed failures, with a trailing `!` on each type that can escape as a panic. Assignment checks this contract along with the parameter and result types.
+A named function lists each escaping failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same struct can escape either way. An omitted contract currently requires the function to handle every failure. Planned inference will collect the failures that escape its body. A fallible callable type will spell out the allowed failures alongside its parameter and result types.
 
 ```text
 type Reader = (I64) => I64 throws ReadError
@@ -400,7 +400,7 @@ readPort(file) ?:
 	*: close(file)?
 ```
 
-The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. A failed `openFile` in this example never enters the protected call. If cleanup alone fails, its error propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order.
+The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. If an argument panics, it bypasses the enclosing call's `?:` arms and still runs its cleanup. If cleanup alone fails, its failure propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order.
 
 ### C11 calling convention
 
@@ -410,13 +410,13 @@ Fallible At functions return a pointer to the primary exception node. On success
 typedef AtException *(*Reader)(int64_t input, int64_t *result);
 ```
 
-On failure the caller can propagate the same pointer through any number of calls. The runtime stores the payload once in the node alongside its type tag, throw location, and link to the next failure. Panic support will also distinguish the failure kind. A handler matches the head of the chain. A selected handler binds its payload by value when requested and releases the chain before evaluating its recovery expression. At functions with no escaping failures use ordinary C returns.
+On failure the caller can propagate the same pointer through any number of calls. The runtime stores the payload once in the node alongside its type tag, failure kind, source location, and link to the next failure. A handler matches the head of the chain. A selected handler binds its payload by value when requested and releases the chain before evaluating its recovery expression. At functions with no escaping failures use ordinary C returns.
 
 The first implementation takes all exception nodes from a large, zero-initialized static array (typically in `.bss`). Each slot can hold any exception payload in the compiled program with its required alignment. Reclaiming a node makes its slot available for the next failure. Capacity is measured in simultaneously live failures. Propagating an existing failure consumes no additional slots.
 
 The build option `--exception-slots N` on both `at` and `at-build` sets the slot count for the whole executable, including its dependencies. For example, `at --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
 
-`--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
+`--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw or panic that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 
 ## Default arguments and overloads
 
@@ -512,7 +512,7 @@ function reply(found: Bool) => Reply:
 
 function exitCode(result: Status | I64) => I64:
 	match result:
-		I64: (code) => code
+		I64: (code: I64) => code
 		Ok: 0
 		Missing: 1
 ```
@@ -574,11 +574,11 @@ An omitted else produces the result type's zero value only if that is valid. Typ
 ```text
 digit := match @number:
 	0: () => 0
-	_: (n) => n % 10
+	_: (n: I64) => n % 10
 	*: number[0] /= 10
 ```
 
-Multiple comma-separated labels can share an arm. An optional `if` guard runs only after a label matches. The wildcard `_` matches any subject. Guarded arms do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
+The current compiler also accepts `(n) =>` in a match arm because it knows the input type from the subject and the pattern. Multiple comma-separated labels can share an arm. An optional `if` guard runs only after a label matches. The wildcard `_` matches any subject. Guarded arms do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
 
 Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
 
@@ -824,6 +824,8 @@ An alias must be an At identifier and must be unique within its manifest. A conf
 
 Registry dependencies, version resolution, and inherited native build requirements through `pkg-config` are planned extensions.
 
+The first target for native dependencies is a game prototype written in At, with Flecs for entities and systems and SDL for the window, input, and rendering.
+
 ## Entry point and build tools
 
 The reserved filename `main.at` identifies the executable entry point at the package's source root. Entry files are excluded from source imports. A package without a source-root `main.at` is a library.
@@ -853,6 +855,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
+- Consider `elif condition:` for successive branches aligned with a block `if`.
 - Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
@@ -869,6 +872,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions on direct calls use a static pool and explicit propagation and recovery.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)

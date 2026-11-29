@@ -141,6 +141,12 @@ typedef struct Member {
     struct Member *next;
 } Member;
 
+typedef struct FailureSpec {
+    TypeRef type;
+    bool panic;
+    struct FailureSpec *next;
+} FailureSpec;
+
 struct Structure {
     Type type;
     SourceFile *file;
@@ -207,7 +213,8 @@ typedef struct Expr {
             Token spread;
             struct Expr *spread_source; /* Shared base of the checked field arguments. */
             Function *target;
-            bool checked;
+            int failure_suffix; /* '?', '!', or zero for an ordinary call. */
+            bool argument_panic_bypasses_handlers;
             struct Match *handlers;
             struct Expr *arguments;
         } call;
@@ -350,7 +357,7 @@ struct Function {
     SourceFile *file;
     Member *parameters;
     TypeRef result;
-    Member *errors;
+    FailureSpec *errors;
     Body body;
     struct Function *next;
     InitDependencies init;
@@ -358,6 +365,7 @@ struct Function {
     Function *next_init_check;
     bool address_taken;
     bool unevaluated_lambda;
+    bool can_panic;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }

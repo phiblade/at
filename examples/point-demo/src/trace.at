@@ -21,7 +21,8 @@ function last(view: Samples) => I64@ throws MissingSample:
 	sampleAt(view, I64(view.count) - 1)?
 
 # Step the caller's pointer back one element and read the sample there.
-function previous(cursor: I64~@@) => I64:
+function previous(cursor: I64~@@, first: I64@) => I64 throws MissingSample!:
+	if @cursor == first: panic MissingSample{-1}
 	@cursor -= 1
 	cursor@@
 
@@ -66,9 +67,7 @@ function replay(code: I64, count: U32) => ~Samples@:
 function takeNewest(code: ~I64@) => I64:
 	match @code:
 		0: () => 0
-		_: (packed) =>
-			sample: ~I64 := packed
-			sample %= 100
+		_: (packed: I64) => packed % 100
 		*: code[0] /= 100
 
 # Last digit of the sum of the decimal digits.

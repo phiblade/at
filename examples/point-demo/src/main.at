@@ -75,7 +75,9 @@ if replay != 0:
 		verified |= reverseOK
 		reverse: I64~@ := newest + sampleCount
 		for reading: I64@ in samples:
-			if trace.previous(&reverse) != @reading: verified &= !reverseOK
+			prior := trace.previous(&reverse, newest) !:
+				trace.MissingSample: -1
+			if prior != @reading: verified &= !reverseOK
 	free(newest)
 	free(replay)
 
@@ -98,7 +100,7 @@ traceOK := code == expectedCode and trace.checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
 byteLimits: U8[] := [0x00, 0o377]
 zeroPacked := match trace.encode([byteLimits[0]], 1):
-	I64: (packed) => packed == 0
+	I64: (packed: I64) => packed == 0
 	EncodeError: false
 large := trace.encode([byteLimits[1]], 1)
 largeRejected := large is EncodeError and large == InvalidReading

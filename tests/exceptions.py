@@ -44,6 +44,62 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
+    # One payload type can travel either way. Both paths reuse the only slot.
+    mixed = dedent("""
+        struct Issue: n: I64
+        function read(n: I64) => I64 throws Issue, Issue!:
+            if n < 0: panic Issue{n}
+            if n == 0: throw Issue{n}
+            n
+        function relay(n: I64) => I64 throws Issue!, Issue: read(n)!
+    """)
+    build(mixed + dedent("""
+        function recover(n: I64) => I64:
+            relay(n) !:
+                Issue: (e) => 20 - e.n
+        recover(-1) + recover(0) + recover(1)
+    """))
+    run()
+    build(mixed + "relay(-1)!")
+    run(1, "main.at:3: uncaught panic Issue")
+    build(mixed + "relay(0)!")
+    run(1, "main.at:4: uncaught Issue")
+
+    # A panic during argument evaluation skips even a matching checked handler.
+    # Cleanup runs once, and the callee is never entered.
+    for label in ["Issue", "_"]:
+        build(mixed + dedent("""
+            function checked(n: I64, count: ~I64@) => I64 throws Issue:
+                @count += 100
+                n
+            function protected(count: ~I64@) => I64 throws Issue!:
+                checked(read(-1)!, count) ?:
+                    LABEL: 0
+                    *: @count += 1
+            count: ~I64 := 0
+            recovered := protected(&count) !:
+                Issue: (err) => 40 - err.n
+            recovered + count
+        """).replace("LABEL", label))
+        run()
+
+    # A selective !: can handle a checked exception and leave a panic to its caller.
+    build("""
+        import ports
+        struct Broken: n: I64
+        function read(n: I64) => I64 throws ports.InvalidPort, Broken!:
+            if n < 0: panic Broken{n}
+            ports.read(n)?
+        function choose(n: I64) => I64 throws Broken!:
+            read(n) !:
+                ports.InvalidPort: 41
+        first := choose(70000)!
+        second := choose(-1) !:
+            _: 1
+        first + second
+    """)
+    run()
+
     # A failed argument skips the outer callee. Cleanup runs once after recovery.
     build("""
         import ports
@@ -81,6 +137,25 @@ with TemporaryDirectory() as temp:
     assert result.stderr.splitlines()[1].endswith("cleanup also raised Secondary"), result
     build(joined + "\nboth()?\n")
     run(1, "exception pool exhausted raising Secondary")
+
+    for primary_panic in [True, False]:
+        primary = "panic" if primary_panic else "throw"
+        secondary = "throw" if primary_panic else "panic"
+        primary_type = "Primary!" if primary_panic else "Primary"
+        secondary_type = "Secondary" if primary_panic else "Secondary!"
+        build(f"""
+            struct Primary: n: I64
+            struct Secondary: n: I64
+            function first() => I64 throws {primary_type}: {primary} Primary{{1}}
+            function cleanup() => I64 throws {secondary_type}: {secondary} Secondary{{2}}
+            first() !:
+                *: cleanup()!
+        """, slots=2)
+        lines = run(1).stderr.splitlines()
+        assert len(lines) == 2, lines
+        assert lines[0].endswith("uncaught panic Primary" if primary_panic else "uncaught Primary"), lines
+        assert lines[1].endswith("cleanup also raised Secondary" if primary_panic else
+                                 "cleanup also panicked with Secondary"), lines
 
     build("""
         import ports
@@ -164,6 +239,16 @@ with TemporaryDirectory() as temp:
 
     defs = "struct Bad: n: I64\nfunction bad() => I64 throws Bad: throw Bad{1}\n"
     for source, diagnostic in [
+        (mixed + "read(1)?", "can panic requires '!'"),
+        (mixed + "read(1) ?:\n  _: 42", "can panic requires '!'"),
+        (mixed + "read(1)", "can panic requires '!'"),
+        (mixed + "function f() => I64 throws Issue: panic Issue{1}", "panic 'Issue'"),
+        (mixed + "function f() => I64 throws Issue!: throw Issue{1}", "checked exception 'Issue'"),
+        (mixed + "function f() => I64 throws Issue: read(1)!", "panic 'Issue'"),
+        (mixed + "function f() => I64 throws Issue!: read(1)!", "checked exception 'Issue'"),
+        (mixed + "function f() => I64 throws Issue!, Issue!: 42", "duplicate exception type"),
+        (mixed + "function f() => I64: panic 5", "struct payload"),
+        ("function f() => I64: 42\nf()!", "declared throws contract"),
         (defs + "bad()", "requires '?'"),
         (defs + "function forward(): bad()?", "declared in throws"),
         (defs + "function forward(): throw Bad{2}", "declared in throws"),
@@ -183,5 +268,6 @@ with TemporaryDirectory() as temp:
     ]:
         build(source, error=diagnostic)
     build(defs + "bad()?", slots=0, error="--exception-slots is zero")
+    build(mixed + "read(-1)!", slots=0, error="--exception-slots is zero")
     for invalid in ["", "-1", "2x", "99999999999999999999999999999999"]:
         build("42", slots=invalid, error="nonnegative integer")

@@ -9,7 +9,7 @@
 
 enum { MAX_DEPTH = 256 };
 
-static Type never_type; /* A throw has no successful result. */
+static Type never_type; /* Raising a failure has no successful result. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
@@ -31,7 +31,7 @@ typedef struct Scope {
 /* Lexical destinations for failures. Deferred type checks keep these arena nodes. */
 typedef struct FailureScope {
     Function *function;
-    Match *handlers;
+    Expr *protected_call;
     struct FailureScope *outer;
 } FailureScope;
 
@@ -103,6 +103,7 @@ typedef union {
     Statement statement;
     Function function;
     Member member;
+    FailureSpec failure_spec;
     ArrayDimension dimension;
     Structure structure;
     Import import;
@@ -632,8 +633,8 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             call->call.callee = base;
             include_child(p, call, base);
             call->call.arguments = items(p, call, ')', depth);
-            if (accept(p, '?')) {
-                call->call.checked = true;
+            if (p->token.kind == '?' || p->token.kind == '!') {
+                call->call.failure_suffix = take(p).kind;
                 if (!p->header_expression && accept(p, ':')) {
                     call->call.handlers = &allocate(p)->match;
                     parse_arms(p, call, call->call.handlers, call->token, depth + 1);
@@ -968,7 +969,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         return;
     }
     Token keyword = p->token;
-    if (accept(p, TOK_THROW)) {
+    if (accept(p, TOK_THROW) || accept(p, TOK_PANIC)) {
         s->expr = node(p, RAISE, keyword);
         s->expr->raised.payload = parse_context_expression(p, depth + 1, false);
         include_child(p, s->expr, s->expr->raised.payload);
@@ -1614,11 +1615,13 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     if (accept(p, TOK_ARROW)) {
         f->result = parse_result_type(p);
         if (accept(p, TOK_THROWS)) {
-            Member **tail = &f->errors;
+            FailureSpec **tail = &f->errors;
             do {
                 newlines(p);
-                Member *error = *tail = &allocate(p)->member;
+                FailureSpec *error = *tail = &allocate(p)->failure_spec;
                 error->type = parse_single_type(p, NULL);
+                error->panic = accept(p, '!');
+                if (error->panic) f->can_panic = true;
                 tail = &error->next;
             } while (accept(p, ','));
         }
@@ -2637,30 +2640,37 @@ static void register_exception(Parser *p, Type *error)
     add_alternative(p, types, error);
 }
 
-static FailureScope *failure_scope(Parser *p, Function *function, Match *handlers)
+static FailureScope *failure_scope(Parser *p, Function *function, Expr *protected_call)
 {
     FailureScope *scope = &allocate(p)->failure_scope;
     scope->function = function;
-    scope->handlers = handlers;
-    if (handlers) scope->outer = p->failures;
+    scope->protected_call = protected_call;
+    if (protected_call) scope->outer = p->failures;
     return scope;
 }
 
-static void check_failure(Parser *p, FailureScope *scope, Type *type, Token where)
+static void check_failure(Parser *p, FailureScope *scope, Type *type, bool panic, Token where)
 {
     for (; scope; scope = scope->outer) {
-        if (scope->handlers) {
-            for (MatchArm *arm = scope->handlers->arms; arm; arm = arm->next)
+        Expr *call = scope->protected_call;
+        if (call) {
+            if (panic && call->call.failure_suffix == '?') {
+                call->call.argument_panic_bypasses_handlers = true;
+                continue;
+            }
+            for (MatchArm *arm = call->call.handlers->arms; arm; arm = arm->next)
                 if (!arm->labels || arm->input_type == type) {
                     arm->handles_failure = true;
                     return;
                 }
         } else {
-            for (Member *m = scope->function->errors; m; m = m->next)
-                if (m->type.resolved == type) return;
+            for (FailureSpec *m = scope->function->errors; m; m = m->next)
+                if (m->type.resolved == type && m->panic == panic) return;
             char message[192];
-            snprintf(message, sizeof message, "checked exception '%.*s' must be handled or declared in throws",
-                     (int)(type->name.length < 100 ? type->name.length : 100), type->name.text);
+            snprintf(message, sizeof message, "%s '%.*s' must be handled or declared in throws%s",
+                     panic ? "panic" : "checked exception",
+                     (int)(type->name.length < 100 ? type->name.length : 100), type->name.text,
+                     panic ? " with a trailing '!'" : "");
             fail(p, where, message);
         }
     }
@@ -2721,7 +2731,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = expected ? expected : &never_type;
         if (!p->unevaluated) {
             if (!p->unit->program.exception_slots)
-                fail(p, expr->token, "throw requires exception storage (--exception-slots is zero)");
+                fail(p, expr->token, "raising a failure requires exception storage (--exception-slots is zero)");
             p->unit->program.raises = true;
         }
         break;
@@ -3017,10 +3027,13 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Expr *callee = expr->call.callee;
         Type *cast_type = NULL;
         Function *f = named_function(p, scope, callee, &cast_type, NULL);
-        if (expr->call.checked && (!f || !f->errors))
-            fail(p, expr->token, "'?' requires a direct call with a declared throws contract");
-        if (f && f->errors && !expr->call.checked && !p->unevaluated)
-            fail(p, expr->token, "checked call requires '?' or '?:'");
+        int suffix = expr->call.failure_suffix;
+        if (suffix && (!f || !f->errors))
+            fail(p, expr->token, "exception suffix requires a direct call with a declared throws contract");
+        if (f && f->can_panic && suffix != '!' && (suffix || !p->unevaluated))
+            fail(p, expr->token, "call that can panic requires '!' or '!:'");
+        if (f && f->errors && !suffix && !p->unevaluated)
+            fail(p, expr->token, "checked call requires '?' or '?:', or use '!' to allow panics");
         if (cast_type) {
             Expr *arg = expr->call.arguments;
             if (!integer_type(cast_type) && !is_float(cast_type))
@@ -3057,11 +3070,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         FailureScope *outer = p->failures;
         if (expr->call.handlers) {
             resolve_handlers(p, scope, expr, f);
-            p->failures = failure_scope(p, NULL, expr->call.handlers);
+            p->failures = failure_scope(p, NULL, expr);
         }
         if (f && !p->unevaluated)
-            for (Member *m = f->errors; m; m = m->next)
-                check_failure(p, p->failures, m->type.resolved, expr->token);
+            for (FailureSpec *m = f->errors; m; m = m->next)
+                check_failure(p, p->failures, m->type.resolved, m->panic, expr->token);
         resolve_arguments(p, scope, expr);
         p->failures = outer;
         break;
@@ -4243,12 +4256,13 @@ static bool check_files(Parser *p) {
                     fail(p, m->name, "rebinding pointer parameters is not supported yet");
             }
             resolve_storage_type(p, &f->result);
-            for (Member *m = f->errors; m; m = m->next) {
+            for (FailureSpec *m = f->errors; m; m = m->next) {
                 resolve_storage_type(p, &m->type);
                 Type *error = m->type.resolved;
                 if (!error->record) fail(p, m->type.name, "throws requires a struct type");
-                for (Member *prev = f->errors; prev != m; prev = prev->next)
-                    if (prev->type.resolved == error) fail(p, m->type.name, "duplicate exception type");
+                for (FailureSpec *prev = f->errors; prev != m; prev = prev->next)
+                    if (prev->type.resolved == error && prev->panic == m->panic)
+                        fail(p, m->type.name, "duplicate exception type");
                 register_exception(p, error);
             }
         }
@@ -4305,9 +4319,9 @@ static bool check_files(Parser *p) {
             p->file = file;
             if (e->kind == RAISE) {
                 Type *error = e->raised.payload->type;
-                if (!error->record) fail(p, e->token, "throw requires a struct payload");
+                if (!error->record) fail(p, e->token, "exception requires a struct payload");
                 if (!e->unevaluated) {
-                    check_failure(p, e->raised.scope, error, e->token);
+                    check_failure(p, e->raised.scope, error, e->token.kind == TOK_PANIC, e->token);
                     register_exception(p, error);
                 }
             }

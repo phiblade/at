@@ -103,9 +103,9 @@
       }
     },
     { "include": "#range-loop" },
-    { "name": "keyword.control.at", "match": "\\b(?:if|else|while|do|for|match|throw|throws)\\b" },
+    { "name": "keyword.control.at", "match": "\\b(?:if|else|while|do|for|match|throw|throws|panic)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:if\\b|:(?!=)))" },
-    { "name": "keyword.operator.exception.at", "match": "\\?" },
+    { "name": "keyword.operator.exception.at", "match": "\\?|(?<=\\))[ \\t]*\\K!(?!=)|!(?=[ \\t]*(?:[:,#]|$))" },
     { "name": "keyword.operator.type.at", "match": "\\bis\\b" },
     { "name": "keyword.operator.logical.at", "match": "\\b(?:and|or|not)\\b" },
     { "name": "constant.language.boolean.at", "match": "\\b(?:true|false)\\b" },

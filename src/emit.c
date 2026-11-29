@@ -834,7 +834,8 @@ static void emit_raise(Writer *w, Expr *expr)
     emit_temporary(w, payload, true);
     size_t id = ++w->counter;
     statement_line(w, expr->token);
-    fprintf(w->out, "struct at_exception *at_err_%zu = at_raise(%u, \"", id, payload->type->tag);
+    fprintf(w->out, "struct at_exception *at_err_%zu = at_raise(%u, %d, \"",
+            id, payload->type->tag, expr->token.kind == TOK_PANIC);
     name(w->out, "", payload->type->name);
     fputs("\", __FILE__, __LINE__);\n", w->out);
     indent_line(w);
@@ -845,7 +846,7 @@ static void emit_raise(Writer *w, Expr *expr)
     forward_failure(w, id);
 }
 
-static void emit_checked_call(Writer *w, Expr *expr)
+static void emit_fallible_call(Writer *w, Expr *expr)
 {
     FILE *out = w->out;
     Match *handlers = expr->call.handlers;
@@ -875,6 +876,11 @@ static void emit_checked_call(Writer *w, Expr *expr)
     indent_line(w);
     fprintf(out, "goto at_done_%zu;\n", caught.id);
     landing(out, caught);
+    if (expr->call.argument_panic_bypasses_handlers) {
+        indent_line(w);
+        fprintf(out, "if (at_err_%zu->panic) ", caught.id);
+        forward_failure(w, caught.id);
+    }
     indent_line(w);
     fprintf(out, "switch (at_err_%zu->tag) {\n", caught.id);
     bool wildcard = false;
@@ -933,7 +939,7 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
         w->on_failure = &pending;
     }
     if (expr->kind == MATCH) emit_match(w, expr);
-    else emit_checked_call(w, expr);
+    else emit_fallible_call(w, expr);
     w->on_failure = outer;
     if (!cleanup || !cleanup->first) return;
     if (!protect || !pending.used) {
@@ -1383,6 +1389,7 @@ static void emit_exception_runtime(FILE *out, const Program *program)
     fputs("struct at_exception {\n"
           "    struct at_exception *next;\n"
           "    unsigned tag;\n"
+          "    _Bool panic;\n"
           "    const char *file, *name;\n"
           "    int line;\n"
           "    union {\n", out);
@@ -1393,9 +1400,9 @@ static void emit_exception_runtime(FILE *out, const Program *program)
     }
     fputs("    } data;\n};\n"
           "static inline int at_uncaught(const struct at_exception *e)\n"
-          "{\n    fprintf(stderr, \"%s:%d: uncaught %s\\n\", e->file, e->line, e->name);\n"
+          "{\n    fprintf(stderr, \"%s:%d: uncaught %s%s\\n\", e->file, e->line, e->panic ? \"panic \" : \"\", e->name);\n"
           "    for (e = e->next; e; e = e->next)\n"
-          "        fprintf(stderr, \"%s:%d: cleanup also raised %s\\n\", e->file, e->line, e->name);\n"
+          "        fprintf(stderr, \"%s:%d: cleanup also %s %s\\n\", e->file, e->line, e->panic ? \"panicked with\" : \"raised\", e->name);\n"
           "    return EXIT_FAILURE;\n}\n"
           "static inline void at_attach(struct at_exception **head, struct at_exception *extra)\n"
           "{\n    while (*head) head = &(*head)->next;\n    *head = extra;\n}\n", out);
@@ -1413,14 +1420,14 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "{\n    while (atomic_flag_test_and_set_explicit(&at_slot_lock, memory_order_acquire)) { }\n}\n"
           "static inline void at_unlock_slots(void)\n"
           "{\n    atomic_flag_clear_explicit(&at_slot_lock, memory_order_release);\n}\n"
-          "static struct at_exception *at_raise(unsigned tag, const char *name, const char *file, int line)\n"
+          "static struct at_exception *at_raise(unsigned tag, _Bool panic, const char *name, const char *file, int line)\n"
           "{\n    at_lock_slots();\n    struct at_exception *e = at_free_slot;\n"
           "    if (e) at_free_slot = e->next;\n"
           "    else if (at_slots_used < sizeof at_slots / sizeof *at_slots) e = &at_slots[at_slots_used++];\n"
           "    at_unlock_slots();\n"
           "    if (!e) {\n        fprintf(stderr, \"%s:%d: exception pool exhausted raising %s\\n\", file, line, name);\n"
           "        exit(EXIT_FAILURE);\n    }\n"
-          "    e->next = NULL;\n    e->tag = tag;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
+          "    e->next = NULL;\n    e->tag = tag;\n    e->panic = panic;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
           "    return e;\n}\n"
           "static inline void at_release(struct at_exception *e)\n"
           "{\n    at_lock_slots();\n"
