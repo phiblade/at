@@ -73,7 +73,9 @@ Where a `U8` is expected, integer literals from 0 through 255 are accepted. For 
 
 At supports signed and unsigned integers of 8, 16, 32, and 64 bits. A declaration such as `n: U64 := 18446744073709551615` accepts the full unsigned 64-bit range. In a C binding, `U32` maps to `uint32_t` and `CUInt` maps to `unsigned int`. These have distinct At type identities, even on targets where their widths agree.
 
-Use `Type(value)` to convert an integer explicitly. For example, `U8(300)` gives `44` and `U8(-1)` gives `255`. Out-of-range conversions to signed types follow the target C compiler. Casts accept fixed-width, native, and C ABI integer destinations, including aliases. An ordinal can supply the integer value.
+Use `Type(value)` to convert between integer and floating-point types, including native types, C ABI types, and aliases. For example, `Double(blocks) * 0.5` converts an integer block count to miles. An ordinal supplies its integer value.
+
+Float-to-integer casts truncate toward zero, so `U8(255.9)` gives `255`. The compiler rejects known NaN, infinity, and values outside the integer range after truncation, including `U8(-1.0)`. Dynamic casts use C11's unchecked conversion. Integer-to-integer casts retain C's unsigned wrapping, so `U8(-1)` gives `255`.
 
 Byte literals have type `U8` on their own. Write `b"A"` for ASCII 65, `b"\n"` for a line feed, and `b"\xFF"` for 255. Each literal must decode to exactly one byte.
 

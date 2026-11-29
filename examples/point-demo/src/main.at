@@ -33,8 +33,7 @@ blocksToOrigin := distance.measure(homeward.ends[0], homeward.ends[1], manhattan
 expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
 # Each city block measures half a mile on this map.
 milesPerBlock: Float := 0.5
-milesToOrigin: ~Double := 0.0
-for _ from 0 to blocksToOrigin: milesToOrigin += milesPerBlock
+milesToOrigin := Double(blocksToOrigin) * milesPerBlock
 
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
 stepCount := LastTurn - Departure

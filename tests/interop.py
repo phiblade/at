@@ -155,15 +155,50 @@ with TemporaryDirectory() as tmp:
     """)
     run()
     for source in ('U8()', 'U8(1, 2)', 'U8(..[1])'):
-        build(source, error='integer cast requires one positional operand')
-    for operand in ('1.5', 'true', '"text"', '[1]', '(x: I64) => x'):
-        build(f'U8({operand})', error='integer cast requires an integer operand')
-    build('x: Bool | I64 := 1\nU8(x)', error='integer cast requires an integer operand')
-    build('F64(42)', error='cast destination must be an integer type')
+        build(source, error='numeric cast requires one positional operand')
+    for operand in ('true', '"text"', '[1]', '(x: I64) => x'):
+        build(f'U8({operand})', error='numeric cast requires an integer, ordinal, or floating-point operand')
+    build('x: Bool | I64 := 1\nU8(x)', error='numeric cast requires an integer, ordinal, or floating-point operand')
+    build('Bool(42)', error='cast destination must be an integer or floating-point type')
     build('x: U8 := 300\nx', error='outside U8 range')
+
+    (root / 'units.at').write_text('type Scale = F32\n')
+    build("""
+        import units
+        range Band from 3 to 4: Third
+        function next(n: ~I64@): n@ += 1
+        function whole(n: Double): CInt(n)
+        calls: ~I64 := 0
+        scale := units.Scale(next(&calls))
+        cells: I64[I64(2.9)] := [40, 2]
+        precise := F64(F32(16777217))
+        explicitLoss := F64(0xffffffffffffffff)
+        result := cells[0] + cells[1] if calls == 1 and scale == 1.0
+        truncates := whole(-42.75) == -42 and U8(-0.9) == 0 and I8(-128.75) == -128 and U8(255.9) == 255
+        rounds := precise == 16777216.0 and explicitLoss == 18446744073709551616.0
+        42 if result == 42 and truncates and rounds and F64(Third) == 3.0
+    """, '--emit-c')
+    run()
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-o', 'strict'], cwd=root, check=True)
+    assert subprocess.run([root / 'strict']).returncode == 42
+    build('I64(F32(42))', '--emit-c')
+    assert 'F32 requires a 32-bit float' in (root / 'main.c').read_text()
+    run()
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-c', 'main.c'], cwd=root, check=True)
+    build('x: F64 := 1.5\ny: I64 := x\ny', error="expected type 'I64'")
+    build('function side(): 1\na: I64[I64(F64(if true: side(); 2))] := [1, 2]\n42',
+          error='array length must be a compile-time integer')
+    for kind, value in [('I8', '128.0'), ('U8', '-1.0'), ('I64', '9223372036854775808.0'),
+                        ('U64', '18446744073709551615.0'), ('CUInt', '-3.5'),
+                        ('I64', '0.0 / 0.0'), ('CSize', '1.0 / 0.0'),
+                        ('I8', 'F32(127.9999999)'), ('I8', '128.0 if true else 0.0')]:
+        build(f'x := {value}\ny := {kind}(x)\n42', error='float-to-integer cast outside')
+    build('lo := I64(-9223372036854775808.0)\nhi := U64(18446744073709549568.0)\n42 if lo == -9223372036854775808 and hi == 18446744073709549568')
+    run()
 
     # The compiler running the generated program determines native int width.
     int_bits = ctypes.sizeof(ctypes.c_int) * 8
+    build(f'x := CInt({1 << (int_bits - 1)}.0)\n42', error='float-to-integer cast outside CInt range')
     build(f"n: ~CInt := -1; n <<= {int_bits}; 42", error="shift count must be")
     build(f"CUInt(1) >> {int_bits}", error="shift count must be")
     build("n := CUInt(-1); x: ~U8 := 1; x <<= n", error="shift count must be")

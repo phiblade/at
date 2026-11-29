@@ -2207,7 +2207,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         function_reference(p, expr, f);
         break;
     }
-    case TYPE_PATTERN: case TABLE_REF: case INTEGER_CAST:
+    case TYPE_PATTERN: case TABLE_REF: case NUMERIC_CAST:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
         if (is_float(expected))
@@ -2423,17 +2423,19 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Function *f = named_function(p, scope, callee, &cast_type);
         if (cast_type) {
             Expr *arg = expr->call.arguments;
-            if (!integer_type(cast_type))
-                fail(p, callee->token, "cast destination must be an integer type");
+            if (!integer_type(cast_type) && !is_float(cast_type))
+                fail(p, callee->token, "cast destination must be an integer or floating-point type");
             if (!arg || arg->next_argument || expr->call.spread.kind)
-                fail(p, callee->token, "integer cast requires one positional operand");
-            expr->kind = INTEGER_CAST;
+                fail(p, callee->token, "numeric cast requires one positional operand");
+            expr->kind = NUMERIC_CAST;
             expr->type = cast_type;
             expr->operands.left = NULL;
             expr->operands.right = arg;
             /* Keep the source value intact until the target C cast, even for UINT64_MAX. */
             Type *source = arg->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL;
             constant = resolve(p, scope, arg, source) || arg->kind == WIDE_INTEGER;
+            /* C11 integer constant expressions cannot contain intermediate float casts. */
+            if (is_float(cast_type) || is_float(arg->type)) constant = false;
             expr->contains_call = arg->contains_call;
             break;
         }
@@ -2872,9 +2874,13 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             runtime_result = !constant;
         if (s->name.text) {
             if (!s->writable) {
-                s->integer_known = known_integer(s->expr, &s->integer_value);
-                if (!s->integer_known)
-                    s->wide_integer_known = known_wide_integer(s->expr, &s->wide_integer_value);
+                if (is_float(s->expr->type))
+                    s->float_known = known_float(s->expr, &s->float_value);
+                else {
+                    s->integer_known = known_integer(s->expr, &s->integer_value);
+                    if (!s->integer_known)
+                        s->wide_integer_known = known_wide_integer(s->expr, &s->wide_integer_value);
+                }
                 if (integer_type(s->expr->type))
                     s->constant_initializer = integer_constant_source(s->expr);
             }
@@ -3441,10 +3447,21 @@ static bool check_files(Parser *p) {
             }
             if (e->expected && !(e->truth_test && native_info(e->type)))
                 check_value_type(p, e, e->expected);
-            if (e->kind == INTEGER_CAST) {
+            if (e->kind == NUMERIC_CAST) {
                 Expr *arg = e->operands.right;
-                if (!integer_type(arg->type) && !is_ordinal(arg->type))
-                    fail(p, arg->token, "integer cast requires an integer operand");
+                if (!integer_type(arg->type) && !is_float(arg->type) && !is_ordinal(arg->type))
+                    fail(p, arg->token, "numeric cast requires an integer, ordinal, or floating-point operand");
+                double x;
+                if (integer_type(e->type) && known_float(arg, &x)) {
+                    uint64_t magnitude;
+                    int shift = float_integer_magnitude(x, &magnitude);
+                    const IntegerRange *r = fixed_integer_range(e->type);
+                    if (shift < 0 || (r && (shift || magnitude > (x < 0 ? 0 - (uint64_t)r->min : r->max)))) {
+                        char message[96];
+                        snprintf(message, sizeof message, "float-to-integer cast outside %s range", e->type->name.text);
+                        fail(p, e->token, message);
+                    }
+                }
             }
             if (e->kind == COMPARE) {
                 Type *common = is_equality(e->token.kind)
@@ -3548,6 +3565,7 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, message);
                 }
             }
+            if (e->type == &native_types[N_F32].type) program->uses_f32 = true;
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
     }

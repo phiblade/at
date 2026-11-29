@@ -258,14 +258,19 @@ String `==` and `!=` compare pointer addresses. `text.compare(a, b)` compares un
 
 `sizeof(...)` reports the byte size of a type or expression. Its operand is not evaluated; `sizeof(Point)` and `sizeof(point)` are the type and expression forms. Fixed-array size is known at compile time.
 
-Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Explicit integer casts use `Type(value)` and evaluate the operand once. An unsigned destination reduces the value modulo one more than its maximum. An out-of-range conversion to a signed destination follows the target C11 implementation. An ordinal may supply its integer value. The compiler accepts casts between its implemented integer types, including their aliases.
+Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Explicit numeric casts use `Type(value)` and evaluate the operand once. They accept fixed-width, native, and C ABI numeric types and their aliases. An ordinal supplies its integer value.
+
+An integer cast to an unsigned integer reduces the value modulo one more than the destination's maximum. An out-of-range integer cast to a signed integer follows the target C11 implementation. Integer-to-float and float-to-float casts allow precision loss and follow the target C conversion rules.
+
+A float-to-integer cast truncates toward zero. The compiler rejects a known NaN, infinity, or truncated value outside the destination's range. Dynamic conversions are unchecked and have undefined behavior for those inputs.
 
 ```text
-small := U8(300)        # 44
-native := CInt(value)
+small := U8(300)            # 44
+whole := I8(-128.75)        # -128
+miles := Double(blocks) * 0.5
 ```
 
-Floating-point conversions such as `F64(integer)` are planned. Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
+Signed integer overflow is undefined behavior. Unsigned arithmetic wraps. Integer division truncates toward zero, and remainder follows C's sign rules.
 
 For two different fixed-width integer operands, arithmetic uses the operand type that can represent both ranges. For example, adding a `U16` to a `U32` produces a `U32`. If neither operand type covers the other, the compiler uses `I64` when both ranges fit. Mixing a signed value with a `U64` value requires an explicit conversion. An in-range integer literal can take its peer's type.
 

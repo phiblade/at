@@ -138,7 +138,7 @@ struct Structure {
     Structure *next;
 };
 
-typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, INTEGER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
+typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE } ExprKind;
 
@@ -248,8 +248,8 @@ typedef struct Statement {
     bool array_annotation;
     Expr *length;
     bool writable;
-    bool integer_known, wide_integer_known;
-    union { int64_t integer_value; uint64_t wide_integer_value; };
+    bool integer_known, wide_integer_known, float_known;
+    union { int64_t integer_value; uint64_t wide_integer_value; double float_value; };
     const Expr *constant_initializer; /* Read-only local with a target C integer constant. */
 } Statement;
 
@@ -380,6 +380,9 @@ void emit_text(FILE *out, Token text);
 void emit_member_text(FILE *out, const RangeEntry *entry);
 void emit_integer(FILE *out, int64_t value);
 bool known_integer(const Expr *expr, int64_t *value);
+bool known_float(const Expr *expr, double *value);
+/* Truncated magnitude is magnitude * 2^shift. A negative shift means nonfinite. */
+int float_integer_magnitude(double value, uint64_t *magnitude);
 bool known_wide_integer(const Expr *expr, uint64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */

@@ -274,7 +274,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case CONDITIONAL:
     case MATCH:
         abort(); /* Its branch result must already be in a temporary. */
-    case INTEGER_CAST:
+    case NUMERIC_CAST:
         fputs("((", out);
         emit_type(out, expr->type);
         fputs(")", out);
@@ -746,7 +746,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, false);
-    } else if (expr->kind == INTEGER_CAST) {
+    } else if (expr->kind == NUMERIC_CAST) {
         emit_inputs(w, expr->operands.right);
     } else if (expr->kind == ADDRESS_OF) {
         /* Prepare indices in place so the address refers to the original object. */
@@ -1069,6 +1069,30 @@ static void emit_native_literal_check(FILE *out, const Expr *e)
 }
 
 /* The target C compiler supplies native widths and target-dependent constants. */
+static void emit_native_float_cast_check(FILE *out, const Expr *e)
+{
+    const NativeType *n = native_info(e->type);
+    double x;
+    if (e->kind != NUMERIC_CAST || !n || !n->maximum || n->fixed.max ||
+        !known_float(e->operands.right, &x)) return;
+    uint64_t magnitude;
+    int shift = float_integer_magnitude(x, &magnitude);
+    /* Nonfinite constants have already failed the frontend check. */
+    if (shift == 0 && (!magnitude || (x > 0 && magnitude <= 127))) return;
+    fprintf(out, "#line %zu\n_Static_assert((", e->token.line);
+    if (x < 0) fprintf(out, "(UINTMAX_C(0) - (uintmax_t)(%s))", n->minimum);
+    else fprintf(out, "(uintmax_t)%s", n->maximum);
+    /* uintmax_t may be wider on the target. Each individual shift is valid
+       even when it is only 64 bits wide. */
+    while (shift > 0) {
+        int step = shift > 63 ? 63 : shift;
+        fprintf(out, " >> %d", step);
+        shift -= step;
+    }
+    fprintf(out, ") >= UINT64_C(%" PRIu64 "), \"float-to-integer cast outside %s range\");\n",
+            magnitude, n->type.name.text);
+}
+
 static void emit_shift_count_check(FILE *out, const Expr *e)
 {
     if (!shift_operator(e->token)) return;
@@ -1196,6 +1220,7 @@ void emit_program(FILE *out, Program *program) {
         }
         for (Expr *e = file->checks; e; e = e->next_check) {
             emit_native_literal_check(out, e);
+            emit_native_float_cast_check(out, e);
             emit_shift_count_check(out, e);
         }
     }
