@@ -762,11 +762,11 @@ import tools.run
 run()
 ```
 
-The planned At import path searches installed system library roots, including the generated runtime bindings, before user source roots. The proposed order among user roots starts with the importing file's directory and continues through user-supplied paths in their listed order. A declared dependency shares code across directory branches.
+The standalone compiler searches its bundled system library first, then the importing file's directory, then each user-supplied `-I DIR` in command-line order. A relative `-I` directory is resolved from the working directory. Generated runtime bindings will share the system library root.
 
 Within a root, an import selects the longest prefix that names a source file or directory module. Any remaining components select public names. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
-Under system-first lookup, the first root with a matching module owns the import. For example, `import cstdio.fopen` selects `fopen` from the system `cstdio` even if a project contains `cstdio/fopen.at`. A missing export is an error in the selected module. The current standalone compiler still searches beside the importing file before falling back to its bundled library.
+The first root with a matching module owns the import. For example, `import cstdio.fopen` selects `fopen` from the system `cstdio` even if a project contains `cstdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
 
 For example, from the directory containing foo:
 

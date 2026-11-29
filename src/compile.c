@@ -109,6 +109,7 @@ struct Compilation {
 
 typedef struct {
     Compilation *unit;
+    const char *const *import_dirs;
     SourceFile *file;
     Lexer lexer;
     Token token;
@@ -820,8 +821,11 @@ static void resolve_import(Parser *p, Import *root)
             i->member = export->member;
         } else {
             if (!find_function(i->file, part->name) && !find_alias(i->file, part->name) &&
-                !find_structure(i->file, part->name) && !find_global(i->file, part->name))
-                fail(p, part->name, "unknown name in import");
+                !find_structure(i->file, part->name) && !find_global(i->file, part->name)) {
+                source_error(i->owner->path, part->name, "unknown name in import");
+                fprintf(stderr, "at: selected module is %s\n", i->file->path);
+                longjmp(p->failed, 1);
+            }
             i->member = part->name;
         }
         i->pending = part->next;
@@ -1525,18 +1529,17 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     return f;
 }
 
-static char *import_path(Parser *p, const char *origin, Token first, Token last, const char *suffix) {
-    const char *slash = strrchr(origin, '/');
-    size_t dir = slash ? (size_t)(slash + 1 - origin) : 0;
+static char *import_path(Parser *p, const char *root, size_t dir, Token first, Token last, const char *suffix) {
     const char *end = last.text + last.length;
     size_t span = (size_t)(end - first.text);
-    char *path = malloc(dir + span + strlen(suffix) + 1);
+    char *path = malloc(dir + span + strlen(suffix) + 2);
     if (!path) {
         perror("at: allocating import path");
         longjmp(p->failed, 1);
     }
-    memcpy(path, origin, dir);
+    memcpy(path, root, dir);
     char *dest = path + dir;
+    if (dir && root[dir - 1] != '/') *dest++ = '/';
     for (const char *s = first.text; s < end; ++s) {
         if (*s != ' ' && *s != '\t')
             *dest++ = *s == '.' ? '/' : *s;
@@ -1545,28 +1548,43 @@ static char *import_path(Parser *p, const char *origin, Token first, Token last,
     return path;
 }
 
-/* Prefer the longest source path. Any remaining components select public names. */
-static void load_import(Parser *p, Import *import, Token first, NamePart *path)
+/* Within one root the longest matching module owns the remaining names. */
+static bool load_from_root(Parser *p, Import *import, Token first, NamePart *path,
+                           const char *root, size_t dir)
 {
     Program *program = &p->unit->program;
-    while (path) {
-        Token last = path->name;
+    for (NamePart *part = path; part; part = part->next) {
+        Token last = part->name;
         bool missing;
-        import->file = load_source(program, import_path(p, p->file->path, first, last, ".at"), &missing);
-        if (import->file && token_is(last, "main"))
+        SourceFile *file = load_source(program, import_path(p, root, dir, first, last, ".at"), &missing);
+        if (file && token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
         if (missing)
-            import->file = load_source(program, import_path(p, p->file->path, first, last, "/index.at"), &missing);
-        if (missing && !path->next)
-            import->file = load_source(program, import_path(p, AT_LIBRARY_DIR "/", first, last, ".at"), &missing);
-        if (import->file == program->files) fail(p, first, "cannot import the entry file main.at");
-        if (import->file) return;
-        if (!missing) break;
-        NamePart *prefix = path->next;
-        path->next = import->pending;
-        import->pending = path;
-        path = prefix;
+            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing);
+        if (missing) continue;
+        if (!file) fail(p, first, "could not load imported file or directory module");
+        if (file == program->files) fail(p, first, "cannot import the entry file main.at");
+        import->file = file;
+        while (path != part) {
+            NamePart *prefix = path->next;
+            path->next = import->pending;
+            import->pending = path;
+            path = prefix;
+        }
+        return true;
     }
+    return false;
+}
+
+static void load_import(Parser *p, Import *import, Token first, NamePart *path)
+{
+    if (load_from_root(p, import, first, path, AT_LIBRARY_DIR, strlen(AT_LIBRARY_DIR))) return;
+    const char *origin = p->file->path;
+    const char *slash = strrchr(origin, '/');
+    size_t dir = slash ? (size_t)(slash + 1 - origin) : 0;
+    if (load_from_root(p, import, first, path, origin, dir)) return;
+    for (const char *const *root = p->import_dirs; *root; ++root)
+        if (load_from_root(p, import, first, path, *root, strlen(*root))) return;
     fail(p, first, "could not load imported file or directory module");
 }
 
@@ -3986,7 +4004,7 @@ static bool check_files(Parser *p) {
     return true;
 }
 
-Compilation *at_compile(const char *entry_path) {
+Compilation *at_compile(const char *entry_path, const char *const *import_dirs) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
@@ -3996,7 +4014,7 @@ Compilation *at_compile(const char *entry_path) {
     if (!path) {
         perror("at: allocating entry path");
     } else if (load_source(&unit->program, path, NULL)) {
-        Parser p = {.unit = unit, .max_type_depth = text_type.depth};
+        Parser p = {.unit = unit, .import_dirs = import_dirs, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;
     }

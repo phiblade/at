@@ -466,7 +466,7 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its declarations available through `geo`. All imported sources compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. At searches the bundled `lib/` first, the importing file’s directory second, and any `-I` directories in command-line order. For example, `at src/main.at -I shared -I vendor` also lets `import math.geometry as geo` find `shared/math/geometry.at`. Relative `-I` paths start at the compiler’s working directory. All imported sources compile into one C11 translation unit.
 
 To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
 
@@ -477,7 +477,7 @@ point := geo.Point{3, 4}
 measure(&origin, &point, geo.squaredLength)  # 25
 ```
 
-Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. At first tries the longest file or directory path. If both `geometry.at` and `geometry/index.at` exist, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index.
+Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. Once a module is selected, any remaining names must be exported by that module.
 
 An imported file can own a binding such as `count: ~I64 := initialCount()`. Its functions and importers share that storage. Initializers run once before `main.at`. Dependencies run first, independent imports run left to right, and bindings within a file initialize from top to bottom. Importing a module just for its startup effects is valid.
 
@@ -496,7 +496,7 @@ The binding in `lib/cstdlib.at` is one line.
 function abs(value: CInt) => CInt
 ```
 
-A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks declarations in `cstdlib.at` against `<stdlib.h>` and those in `cstdio.at` against `<stdio.h>`. Both modules ship with the compiler. A single-component import looks beside the importing file first, then in the checkout's `lib/` directory for these bindings.
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks declarations in `cstdlib.at` against `<stdlib.h>` and those in `cstdio.at` against `<stdio.h>`. Both modules ship with the compiler. For example, `import cstdio.fopen` selects the bundled declaration even when the project contains `cstdio/fopen.at`.
 
 Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `cstdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
 

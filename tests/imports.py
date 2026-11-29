@@ -163,6 +163,42 @@ with TemporaryDirectory() as temp:
     build()
     assert subprocess.run([native]).returncode == 42
 
+    # System modules win even when a lower root has a longer source path.
+    (src / "cstdio.at").write_text("function projectOnly(): 1\n")
+    (src / "cstdio").mkdir()
+    (src / "cstdio" / "fopen.at").write_text("function decoy(): 1\n")
+    (src / "cstdio" / "projectOnly.at").write_text("function decoy(): 1\n")
+    entry.write_text('import cstdio as io, cstdio.fopen as openFile\n'
+                     'stream := openFile("src/main.at", "r")\n'
+                     '42 if stream != 0 and io.fclose(stream) == 0\n')
+    build()
+    assert subprocess.run([native], cwd=root).returncode == 42
+    entry.write_text("import cstdio.projectOnly\n")
+    assert "/lib/cstdio.at" in build(error="unknown name in import")
+
+    # An additional root can supply a directory module and its sibling imports.
+    # Order roots before comparing prefix lengths, just as for the system root.
+    first = root / "first root"
+    second = root / "second"
+    for directory in (first, second):
+        (directory / "kit").mkdir(parents=True)
+    (first / "kit" / "index.at").write_text("import helper.answer\n")
+    (first / "kit" / "helper.at").write_text("function answer(): 42\n")
+    (second / "kit" / "answer.at").write_text("function answer(): 99\n")
+    entry.write_text("import kit.answer as get\nget()\n")
+    build("-I", "first root/", "-Isecond")
+    assert subprocess.run([native]).returncode == 42
+    entry.write_text("import kit.answer as mod\nmod.answer()\n")
+    build("-Isecond", "-I", first)
+    assert subprocess.run([native]).returncode == 99
+    (src / "kit.at").write_text("function answer(): 17\n")
+    entry.write_text("import kit.answer as get\nget()\n")
+    build("-Isecond", "-I", first)
+    assert subprocess.run([native]).returncode == 17
+    (src / "kit.at").write_bytes(b"bad\0source")
+    build("-I", first, error="src/kit.at:1:4: error: unexpected NUL byte")
+    build("-I", error="Usage:")
+
     # The barrel selects a value from left and still runs its own initializer.
     # Shared imports, repeated aliases and a side-effect-only import run once.
     pkg = src / "startup"

@@ -12,7 +12,7 @@ Run these commands from the repository root after building the compiler.
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-Meson builds and runs these same sources with `meson test -C build 'point demo'`. The standalone compiler takes the entry file directly. The manifest records the `src` root for planned project builds.
+Meson builds and runs these same sources with `meson test -C build 'point demo'`. The entry file imports `cstdlib` and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. The manifest records the `src` root for planned project builds.
 
 ## Where to look
 

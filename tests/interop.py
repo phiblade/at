@@ -381,19 +381,21 @@ with TemporaryDirectory() as tmp:
     build('function wrong(n: Int | CInt): 42', error='duplicate')
     build('x: c.Int := 42\nx', error='unknown import namespace')
 
+    bindings = root / 'fixtures'
+    bindings.mkdir()
     # Even unused opaque declarations must name real typedefs in the header.
-    (root / 'cstdio.at').write_text('type MissingNativeType\n')
-    err = build('import cstdio\n42', error='MissingNativeType')
+    (bindings / 'cstdio.at').write_text('type MissingNativeType\n')
+    err = build('import fixtures.cstdio\n42', error='MissingNativeType')
     assert 'cstdio.at:1' in err, err
-    (root / 'cstdio.at').write_text('type FILE\nfunction fopen(path: U8@, mode: CChar@) => ~FILE@\n')
-    build('import cstdio\n42', error='incompatible C binding for fopen')
+    (bindings / 'cstdio.at').write_text('type FILE\nfunction fopen(path: U8@, mode: CChar@) => ~FILE@\n')
+    build('import fixtures.cstdio\n42', error='incompatible C binding for fopen')
 
-    # A local At module wins over the bundled one and gets the same header check.
-    (root / 'cstdlib.at').write_text('function abs(value: CInt) => Bool\n')
-    err = build('import cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
+    # Explicitly qualified binding files also get their native header checks.
+    (bindings / 'cstdlib.at').write_text('function abs(value: CInt) => Bool\n')
+    err = build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
     assert 'cstdlib.at:1' in err, err
     if int_bits != 64:
-        (root / 'cstdlib.at').write_text('function abs(value: CInt) => I64\n')
-        build('import cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
-    (root / 'cstdlib.at').write_text('function missingFromStdlib() => CInt\n')
-    build('import cstdlib\n42', error='missingFromStdlib')
+        (bindings / 'cstdlib.at').write_text('function abs(value: CInt) => I64\n')
+        build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
+    (bindings / 'cstdlib.at').write_text('function missingFromStdlib() => CInt\n')
+    build('import fixtures.cstdlib\n42', error='missingFromStdlib')

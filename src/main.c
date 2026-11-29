@@ -16,7 +16,7 @@
 
 extern char **environ;
 
-static const char usage[] = "Usage: at [main.at] [-o OUTPUT] [--emit-c] [--link-object FILE]...\n"
+static const char usage[] = "Usage: at [main.at] [-o OUTPUT] [-I DIR]... [--emit-c] [--link-object FILE]...\n"
                             "       at --help\n";
 
 typedef struct {
@@ -111,9 +111,10 @@ static bool publish(const char *from, const char *to)
     return false;
 }
 
-static bool build(const char *input, const char *output, bool emit_c, LinkInputs objects)
+static bool build(const char *input, const char *output, bool emit_c, LinkInputs objects,
+                  const char *const *import_dirs)
 {
-    Compilation *unit = at_compile(input);
+    Compilation *unit = at_compile(input, import_dirs);
     if (!unit)
         return false;
     bool success = false;
@@ -173,6 +174,7 @@ int main(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
         fputs(usage, stdout);
         fputs("\nDefaults: read ./main.at and write ./main.\n"
+              "-I DIR adds an At import directory after the bundled library and the importing file's directory. Repeat in search order.\n"
               "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
@@ -180,11 +182,22 @@ int main(int argc, char **argv)
 
     const char *input = NULL, *output = NULL;
     bool emit_c = false;
+    size_t dir_count = 0;
+    const char **import_dirs = calloc((size_t)argc + 1, sizeof *import_dirs);
+    if (!import_dirs) {
+        perror("at: allocating import path");
+        return EXIT_FAILURE;
+    }
+    int status = EXIT_FAILURE;
     LinkInputs objects = {.paths = argv + 1}; /* Reuse already consumed argument slots. */
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (strcmp(arg, "-o") == 0 && !output && i + 1 < argc && *argv[i + 1]) {
             output = argv[++i];
+        } else if (strcmp(arg, "-I") == 0 && i + 1 < argc && *argv[i + 1]) {
+            import_dirs[dir_count++] = argv[++i];
+        } else if (strncmp(arg, "-I", 2) == 0 && arg[2]) {
+            import_dirs[dir_count++] = arg + 2;
         } else if (strcmp(arg, "--emit-c") == 0) {
             emit_c = true;
         } else if (strcmp(arg, "--link-object") == 0 && i + 1 < argc && *argv[i + 1]) {
@@ -193,7 +206,7 @@ int main(int argc, char **argv)
             input = arg;
         } else {
             fputs(usage, stderr);
-            return EXIT_FAILURE;
+            goto done;
         }
     }
     if (!input)
@@ -201,7 +214,11 @@ int main(int argc, char **argv)
     const char *slash = strrchr(input, '/');
     if (strcmp(slash ? slash + 1 : input, "main.at") != 0) {
         fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
-        return EXIT_FAILURE;
+        goto done;
     }
-    return build(input, output ? output : "main", emit_c, objects) ? EXIT_SUCCESS : EXIT_FAILURE;
+    if (build(input, output ? output : "main", emit_c, objects, import_dirs))
+        status = EXIT_SUCCESS;
+done:
+    free(import_dirs);
+    return status;
 }

@@ -129,4 +129,5 @@ with TemporaryDirectory() as temp:
         check(source, error=error)
 
     (root / "text.at").write_text("function local(): 42\n")
-    check("import text\ntext.local() - 42")
+    check('import text\ntext.compare("at", "at")')
+    check("import text.local", error="unknown name in import")
