@@ -277,7 +277,7 @@ static Expr *byte_literal(Parser *p)
 }
 
 static Expr *expression(Parser *p, int minimum, unsigned depth);
-static TypeRef parse_single_type(Parser *p);
+static TypeRef parse_single_type(Parser *p, bool *binding_writable);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
 
@@ -452,6 +452,8 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         Token op = take(p);
         Expr *access;
         if (op.kind == '@') {
+            if (p->token.kind == '.')
+                fail(p, op, "use prefix dereference before field access, as in '@p.field' or '@(expr).field'");
             base = dereference(p, op, base);
             continue;
         }
@@ -534,7 +536,7 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
                 fail(p, op, "chained comparisons require parentheses in this compiler");
             Expr *test = node(p, TYPE_TEST, op);
             Expr *pattern = node(p, TYPE_PATTERN, p->token);
-            pattern->pattern = parse_single_type(p);
+            pattern->pattern = parse_single_type(p, NULL);
             test->operands.left = left;
             test->operands.right = pattern;
             include_child(p, test, left);
@@ -575,41 +577,47 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
     }
 }
 
-static TypeRef parse_type(Parser *p)
+/* A tilde qualifies the layer immediately after it: the named type or the pointer. */
+static TypeRef parse_single_type(Parser *p, bool *binding_writable)
 {
+    Token qualifier = p->token;
+    bool writable = accept(p, '~');
+    if (p->token.kind == '@')
+        fail(p, p->token, "pointer types use postfix '@' (write T@ or ~T@)");
     TypeRef type = {.name = expect(p, TOK_NAME, "expected a type name")};
     if (accept(p, '.')) {
         type.qualifier = type.name;
         type.name = expect(p, TOK_NAME, "expected a type name after '.'");
     }
+    if (p->token.kind == '~' || p->token.kind == '@') {
+        type.pointer_access = writable ? WRITE_POINTER : READ_POINTER;
+        qualifier = p->token;
+        writable = accept(p, '~');
+        expect(p, '@', "expected '@' after pointer qualifier '~'");
+        if (p->token.kind == '@' || p->token.kind == '~')
+            fail(p, p->token, "pointers to pointers are not supported yet");
+    }
+    if (binding_writable)
+        *binding_writable = writable;
+    else if (writable)
+        fail(p, qualifier, "binding mutability is not allowed in this type");
     return type;
 }
 
-/* A storage annotation accepts one pointer layer around a named type. */
-static TypeRef parse_single_type(Parser *p)
+static TypeRef parse_storage_type(Parser *p, bool *binding_writable)
 {
-    PointerAccess access = NO_POINTER;
-    if (accept(p, '@'))
-        access = accept(p, '~') ? WRITE_POINTER : READ_POINTER;
-    TypeRef type = parse_type(p);
-    type.pointer_access = access;
-    return type;
-}
-
-static TypeRef parse_storage_type(Parser *p)
-{
-    TypeRef first = parse_single_type(p);
+    TypeRef first = parse_single_type(p, binding_writable);
     TypeRef *part = &first;
     while (accept(p, '|')) {
         part = part->next = &allocate(p)->ref;
-        *part = parse_single_type(p);
+        *part = parse_single_type(p, NULL);
     }
     return first;
 }
 
 static TypeRef parse_result_type(Parser *p)
 {
-    TypeRef result = parse_storage_type(p);
+    TypeRef result = parse_storage_type(p, NULL);
     if (p->token.kind == '[')
         fail(p, p->token, "array return types are not supported yet");
     return result;
@@ -692,8 +700,7 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         if (next == TOK_BIND || next == ':') {
             s->name = take(p);
             if (accept(p, ':')) {
-                s->writable = accept(p, '~');
-                s->type = parse_storage_type(p);
+                s->type = parse_storage_type(p, &s->writable);
                 if (accept(p, '[')) {
                     s->array_annotation = true;
                     newlines(p);
@@ -702,6 +709,8 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
                         newlines(p);
                         expect(p, ']', "expected ']' after array length");
                     }
+                    if (p->token.kind == '@')
+                        fail(p, p->token, "pointers to whole arrays are not supported yet");
                     if (p->token.kind == '[')
                         fail(p, p->token, "multidimensional arrays are not supported yet");
                 }
@@ -936,8 +945,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         expect(p, ':', "expected ':' after field name");
         Member *m = &allocate(p)->member;
         m->name = field;
-        m->writable = accept(p, '~');
-        m->type = parse_storage_type(p);
+        m->type = parse_storage_type(p, &m->writable);
         if (p->token.kind == '[')
             fail(p, p->token, "array struct fields are not supported yet");
         if (p->token.kind == '=')
@@ -1009,9 +1017,7 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         if (accept(p, ':')) {
             if (iteration->value_variable)
                 fail(p, p->token, "key/value iteration uses inferred bindings");
-            if (p->token.kind != '@' && p->token.kind != TOK_NAME)
-                fail(p, p->token, "expected '@T' or '@~T' for a reference loop variable");
-            iteration->variable.type = parse_single_type(p);
+            iteration->variable.type = parse_single_type(p, NULL);
         }
         if (accept_word(p, "from")) {
             if (iteration->value_variable)
@@ -1113,9 +1119,9 @@ static Expr *match_label(Parser *p)
         return byte_literal(p);
     if (accept(p, '$'))
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
-    if (label.kind == '@' || label.kind == TOK_NAME) {
+    if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
         Expr *pattern = node(p, TYPE_PATTERN, label);
-        pattern->pattern = parse_single_type(p);
+        pattern->pattern = parse_single_type(p, NULL);
         return pattern;
     }
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -1245,7 +1251,7 @@ static Expr *block_match(Parser *p, Token header, unsigned depth)
                     arm->parameter = &allocate(p)->statement;
                     arm->parameter->name = take(p);
                     if (accept(p, ':'))
-                        arm->parameter->type = parse_storage_type(p);
+                        arm->parameter->type = parse_storage_type(p, NULL);
                     accept(p, ',');
                 }
                 newlines(p);
@@ -1281,8 +1287,7 @@ static void parse_parameters(Parser *p, Function *f)
             expect(p, ':', "expected ':' after parameter name");
             *tail = &allocate(p)->member;
             (*tail)->name = param;
-            (*tail)->writable = accept(p, '~');
-            (*tail)->type = parse_storage_type(p);
+            (*tail)->type = parse_storage_type(p, &(*tail)->writable);
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
             tail = &(*tail)->next;
@@ -1419,14 +1424,14 @@ static void alias_definition(Parser *p)
         if (!accept(p, ')')) {
             do {
                 Member *param = &allocate(p)->member;
-                param->type = parse_storage_type(p);
+                param->type = parse_storage_type(p, NULL);
                 *tail = param;
                 tail = &param->next;
             } while (more_items(p, ')'));
         }
         expect(p, TOK_ARROW, "expected '=>' before callable result type");
     }
-    alias->target = parse_storage_type(p);
+    alias->target = parse_storage_type(p, NULL);
     alias->pending_parameter = alias->parameters;
     alias->pending = alias->parameters ? &alias->parameters->type : &alias->target;
     alias->next = p->file->aliases;
@@ -2734,7 +2739,7 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             resolve_storage_type(p, &iteration->variable.type);
             Type *type = iteration->variable.type.resolved;
             if (type && !type->pointee)
-                fail(p, iteration->variable.type.name, "expected '@T' or '@~T' for a reference loop variable");
+                fail(p, iteration->variable.type.name, "expected 'T@' or '~T@' for a reference loop variable");
             resolve(p, scope, iteration->variable.expr, type);
         }
         iteration->variable.local_id = ++p->next_local_id;
@@ -2879,7 +2884,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         }
         Token element = wanted->pointee->name;
         char message[160];
-        snprintf(message, sizeof message, "expected pointer of type '@%s%.*s'",
+        snprintf(message, sizeof message, "expected pointer of type '%s%.*s@'",
                  wanted->pointer_access == WRITE_POINTER ? "~" : "",
                  (int)(element.length < 100 ? element.length : 100), element.text);
         fail(p, where, message);
@@ -3201,10 +3206,10 @@ static void check_coverage(Parser *p, const Expr *expr, Type *type)
     }
     if (expr->match->subject->type->alternatives) {
         Token name = type->pointee ? type->pointee->name : type->name;
-        const char *prefix = !type->pointee ? "" : type->pointer_access == WRITE_POINTER ? "@~" : "@";
+        const char *prefix = type->pointer_access == WRITE_POINTER ? "~" : "";
         char message[220];
-        snprintf(message, sizeof message, "match must cover all possible values (missing coverage for '%s%.*s')",
-                 prefix, (int)(name.length < 140 ? name.length : 140), name.text);
+        snprintf(message, sizeof message, "match must cover all possible values (missing coverage for '%s%.*s%s')",
+                 prefix, (int)(name.length < 140 ? name.length : 140), name.text, type->pointee ? "@" : "");
         fail(p, expr->token, message);
     }
     fail(p, expr->token, "match must cover all possible values or provide an '_' arm");

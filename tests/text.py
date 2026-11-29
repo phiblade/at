@@ -26,7 +26,7 @@ with TemporaryDirectory() as temp:
     check(r'''
         import text
         type Byte = U8
-        function change(p: @~U8): p[0] = b"X"
+        function change(p: ~U8@): p[0] = b"X"
         original := "猫\n\0!"
         bytes: ~Byte[7] := "猫\n\0!"
         copy := bytes
@@ -61,7 +61,7 @@ with TemporaryDirectory() as temp:
     ''', b"Value -9223372036854775808/0/9223372036854775807 %\n%")
     check(r'''
         import text
-        nullText: @U8 := 0
+        nullText: U8@ := 0
         formats := not text.print("%", 0, 0) and not text.print("%x", [2], 1)
         counts := not text.print("%d", 0, 0) and not text.print("", [2], 1) and not text.print("", 0, -1)
         types := not text.print("%s", [123], 1) and not text.print("%d", ["wrong"], 1)
@@ -75,7 +75,7 @@ with TemporaryDirectory() as temp:
         ('x: I64[] := "ab"', "requires U8 array elements"),
         ('x: U8[] := "ab"; x[0] = 9', "requires writable storage"),
         ('x := "ab"; x[0] = 9', "requires writable storage"),
-        ('x: @~U8 := "ab"', "writable pointer requires writable storage"),
+        ('x: ~U8@ := "ab"', "writable pointer requires writable storage"),
         ('x: U8[] := ""; x[1]', "array index out of bounds"),
     ]:
         check(source, error=error)

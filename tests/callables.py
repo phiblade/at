@@ -56,7 +56,7 @@ with TemporaryDirectory() as tmp:
             positive := n > 0
             if (positive): n
             else: false
-        borrow := (p: @~I64): @I64 => p
+        borrow := (p: ~I64@): I64@ => p
         n: ~I64 := 42
         v := choose(borrow(&n)@)
         v if v is I64 else 0
@@ -96,7 +96,7 @@ with TemporaryDirectory() as tmp:
     # shadow an outer name, and its address argument can be writable.
     check("""
         n: ~I64 := 40
-        bump := (n: @~I64) => n[0] += 2
+        bump := (n: ~I64@) => n[0] += 2
         42 if n == 40 and bump(&n) == 42 and n == 42
     """)
 
@@ -109,7 +109,7 @@ with TemporaryDirectory() as tmp:
     # The loop and final if are part of the callback. Forming it leaves n alone.
     check("""
         n: ~I64 := 40
-        bump := (p: @~I64) =>
+        bump := (p: ~I64@) =>
             for i from 0 to 2:
                 p[0] += 1
             if p[0] == 42:
@@ -165,7 +165,7 @@ with TemporaryDirectory() as tmp:
         type Step = (I64) => I64
         function add(x: I64): x + 1
         function double(x: I64): x * 2
-        function replace(slot: @~Step):
+        function replace(slot: ~Step@):
             slot@ = double
             41
         f: ~Step := add
@@ -185,11 +185,11 @@ with TemporaryDirectory() as tmp:
     # callback accepts an unnamed struct initializer and a scalar in order.
     check("""
         struct Box: n: I64
-        function bump(p: @~I64): p[0] += 1
-        function select(p: @~I64):
+        function bump(p: ~I64@): p[0] += 1
+        function select(p: ~I64@):
             bump(p)
             combine
-        function evaluate(p: @~I64): select(p)({bump(p)}, bump(p))
+        function evaluate(p: ~I64@): select(p)({bump(p)}, bump(p))
         function combine(box: Box, n: I64): box.n * 10 + n
         log: ~I64 := 0
         42 if evaluate(&log) == 23 and log == 3
@@ -230,12 +230,12 @@ with TemporaryDirectory() as tmp:
         ('f := (): Bool => 42', "expected type 'Bool'"),
         ('f := (): Bool =>\n  n := 42\n  n', "expected type 'Bool'"),
         ('type F = () => Bool\nf: F := (): I64 => true', 'incompatible function signature'),
-        ('f := (p: @I64): @~I64 => p', 'writable pointer requires writable storage'),
-        ('f := (): @I64 =>\n  n := 42\n  &n', 'cannot return the address of a local'),
+        ('f := (p: I64@): ~I64@ => p', 'writable pointer requires writable storage'),
+        ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
         ('f := (): I64[2] => [40, 2]', 'array return types are not supported'),
         ('f := (x: I64): I64 x', "expected '=>' before lambda body"),
         ('match 1: _: (): Bool => 42', "expected type 'Bool'"),
-        ('p := match 1: _: (): @I64 => [42]', 'cannot return a pointer to local array storage'),
+        ('p := match 1: _: (): I64@ => [42]', 'cannot return a pointer to local array storage'),
         ('f := (x) => x', "expected ':' after parameter name"),
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
         ('f := () =>\n42', 'expected an indented lambda body'),
@@ -257,7 +257,7 @@ with TemporaryDirectory() as tmp:
         ('type F = (I64) => Bool\nfunction n(x: I64): x\nf: F := n', 'incompatible function signature'),
         ('type F = (I64) => I64\nfunction n(x: Bool): 42\nf: F := n', 'incompatible function signature'),
         ('type F = () => I64\nfunction n(x: I64): 42\nf: F := n', 'incompatible function signature'),
-        ('type F = (@I64) => I64\nfunction n(p: @~I64): p[0] += 1\nf: F := n', 'incompatible function signature'),
+        ('type F = (I64@) => I64\nfunction n(p: ~I64@): p[0] += 1\nf: F := n', 'incompatible function signature'),
         ('type F = (I64) => I64\nfunction bad(f: F): f()', 'too few arguments'),
         ('type F = () => I64\nfunction bad(f: F): f(1)', 'too many arguments'),
         ('type F = (Bool) => I64\nfunction bad(f: F): f(42)', "expected type 'Bool'"),

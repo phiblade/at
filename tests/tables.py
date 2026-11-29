@@ -38,7 +38,7 @@ with TemporaryDirectory() as temp:
         pairs: ~I64 := 0
         for k, v in Foo:
             digit := match v:
-                @U8: (s) => s[1] - 100
+                U8@: (s) => s[1] - 100
                 I64: (n) => n
             pairs = pairs * 10 + k + digit
         values: ~I64 := 0
@@ -59,7 +59,7 @@ with TemporaryDirectory() as temp:
             First
             Middle = false
             Last = "At"
-        function select(calls: @~I64) => range:
+        function select(calls: ~I64@) => range:
             calls[0] += 1
             Foo
         calls: ~I64 := 0
@@ -70,7 +70,7 @@ with TemporaryDirectory() as temp:
             values = 10 * values + match v:
                 I64: (n) => n
                 Bool: (b) => 1 if b else 2
-                @U8: (s) => s[1] - 110
+                U8@: (s) => s[1] - 110
         42 if calls == 1 and keys == 630 and values == 626 and $First == 6 and $Last[0] == 65
     """)
     run()
@@ -110,7 +110,7 @@ with TemporaryDirectory() as temp:
                 false: 2
                 1: 3
                 I64: 4
-                @U8: (s) => s[1] - 100
+                U8@: (s) => s[1] - 100
         42 if read(Yes) == 1 and read(One) == 3 and read(No) == 2 and read(Word) == 5
     """)
     run()
@@ -137,7 +137,7 @@ with TemporaryDirectory() as temp:
         ("A = B", "ordinals are read-only"),
         ("A += 1", "ordinals are read-only"),
         ("a: ~ordinal := A", "ordinals are read-only"),
-        ("function put(k: @~Foo): k[0] = A", "ordinals are read-only"),
+        ("function put(k: ~Foo@): k[0] = A", "ordinals are read-only"),
         ("Foo[A] = 5", "requires writable storage"),
         ("for k in Foo: k = B", "ordinals are read-only"),
         ("for _, v in Foo: v = 5", "requires writable storage"),
@@ -145,7 +145,7 @@ with TemporaryDirectory() as temp:
         ("for k, k in Foo: 1", "duplicate loop binding"),
         ("for k, v in [1]: v", "key/value iteration requires a range table"),
         ("for k, v from 0 to 2: v", "key/value iteration requires 'in'"),
-        ("for k, v: @I64 in Foo: v", "key/value iteration uses inferred bindings"),
+        ("for k, v: I64@ in Foo: v", "key/value iteration uses inferred bindings"),
         ("for k, v in Foo: k + v\nk", "unknown name"),
         ("match A:\n  A: 42\n  B if true: 1", "match does not cover 'B'"),
         ("match A:\n  2: 42\n  _: 1", "subject's type"),

@@ -57,18 +57,18 @@ with TemporaryDirectory() as tmp:
     # Range-generated variants and differently ordered explicit signatures interoperate.
     check("""
         range Things: Name = "A"; Count = 2
-        function read(k: I64) => I64 | @U8: Things[k]
-        function number(v: Bool | @U8 | I64) => I64:
+        function read(k: I64) => I64 | U8@: Things[k]
+        function number(v: Bool | U8@ | I64) => I64:
             match v:
                 true: 5
                 false: 6
-                @U8: (s) => s[0]
+                U8@: (s) => s[0]
                 I64: (n) => n
-        function choose(k: Bool) => @U8 | I64:
+        function choose(k: Bool) => U8@ | I64:
             match k:
                 true: $Name
                 false: $Count
-        function widen(b: Bool) => @U8 | I64: b
+        function widen(b: Bool) => U8@ | I64: b
         42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1
     """)
 
@@ -97,16 +97,16 @@ with TemporaryDirectory() as tmp:
 
     check("""
         range Data: Place = 65
-        struct S: v: ~I64 | range | @I64
-        function score(v: @I64 | I64 | range) => I64:
+        struct S: v: ~I64 | range | I64@
+        function score(v: I64@ | I64 | range) => I64:
             match v:
                 I64: (n) => n
                 range: (t) => match t[Place]:
                     I64: (i) => i
                     _: 0
-                @I64: (p) => p[0]
-        function update(p: @~S, ok: Bool):
-            p@.v = Data if ok else 2
+                I64@: (p) => p[0]
+        function update(p: ~S@, ok: Bool):
+            @p.v = Data if ok else 2
         value: ~I64 := 40
         s: ~S := {&value}
         a := score(s.v)
@@ -117,8 +117,8 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        function count(p: @~I64) => Bool: (p[0] += 1) == 1
-        function choose(p: @~I64) => Bool | I64: count(p) or 2
+        function count(p: ~I64@) => Bool: (p[0] += 1) == 1
+        function choose(p: ~I64@) => Bool | I64: count(p) or 2
         function inspect(v: Bool | I64) => I64:
             match v:
                 Bool: (b) => 40 if b
@@ -165,29 +165,29 @@ with TemporaryDirectory() as tmp:
             match v:
                 U8: 1
                 I64: 2
-        function nullOrByte(v: @I64 | U8) => Bool: v is @I64
+        function nullOrByte(v: I64@ | U8) => Bool: v is I64@
         b: U8 := 42
         v := pick(true)
         42 if tag(42) == 2 and tag(b) == 1 and v is U8 and v == 255 and nullOrByte(0)
     """)
 
     check("""
-        function load(v: @~I64 | @I64 | Bool) => I64:
+        function load(v: ~I64@ | I64@ | Bool) => I64:
             match v:
-                @~I64: (p) => p[0] += 2
-                @I64: (p) => p[0]
+                ~I64@: (p) => p[0] += 2
+                I64@: (p) => p[0]
                 Bool: 0
-        function classify(v: @I64 | I64) => I64:
+        function classify(v: I64@ | I64) => I64:
             match v:
-                @I64: 3
+                I64@: 3
                 I64: 4
-        function empty(v: @I64 | Bool) => Bool:
+        function empty(v: I64@ | Bool) => Bool:
             match v:
-                @I64: (p) => p == 0
+                I64@: (p) => p == 0
                 Bool: false
         buffer: ~I64[] := [40]
         pair := load(buffer) == 42 and load([41]) == 41
-        v: @I64 | Bool := match pair:
+        v: I64@ | Bool := match pair:
             true: [42] if buffer[0] == 42 else false
             false: [0]
         42 if pair and load(v) == 42 and buffer[0] == 42 and classify(0) == 4 and empty(0)
@@ -209,14 +209,14 @@ with TemporaryDirectory() as tmp:
     (root / "other.at").write_text("struct Point: x: I64\n")
     check("""
         import geometry as a, other as b
-        struct Node: next: @Node | Bool
+        struct Node: next: Node@ | Bool
         function sum(v: a.Point | b.Point) => I64:
             match v:
                 a.Point: (p) => p.x
                 b.Point: (p) => -p.x
-        function unpack(v: @Node | Bool) => I64:
+        function unpack(v: Node@ | Bool) => I64:
             match v:
-                @Node: 10
+                Node@: 10
                 Bool: 20
         node := Node{false}
         42 if sum(a.Point{42}) == 42 and sum(b.Point{42}) == -42 and unpack(&node) == 10 and unpack(node.next) == 20
@@ -250,7 +250,7 @@ with TemporaryDirectory() as tmp:
     # All ordinary arms contribute, including guarded arms. Cleanup runs once.
     check("""
         struct Box: n: I64
-        function choose(i: I64, calls: @~I64):
+        function choose(i: I64, calls: ~I64@):
             match i:
                 0: true
                 1 if i > 0: later()
@@ -258,10 +258,10 @@ with TemporaryDirectory() as tmp:
                 _: false if i < 0 else 3
                 *: calls[0] += 1
         function later(): "hi"
-        function score(x: Box | @U8 | I64 | Bool) => I64:
+        function score(x: Box | U8@ | I64 | Bool) => I64:
             match x:
                 Box: (b) => b.n
-                @U8: (s) => s[0]
+                U8@: (s) => s[0]
                 Bool: (b) => b
                 I64: (n) => n
         calls: ~I64 := 0
@@ -295,10 +295,10 @@ with TemporaryDirectory() as tmp:
                 0: "x"
                 1: 3
                 _: first(n - 1)
-        function classify(v: Bool | @U8 | I64) => I64:
+        function classify(v: Bool | U8@ | I64) => I64:
             match v:
                 Bool: 1
-                @U8: 2
+                U8@: 2
                 I64: 3
         42 if classify(first(0)) == 1 and classify(first(1)) == 2 and classify(first(2)) == 3 and classify(second(4)) == 2
     """)
@@ -317,13 +317,13 @@ with TemporaryDirectory() as tmp:
         function number(b: Bool) => I64:
             match fetch(b, 0):
                 I64: (n) => n
-                @U8: (s) => s[0]
+                U8@: (s) => s[0]
                 Bool: 0
         42 if number(true) == 1 and number(false) == 66
     """)
     check("""
-        function side(p: @~I64) => Bool: (p[0] += 1) > 0
-        function fallback(b: Bool, p: @~I64): b or (p[0] += 10)
+        function side(p: ~I64@) => Bool: (p[0] += 1) > 0
+        function fallback(b: Bool, p: ~I64@): b or (p[0] += 10)
         function score(v: Bool | I64) => I64:
             match v:
                 Bool: (b) => 1 if b
@@ -335,7 +335,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        function set(p: @~I64, b: Bool): p[0] = false if b else 42
+        function set(p: ~I64@, b: Bool): p[0] = false if b else 42
         answer: ~I64 := 0
         set(&answer, false)
         answer
@@ -353,10 +353,10 @@ with TemporaryDirectory() as tmp:
             p := &v
             @p
         function g(n: I64): f(n - 1) if n else "x"
-        function tag(v: Bool | @U8) => I64:
+        function tag(v: Bool | U8@) => I64:
             match v:
                 Bool: 1
-                @U8: 2
+                U8@: 2
         42 if tag(f(0)) == 1 and tag(g(0)) == 2
     """)
 
@@ -397,10 +397,10 @@ with TemporaryDirectory() as tmp:
     check("""
         range Even from 0 to 6 by 2: Zero; Two
         range Odd from 1 to 3: One
-        function read(v: ordinal | I64, p: @~I64) => ordinal | I64:
+        function read(v: ordinal | I64, p: ~I64@) => ordinal | I64:
             p[0] += 1
             v
-        function scalar(p: @~I64) => Bool: (p[0] += 1) > 0
+        function scalar(p: ~I64@) => Bool: (p[0] += 1) > 0
         function accepts(v: ordinal | I64) => Bool:
             if v is Even: Even[v] == v
             else: v is ordinal
@@ -415,12 +415,12 @@ with TemporaryDirectory() as tmp:
     # A narrowed name designates the real payload storage, including the
     # small scalar members and a pointer whose pointee is writable.
     check("""
-        function load(b: @Bool, c: @U8) => I64: c[0] if b[0] else 0
+        function load(b: Bool@, c: U8@) => I64: c[0] if b[0] else 0
         function small(b: Bool | I64, c: U8 | I64) => I64:
             if b is Bool and c is U8: load(&b, &c)
             else: 0
-        function write(p: @~I64 | Bool) => I64:
-            if p is @~I64: p[0] += 1
+        function write(p: ~I64@ | Bool) => I64:
+            if p is ~I64@: p[0] += 1
             else: 0
         n: ~I64 := 41
         42 if small(true, "*"[0]) == 42 and write(&n) == 42 and n == 42
@@ -448,9 +448,9 @@ with TemporaryDirectory() as tmp:
             match true:
                 true if v is ordinal: read(v)
                 _: 0
-        function add(slot: @~I64, v: Keys | I64):
+        function add(slot: ~I64@, v: Keys | I64):
             if v is Keys: dest(slot)[0] = read(v)
-        function dest(p: @~I64): p
+        function dest(p: ~I64@): p
         n: ~I64 := 0
         add(&n, First)
         First is Keys
@@ -494,7 +494,7 @@ with TemporaryDirectory() as tmp:
         function inspect(x: Full) => I64:
             if x is Overlap: number(x)
             else: 1 if x else 0
-        function byPointer(p: @Result) => I64: number(@p)
+        function byPointer(p: Result@) => I64: number(@p)
         function snapshot(x: Full) => I64:
             if x is Result:
                 r := x
@@ -504,7 +504,7 @@ with TemporaryDirectory() as tmp:
             match x:
                 Result: (r) => number(r)
                 Bool: (b) => b
-        function side(p: @~I64) => Full:
+        function side(p: ~I64@) => Full:
             p[0] += 1
             Box{1}
         n: ~I64 := 0
@@ -530,11 +530,11 @@ with TemporaryDirectory() as tmp:
         42 if classify(Zero) == 10 and classify(0) == 20 and classify(One) == 30 and one(Two) == 1 and covered(One) == 1 and lengths[1] == 40
     """)
     check("""
-        type CellPtr = @~Cell
+        type CellPtr = ~Cell@
         type Value = I64 | Bool
         struct Cell: v: ~Value
-        function set(p: CellPtr, n: I64): p@.v = n
-        function number(p: @Value) => I64:
+        function set(p: CellPtr, n: I64): @p.v = n
+        function number(p: Value@) => I64:
             v := @p
             v if v is I64 else 0
         type := 1
@@ -544,10 +544,21 @@ with TemporaryDirectory() as tmp:
     """)
     check("""
         type List = Node
-        struct Node: next: @List; n: I64
+        struct Node: next: List@; n: I64
         first := List{0, 42}
         second := Node{&first, 0}
-        second.next@.n
+        @(second.next).n
+    """)
+
+    check("""
+        type Ref = ~I64@
+        number: ~I64 := 0
+        ref: ~Ref := 0
+        ref = &number
+        ref@ = 42
+        slot: I64~@ | Bool := ref
+        slot = true
+        number if slot is Bool else 0
     """)
 
     (root / "a.at").write_text("import b\ntype First = b.Second\n")
@@ -555,8 +566,10 @@ with TemporaryDirectory() as tmp:
     check("import a", "cyclic type alias")
 
     for source, message in [
+        ("type Bad = I64~@", "binding mutability is not allowed"),
+        ("function f(v: I64 | ~U8@): match v: I64: 0", "missing coverage for '~U8@'"),
         ("type A = A", "cyclic type alias"),
-        ("type A = @B\ntype B = A", "cyclic type alias"),
+        ("type A = B@\ntype B = A", "cyclic type alias"),
         ("type Unused = Missing", "unknown type"),
         ("type A = I64\ntype A = Bool", "type alias name already in use"),
         ("struct A: n: I64\ntype A = I64", "type alias name already in use"),
@@ -567,44 +580,44 @@ with TemporaryDirectory() as tmp:
         ("range Table: Item\ntype Item = Bool", "name already in use"),
         ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
         ("v: Bool | U8 := 256", "outside U8 range"),
-        ("type P = @I64\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
-        ("type P = @I64\ntype Bad = @P", "pointers to pointers"),
+        ("type P = I64@\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
+        ("type P = I64@\ntype Bad = P@", "pointers to pointers"),
         ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive struct has no finite"),
         ("type AB = I64 | Bool\nfunction f(v: AB | U8): match v: AB: 0", "missing coverage"),
-        ("type AB = I64 | Bool\nfunction f(v: @U8): v is AB", "cannot match the subject"),
+        ("type AB = I64 | Bool\nfunction f(v: U8@): v is AB", "cannot match the subject"),
         ("type AB = I64 | Bool\nfunction f(v: AB | U8): if v is AB: &v", "bind the narrowed variant"),
-        ("function f(v: I64 | Bool): v is @U8", "cannot match the subject"),
+        ("function f(v: I64 | Bool): v is U8@", "cannot match the subject"),
         ("function f(v: I64 | Bool): v is MissingType", "unknown type"),
         ("function f(v: Bool): v is", "expected a type name"),
         ("function f(v: I64 | Bool): v is I64 is Bool", "chained comparisons"),
         ("function f(v: ~Bool | I64) => I64: v if v is I64 else 0", "expected type 'I64'"),
         ("function f(v: Bool | I64) => I64: b := v is I64; v if b else 0", "expected type 'I64'"),
         ("function f(v: Bool | I64) => I64: x := v if v is I64 else 0; v", "expected type 'I64'"),
-        ("function f(v: Bool | I64) => @I64: &v if v is I64 else 0", "address of a value parameter"),
+        ("function f(v: Bool | I64) => I64@: &v if v is I64 else 0", "address of a value parameter"),
         ("function f(v: Bool | I64): if v is I64: v = 2", "requires writable storage"),
         ("function bad(b: Bool):\n  n := 1\n  &n if b else false", "cannot return the address of a local"),
         ("function grow(b: Bool):\n  v := grow(false)\n  &v if b else 0", "recursive storage type"),
         ("function f(b: Bool): x := [1] if b else 0; 42", "mixed array result types"),
-        ('v: @I64 | Bool := [3, "no"]', "same type"),
-        ("function f() => @I64 | Bool: [1]", "local array storage"),
-        ("v: @I64 | @U8 := 0", "null matches several variant alternatives"),
+        ('v: I64@ | Bool := [3, "no"]', "same type"),
+        ("function f() => I64@ | Bool: [1]", "local array storage"),
+        ("v: I64@ | U8@ := 0", "null matches several variant alternatives"),
         ("v: I64 | I64 := 1", "duplicate variant alternative"),
         ("v: I64 | := 1", "expected a type name"),
         ('v: I64 | Bool := "x"', "does not match any variant alternative"),
         ("function f(v: I64 | Bool) => I64: v", "expected type 'I64'"),
-        ("function f(v: I64 | Bool) => I64 | @U8: v", "does not admit every source alternative"),
+        ("function f(v: I64 | Bool) => I64 | U8@: v", "does not admit every source alternative"),
         ("function f(v: I64 | Bool): match v: I64: 42", "cover all possible values"),
         ("range Foo: A; B\nfunction f(v: Foo | I64):\n  match v:\n    I64: 1\n    A: 2", "does not cover 'B'"),
         ("range Foo: A\nfunction f(v: ordinal | I64):\n  match v:\n    I64: 1\n    Foo: 2", "cover all possible values"),
         ("function f(v: I64 | Bool):\n  match v:\n    I64 if true: 0\n    Bool: 1", "cover all possible values"),
-        ("function f(v: I64 | Bool):\n  match v:\n    @U8: 0\n    _: 1", "subject's type"),
+        ("function f(v: I64 | Bool):\n  match v:\n    U8@: 0\n    _: 1", "subject's type"),
         ("function f(v: I64 | Bool): v + 1", "expected type 'I64'"),
         ("x: ~Bool | I64 := 1\nx += 2\n0", "compound assignment requires a numeric"),
         ("x: Bool | I64 := 1 if false", "requires an explicit else"),
         ("x := true if true else 2\nmatch x: Bool: 0", "missing coverage for 'I64'"),
         ("struct S: v: S | I64", "recursive struct has no finite by-value layout"),
         ("struct S: v: Bool | I64\ns: S := {}", "requires an explicit initializer"),
-        ("function bad() => @I64 | Bool:\n  n := 1\n  &n", "cannot return the address of a local"),
-        ("function bad() => @I64 | Bool:\n  n := 5\n  x: Bool | @I64 := &n\n  x", "cannot return the address of a local"),
+        ("function bad() => I64@ | Bool:\n  n := 1\n  &n", "cannot return the address of a local"),
+        ("function bad() => I64@ | Bool:\n  n := 5\n  x: Bool | I64@ := &n\n  x", "cannot return the address of a local"),
     ]:
         check(source, message)

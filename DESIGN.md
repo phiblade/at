@@ -64,13 +64,13 @@ Documentation tools and the linter interpret the tags. The linter can check para
 | `pointer@ = expression` | Write through the pointer. |
 | `&value` | Take the address of storage. |
 | `@pointer` or `pointer@` | Dereference a pointer. A writable pointee can be an assignment target. |
-| `pointer@.field` | Access a field through a pointer. |
+| `@pointer.field` | Access a field through a pointer. |
 | `value.field` | Access an inline field. |
 
 ```text
 a: ~I64 := 5
 b: ~I64 := 10
-p: ~@~I64 := &a
+p: ~I64~@ := &a
 
 q := p       # Copies the pointer.
 p@ = 20      # Writes 20 into a.
@@ -86,16 +86,16 @@ Use library operations to copy into existing structs or arrays and to compare th
 
 ## Read permissions and write permissions
 
-Storage is read-only by default. `~` grants read/write access to the immediately following type layer.
+Storage is read-only by default. Write the pointee type first and append `@` to form a pointer. Place `~` before the layer it makes writable.
 
 | Type | Permissions |
 | --- | --- |
 | `I64` | Read-only integer. |
 | `~I64` | Writable integer. |
-| `@I64` | Fixed pointer to a read-only integer. |
-| `@~I64` | Fixed pointer to a writable integer. |
-| `~@I64` | Writable pointer to a read-only integer. |
-| `~@~I64` | Writable pointer to a writable integer. |
+| `I64@` | Fixed pointer to a read-only integer. |
+| `~I64@` | Fixed pointer to a writable integer. |
+| `I64~@` | Writable pointer to a read-only integer. |
+| `~I64~@` | Writable pointer to a writable integer. |
 
 Assignments and casts can preserve or drop permissions. A writable alias can still modify storage accessed through a read-only alias.
 
@@ -114,7 +114,7 @@ point.y = 6.0  # Error.
 Read-only containing storage does not remove permissions from pointer targets:
 
 ```text
-struct Box: item: @~I64
+struct Box: item: ~I64@
 
 number: ~I64 := 5
 box: Box := {&number}
@@ -192,7 +192,7 @@ The C11 backend maps each fixed-width integer to its exact-width typedef in `<st
 
 Integer and floating-point literals default to `I64` and `F64`, respectively. An expected type can determine a literal's type when the value fits.
 
-The compiler accepts decimal integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | @I64`, `0` selects the null pointer.
+The compiler accepts decimal integer literals from 0 through 255 in `U8` initializers, assignments, arguments, and results. In a `U8 | I64` variant, `65` selects `I64`. In `U8 | Bool`, it selects `U8`. In `U8 | I64@`, `0` selects the null pointer.
 
 ```text
 small: U8 := 5
@@ -239,18 +239,18 @@ A byte literal has type `U8` and must decode to exactly one byte. It accepts a l
 
 ## Strings
 
-String literals contain null-terminated UTF-8 bytes in static, read-only storage. Their default type is @U8 under the read-only defaults.
+String literals contain null-terminated UTF-8 bytes in static, read-only storage. Their default type is U8@ under the read-only defaults.
 
 An expected array type instead creates an inline copy including the null terminator:
 
 ```text
-text := "hello"             # @U8.
+text := "hello"             # U8@.
 buffer: ~U8[] := "hello"    # Writable inline U8[6].
 ```
 
 Double-quoted strings are single-line. Triple double quotes delimit multiline strings; common indentation and opening and closing blank lines are stripped. Exact edge-case stripping rules remain unspecified.
 
-There is no string interpolation. The bundled `text` module writes NUL-terminated strings to stdout with `write(s)`. Its `print(format, args, count)` accepts a pointer to `@U8 | I64` arguments and a count. The supported placeholders are `%s` for text, `%d` for signed decimal, and `%%` for a percent sign.
+There is no string interpolation. The bundled `text` module writes NUL-terminated strings to stdout with `write(s)`. Its `print(format, args, count)` accepts a pointer to `U8@ | I64` arguments and a count. The supported placeholders are `%s` for text, `%d` for signed decimal, and `%%` for a percent sign.
 
 String `==` and `!=` compare pointer addresses. `text.compare(a, b)` compares unsigned bytes up to the first NUL and returns a negative, zero, or positive integer.
 
@@ -341,11 +341,11 @@ The final statement of a named function or lambda must produce a value, whether 
 Reference parameters are explicit:
 
 ```text
-function change(value: @~I64):
+function change(value: ~I64@):
 	value@ = 20
 ```
 
-Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. A returned pointer keeps the lifetime of its backing storage. Functions can return `@T` or `@~T` explicitly or by inference. An explicit `@T` result can drop write access. The compiler rejects visible returns of local storage, including local arrays and addresses of by-value parameters. It follows pointer arithmetic and local aliases whose address binding stays fixed. The programmer is responsible for lifetimes through calls, stored pointers, and reassigned aliases.
+Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. A returned pointer keeps the lifetime of its backing storage. Functions can return `T@` or `~T@` explicitly or by inference. An explicit `T@` result can drop write access. The compiler rejects visible returns of local storage, including local arrays and addresses of by-value parameters. It follows pointer arithmetic and local aliases whose address binding stays fixed. The programmer is responsible for lifetimes through calls, stored pointers, and reassigned aliases.
 
 Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
 
@@ -458,7 +458,7 @@ position := Position(velocity)
 
 This creates a new value by copying and converting fields. Narrowing must be explicit in individual field expressions.
 
-A pointer field stores an address. Copying the struct copies that address, and an omitted pointer field defaults to null (`0`) unless it has a declared default. Rebinding the field requires writable containing storage and a leading `~` on the field. Writing through the pointer requires `@~T` and is independent of whether the field can be rebound.
+A pointer field stores an address. Copying the struct copies that address, and an omitted pointer field defaults to null (`0`) unless it has a declared default. Rebinding the field requires writable containing storage and `~` immediately before the pointer’s `@`. Writing through the pointer requires `~T@` and is independent of whether the field can be rebound.
 
 Only by-value fields contribute layout dependencies. A struct can point to itself or to a later or imported struct, including one that embeds it by value.
 
@@ -530,7 +530,7 @@ Ordinal bindings are read-only. Integer arithmetic on an ordinal produces an `I6
 
 A lookup with a known table and constant key has the entry’s type. Dynamic lookup and iteration yield the common value type for homogeneous tables and a tagged variant for mixed tables. Passing a table through a generic `range` parameter erases its specific key set and value types. The values occupy contiguous storage in declaration order. An index selects a slot when its difference from the start is an exact multiple of the step and the resulting slot is within the number of entries. In the example, keys 0 and 2 select slots 0 and 1. Keys 1 and 4 are both out of bounds. The compiler currently emits a source-located runtime error that terminates the program. Catching it depends on exception support.
 
-The compiler accepts signed integer literals in the header and integer, Boolean, or quoted string literals as values. A string supplies a read-only, null-terminated UTF-8 byte pointer (`@U8`).
+The compiler accepts signed integer literals in the header and integer, Boolean, or quoted string literals as values. A string supplies a read-only, null-terminated UTF-8 byte pointer (`U8@`).
 
 ## Conditions and matching
 
@@ -586,10 +586,10 @@ for i from 10 to 0 by -1:
 
 `for item in values` visits array elements in index order. The source expression evaluates once in the enclosing scope. A named array is read in place. A computed array supplies a value for the duration of the loop. Each iteration copies its element into a fresh read-only binding. Writes to later elements of a named array are visible when their turn comes.
 
-With a pointer annotation, the loop binds a fixed pointer to each element. `@T` permits reads and `@~T` requires writable array storage. A pointer into a named array has that array's lifetime. A computed array supplies read-only storage for the duration of the loop.
+With a pointer annotation, the loop binds a fixed pointer to each element. `T@` permits reads and `~T@` requires writable array storage. A pointer into a named array has that array's lifetime. A computed array supplies read-only storage for the duration of the loop.
 
 ```text
-for item: @~I64 in writableValues:
+for item: ~I64@ in writableValues:
 	item@ = @item * 2  # Changes the array element.
 ```
 
@@ -630,19 +630,19 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The current compiler supports positive-length, one-dimensional local arrays of fixed-width integers, native scalars, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `@T` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
+The current compiler supports positive-length, one-dimensional local arrays of fixed-width integers, native scalars, `Bool`, and named structs. Lengths and known indices use the integer constant evaluator, which handles arithmetic and read-only scalar locals. A call expecting `T@` can take an array of `T`. By-value array parameters, array returns, and array fields in structs are deferred.
 
 ## Pointers and cursors
 
-In an expression, `@p` and `p@` designate the pointee. Prefix `@` binds before field access, indexing, and calls. Postfix `@` chains with those operations from left to right. Thus `@slots[i]` groups as `(@slots)[i]`, and `slots[i]@` groups as `(slots[i])@`. Likewise, `@f(x)` dereferences the callee before the call, and `f(x)@` dereferences the result.
+In an expression, `@p` and `p@` designate the pointee. Prefix `@` binds before field access, indexing, and calls. Postfix `@` dereferences the result of the expression to its left. Use prefix dereference before a field selector. Thus `@slots[i]` groups as `(@slots)[i]`, and `slots[i]@` groups as `(slots[i])@`. Likewise, `@f(x)` dereferences the callee before the call, and `f(x)@` dereferences the result.
 
-Both forms allow reads through `@T` and updates through `@~T`. For example, `@p = value` and `p@ += amount` update the pointed-to storage and yield the stored value. For a struct pointer, `p@.field` and `@p.field` both access a field of the pointee.
+Both forms allow reads through `T@` and updates through `~T@`. For example, `@p = value` and `p@ += amount` update the pointed-to storage and yield the stored value. For a struct pointer, `@p.field` selects a field of the pointee. For a struct with a pointer field, `row.field@` dereferences the address stored in the field.
 
-Local annotations support all four combinations of pointer and pointee permissions. A local of type `~@T` or `~@~T` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
+Local annotations support all four combinations of pointer and pointee permissions. A local of type `T~@` or `~T~@` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
 
-`&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `@~T` and read-only storage produces `@T`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
+`&` takes the address of an existing scalar or struct in a local, value parameter, field, or indexed element. Writable storage produces `~T@` and read-only storage produces `T@`. For a field, write access requires permission on both the containing storage and the field. Taking the address of a value parameter refers to the callee's own copy.
 
-A named array argument supplies its original storage. Passing writable storage to `@T` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
+A named array argument supplies its original storage. Passing writable storage to `T@` drops write access for that call. A writable parameter requires a writable array or a pointer with write access. Computed arrays supply read-only temporary storage through the call. The literal `0` in either pointer context supplies a null pointer.
 
 Pointer arithmetic follows C. `p + n`, `n + p`, and `p - n` offset the address by elements and preserve its pointee permissions. A reassignable pointer accepts `+= n` and `-= n`. Subtracting pointers to the same element type yields a signed `I64` distance regardless of write permissions. Positions must lie within the same array or one past its end. Only element positions may be dereferenced. These operations are unchecked.
 
@@ -657,13 +657,13 @@ Null is written `0` when a pointer type is expected. Pointer `==` and `!=` compa
 Planned explicit pointer casts use type-conversion syntax and preserve the address. A type alias names the destination pointer type.
 
 ```text
-type PointPtr = @~Point
+type PointPtr = ~Point@
 typed := PointPtr(raw)
 ```
 
 Alignment, layout, valid storage, and C access rules remain the programmer's responsibility. Casts cannot add write permissions.
 
-@Void represents an opaque C object pointer. It has no dereferenceable value or known element stride. Any object pointer may convert to the corresponding opaque pointer while preserving permissions; converting back requires an explicit cast.
+Void@ represents an opaque C object pointer. It has no dereferenceable value or known element stride. Any object pointer may convert to the corresponding opaque pointer while preserving permissions; converting back requires an explicit cast.
 
 The design also permits taking a temporary's address. This form is planned. The temporary lives to the end of the enclosing block and follows At's read-only defaults.
 
@@ -672,11 +672,11 @@ inspect(&Point{3.0, 4.0})
 modify(&~Point{3.0, 4.0})
 ```
 
-A cursor is the special pointer-to-fixed-array case:
+A planned cursor is a pointer to a fixed array:
 
 ```text
 row: I64[3] := [1, 2, 3]
-whole: @(I64[3]) := &row
+whole: I64[3]@ := &row
 ```
 
 `whole + 1` advances one complete row. Dereference and indexing yield row values. Whole-row copying uses library operations.
@@ -689,18 +689,9 @@ sizeof(array) % cursorStride == 0
 
 Construction over larger backing arrays and casts from raw pointers remain open.
 
-### Open proposal for pointer type spelling
+### Planned nested pointer types
 
-The compiler currently accepts prefix pointer types. The proposed suffix spelling reads from the base type outward. Each `@` adds a pointer layer, and `~` goes immediately before the type or pointer layer it makes writable.
-
-| Current | Proposed | Can reassign the pointer | Can write through it |
-| --- | --- | --- | --- |
-| `@Point` | `Point@` | No | No |
-| `@~Point` | `~Point@` | No | Yes |
-| `~@Point` | `Point~@` | Yes | No |
-| `~@~Point` | `~Point~@` | Yes | Yes |
-
-For a double pointer `p`, `Point~@@` would allow `p@ = &otherPoint`, while `Point@~@` would allow `p = &otherPointer`. With `~Point@@`, a writable field of the underlying point could be updated through `p@@.x`. The same left-to-right reading would give `I64@[4]` for an array of four pointers and `I64[4]@` for a pointer to an array of four integers. These nested forms are design examples. The existing expression forms `@p` and `p@` both dereference a pointer.
+For a double pointer `p`, `Point~@@` would allow `p@ = &otherPoint`, while `Point@~@` would allow `p = &otherPointer`. With `~Point@@`, a writable field of the underlying point could be updated through `@@p.x`. The same left-to-right reading would give `I64@[4]` for an array of four pointers and `I64[4]@` for a pointer to an array of four integers. These nested forms are design examples.
 
 ## Allocation and runtime libraries
 

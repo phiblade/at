@@ -63,7 +63,7 @@ with TemporaryDirectory() as tmp:
         type Count = CInt
         range Codes from 300 to 301:
             Start
-        function bump(p: @~I64): p@ += 1
+        function bump(p: ~I64@): p@ += 1
         function choose(v: U8 | I64): v is U8
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
@@ -115,11 +115,11 @@ with TemporaryDirectory() as tmp:
     (root / 'extra.c').write_text('int extra(void) { return 2; }\n')
     for source, obj in [('checksum.c', 'native checksum.o'), ('extra.c', '-extra.o')]:
         subprocess.run([cc, '-std=c11', '-c', source, '-o', obj], cwd=root, check=True)
-    (root / 'native.at').write_text('function checksum(data: @U8, count: I64) => I64\n')
+    (root / 'native.at').write_text('function checksum(data: U8@, count: I64) => I64\n')
     program = """
         import native
         function extra() => CInt
-        function unused() => @U8
+        function unused() => U8@
         bytes: U8[] := [19, 21]
         sum := native.checksum
         sum(bytes, 2) + extra()
@@ -201,7 +201,7 @@ with TemporaryDirectory() as tmp:
         seq += 1
         frame := Frame{seq, -2}
         lengths: U16[] := [65535, 42]
-        p: @U16 := lengths
+        p: U16@ := lengths
         count := U16(65535) + 3
         data: I16[count] := [-32768, 32767]
         total: U64 := 18446744073709551615 + 1

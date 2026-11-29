@@ -47,9 +47,9 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Device: flags: ~U8
-        function slot(calls: @~I64): calls@ += 1; calls@ - 1
-        function mask(devices: @~Device) => U8: devices[0].flags = 99; 5
-        function toggle(p: @~U8) => U8: p@ ^= 1
+        function slot(calls: ~I64@): calls@ += 1; calls@ - 1
+        function mask(devices: ~Device@) => U8: devices[0].flags = 99; 5
+        function toggle(p: ~U8@) => U8: p@ ^= 1
         devices: ~Device[] := [{3}]
         calls: ~I64 := 0
         saved := devices[slot(&calls)].flags ^= mask(devices)
@@ -91,8 +91,8 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Flags: bits: ~U8
-        function slot(calls: @~I64): calls@ += 1; calls@ - 1
-        function count(items: @~Flags): items[0].bits = 255; U64(2)
+        function slot(calls: ~I64@): calls@ += 1; calls@ - 1
+        function count(items: ~Flags@): items[0].bits = 255; U64(2)
         flags: ~Flags[] := [{3}]
         calls: ~I64 := 0
         shifted := flags[slot(&calls)].bits <<= count(flags)
@@ -325,7 +325,7 @@ with TemporaryDirectory() as temp:
     check("do: 42\nwhile false", 0)
     # The subject, eligible guards, selected arm, and cleanup each run once, in order.
     check("""
-        function mark(trail: @~I64, n: I64): trail[0] = trail[0] * 10 + n
+        function mark(trail: ~I64@, n: I64): trail[0] = trail[0] * 10 + n
         trail: ~I64 := 0
         value := match mark(&trail, 1):
             2 if mark(&trail, 9): 0
@@ -362,7 +362,7 @@ with TemporaryDirectory() as temp:
             match n:
                 0: {1, 2}
                 _: (v) => {v, 2}
-        function choose(p: @~I64, flag: Bool) => @I64:
+        function choose(p: ~I64@, flag: Bool) => I64@:
             match flag:
                 true: p
                 false: 0
@@ -393,7 +393,7 @@ with TemporaryDirectory() as temp:
         n
     """)
     check("""
-        function bump(p: @~I64): p[0] += 2
+        function bump(p: ~I64@): p[0] += 2
         function add(a: I64, b: I64): a + b
         n: ~I64 := 40
         sum := add(n, match bump(&n): _: 2)
@@ -417,7 +417,7 @@ with TemporaryDirectory() as temp:
         ("match 1:\n  _: v := 2; v\n  *: v", "unknown name"),
         ("p := match 2: _: (v) => &v\n@p", "address of a local"),
         ("x := match true:\n  true: 42\n  false: false\nx + 1", "expected type 'I64', got 'variant'"),
-        ("function f() => @I64:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
+        ("function f() => I64@:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
     ]:
         check(source, error=error)
     # Nest a loop in a branch and rebuild the generated code as strict C11.

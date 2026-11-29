@@ -5,8 +5,8 @@ struct Point:
 
 struct Offset: dx: ~I64; dy: ~I64
 
-function translate(point: @~Point, step: Offset):
-	shift(&point@.x, step.dx)
-	point@.y += step.dy
+function translate(point: ~Point@, step: Offset):
+	shift(&@point.x, step.dx)
+	@point.y += step.dy
 
-function shift(axis: @~I64, amount: I64): @axis += amount
+function shift(axis: ~I64@, amount: I64): @axis += amount

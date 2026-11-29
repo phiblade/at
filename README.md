@@ -144,7 +144,7 @@ function divides(n: I64, d: I64) => Bool:
 `match` evaluates its subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
 
 ```text
-function popDigit(number: @~I64) => I64:
+function popDigit(number: ~I64@) => I64:
 	match @number:
 		0: 0
 		_: (n) => n % 10
@@ -237,7 +237,7 @@ total: ~I64 := 0
 for k, v in Foo:
 	total += k
 	total += match v:
-		@U8: (text) => text[0]
+		U8@: (text) => text[0]
 		I64: (number) => number
 total  # 79
 ```
@@ -271,16 +271,16 @@ To work on the elements in place, bind a pointer in the loop header.
 
 ```text
 values: ~I64[] := [19, 21]
-for p: @~I64 in values:
+for p: ~I64@ in values:
 	p@ += 1
 values[0] + values[1]  # 42
 ```
 
-Each iteration binds `p` to the address of the current element. Use `@T` for read-only access, including to elements of a computed array. Use `@~T` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `point@.x += 1`.
+Each iteration binds `p` to the address of the current element. Use `T@` for read-only access, including to elements of a computed array. Use `~T@` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `@point.x += 1`.
 
 ## Work with text
 
-A string literal normally supplies a read-only `@U8` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
+A string literal normally supplies a read-only `U8@` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
 
 ```text
 import text
@@ -293,12 +293,12 @@ ok := text.compare(label, "Port") == 0
 
 This prints `Port 8080`. Pointer `==` compares addresses. `text.compare(a, b)` compares unsigned bytes through the first NUL and returns a negative, zero, or positive integer. An embedded `\0` ends the text seen by the library. The array still contains any bytes that follow it.
 
-`text.write(s)` writes plain text to stdout. `text.print(format, args, count)` accepts `%s` for text, `%d` for an `I64`, and `%%` for one percent sign. Each argument has type `text.Arg` (`@U8 | I64`). Supply the number of available arguments, or pass `0, 0` for an empty list. Both output functions return a `Bool`. A format, argument, or output error returns `false` and may leave a prefix on stdout.
+`text.write(s)` writes plain text to stdout. `text.print(format, args, count)` accepts `%s` for text, `%d` for an `I64`, and `%%` for one percent sign. Each argument has type `text.Arg` (`U8@ | I64`). Supply the number of available arguments, or pass `0, 0` for an empty list. Both output functions return a `Bool`. A format, argument, or output error returns `false` and may leave a prefix on stdout.
 
 ## Pass an array through a read-only pointer
 
 ```text
-function sum(values: @I64, count: I64) => I64:
+function sum(values: I64@, count: I64) => I64:
 	total: ~I64 := 0
 	for i from 0 to count:
 		total += values[i]
@@ -308,14 +308,14 @@ numbers: ~I64[3] := [10, 20, 12]
 sum(numbers, 3)
 ```
 
-This returns `42`. Passing a named array to an `@T` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
+This returns `42`. Passing a named array to a `T@` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
 
-`@values` reads the first element. The function can forward the pointer to another `@I64` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+`@values` reads the first element. The function can forward the pointer to another `I64@` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
 
 ## Write through a pointer
 
 ```text
-function bump(p: @~I64):
+function bump(p: ~I64@):
 	@p += 1
 
 count: ~I64 := 41
@@ -323,18 +323,18 @@ bump(&count)
 count  # 42
 ```
 
-`@~I64` keeps the pointer fixed and grants write access to its elements. Both `@p` and `p@` designate the first element. Write `@p = value` or `p@ += amount` to update it. A compound update evaluates the target and reads its old value before evaluating the right operand.
+`~I64@` keeps the pointer fixed and grants write access to its elements. Both `@p` and `p@` designate the first element. Write `@p = value` or `p@ += amount` to update it. A compound update evaluates the target and reads its old value before evaluating the right operand.
 
 `&count` takes the address of the caller's variable. You can also take the address of a value parameter, a struct field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
 
-`&` preserves permissions. If `count` is declared with `count := 41`, its address has type `@I64` and calling `bump(&count)` is a compile error. A reader accepting `@I64` can use either kind of address.
+`&` preserves permissions. If `count` is declared with `count := 41`, its address has type `I64@` and calling `bump(&count)` is a compile error. A reader accepting `I64@` can use either kind of address.
 
-Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. For a pointer to a struct, `p@.field` and `@p.field` both mean `(@p).field`. Use `&p@.x` to pass the address of that field.
+Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. Use `@p.x` to read a field through a struct pointer and `&@p.x` to take the field’s address. If the pointer comes from a call, write `@(getPoint()).x`.
 
 ## Return a pointer
 
 ```text
-function last(values: @I64, count: I64) => @I64:
+function last(values: I64@, count: I64) => I64@:
 	&values[count - 1] if values != 0 and count > 0 else 0
 
 numbers := [10, 42]
@@ -342,26 +342,26 @@ p := last(numbers, 2)
 @p if p != 0  # 42
 ```
 
-The result points into `numbers`, which must stay alive while `p` is used. An explicit `@T` result gives callers read-only access even when the function receives writable storage. Use `@~T` to preserve write access, or omit the annotation to infer the result type. The compiler rejects direct returns such as `&local` and `&valueParameter`.
+The result points into `numbers`, which must stay alive while `p` is used. An explicit `T@` result gives callers read-only access even when the function receives writable storage. Use `~T@` to preserve write access, or omit the annotation to infer the result type. The compiler rejects direct returns such as `&local` and `&valueParameter`.
 
 ## Reassign a pointer local
 
 ```text
 a: ~I64 := 20
 b: ~I64 := 0
-p: ~@~I64 := &a
-original: @I64 := p
+p: ~I64~@ := &a
+original: I64@ := p
 p = &b
 p@ = 22
 @original + b  # 42
 ```
 
-The `~` before `@` lets `p = &b` change the address held in `p`. The `~` after `@` lets `p@ = 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
+The `~` before `@` lets `p = &b` change the address held in `p`. The `~` before `I64` lets `p@ = 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
 
 `==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
 
 ```text
-function readOr(p: @I64, fallback: I64) => I64:
+function readOr(p: I64@, fallback: I64) => I64:
 	fallback if p == 0 else @p
 ```
 
@@ -369,7 +369,7 @@ function readOr(p: @I64, fallback: I64) => I64:
 
 ```text
 values := [10, 20, 12]
-p: ~@I64 := values
+p: I64~@ := values
 end := p + 3
 total: ~I64 := 0
 while p != end:
@@ -411,7 +411,7 @@ multiply(..makeSize(6, 7))
 
 ```text
 struct Buffer:
-	data: @~I64
+	data: ~I64@
 	count: I64
 
 values: ~I64[] := [20, 2]
@@ -420,7 +420,7 @@ buffer.data[buffer.count - 1] += 20
 values[0] + values[1]  # 42
 ```
 
-`buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `@~I64` lets the program write an element through a fixed field. To redirect a field, declare it with a leading `~`, such as `data: ~@I64`, and use a writable struct.
+`buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable struct.
 
 ## Import a file
 
@@ -462,7 +462,7 @@ weight: Double := 1.25
 To call your own C function, declare it in any At source file and supply the object that defines it. For example, this entry file expects the C signature `int64_t checksum(const uint8_t *data, int64_t count)`.
 
 ```text
-function checksum(data: @U8, count: I64) => I64
+function checksum(data: U8@, count: I64) => I64
 bytes: U8[] := [19, 23]
 checksum(bytes, 2)
 ```

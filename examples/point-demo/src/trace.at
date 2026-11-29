@@ -5,14 +5,14 @@ range EncodeError:
 type EncodeResult = I64 | EncodeError
 
 struct Samples:
-	data: @I64
+	data: I64@
 	count: U32
 
-function last(view: Samples) => @I64:
+function last(view: Samples) => I64@:
 	&view.data[view.count - 1] if view.data != 0 and view.count > 0 else 0
 
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
-function encode(samples: @I64, count: I64):
+function encode(samples: I64@, count: I64):
 	if samples == 0 or count <= 0 or count > 9:
 		InvalidInput
 	else:
@@ -30,7 +30,7 @@ function invalidInput(result: EncodeResult) => Bool:
 	result is EncodeError and result == InvalidInput
 
 # The least significant pair is the most recent sample. Count preserves leading zeros.
-function decodeNewestFirst(code: ~I64, newest: @~I64, count: I64) => I64:
+function decodeNewestFirst(code: ~I64, newest: ~I64@, count: I64) => I64:
 	written: ~I64 := 0
 	if code >= 0 and count > 0:
 		do:
@@ -39,7 +39,7 @@ function decodeNewestFirst(code: ~I64, newest: @~I64, count: I64) => I64:
 		while written < count
 	written
 
-function takeNewest(code: @~I64) => I64:
+function takeNewest(code: ~I64@) => I64:
 	match @code:
 		0: () => 0
 		_: (packed) =>

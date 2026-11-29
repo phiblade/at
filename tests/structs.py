@@ -63,28 +63,37 @@ with TemporaryDirectory() as temp:
           "p: ~P := {20}; bump(p) + p.x")
 
     point = "struct Point: x: ~I64\n"
+    build("""
+        struct Row: value: I64@
+        n := 42
+        rows: Row[] := [{&n}]
+        p := &rows[0]
+        rows[0].value@ if @p.value == &n
+    """)
     build(point + "struct Box: point: ~Point\n"
-          "function set(p: @~I64): p@ = 42\n"
-          "function write(b: @~Box): set(&b@.point.x)\n"
-          "function read(b: @Box): @b.point.x\n"
+          "function set(p: ~I64@): p@ = 42\n"
+          "function write(b: ~Box@): set(&@b.point.x)\n"
+          "function read(b: Box@): @b.point.x\n"
           "b: ~Box := {{0}}; write(&b); read(&b)")
 
     # Each compound update selects its destination exactly once.
-    build(point + "function choose(calls: @~I64): (calls[0] += 1) == 1\n"
-          "function bump(p: @~Point, q: @~Point, calls: @~I64):\n"
-          "\t(p if choose(calls) else q)@.x += 1\n"
+    build(point + "function choose(calls: ~I64@): (calls[0] += 1) == 1\n"
+          "function bump(p: ~Point@, q: ~Point@, calls: ~I64@):\n"
+          "\t@(p if choose(calls) else q).x += 1\n"
           "a: ~Point := {40}; b: ~Point := {10}; calls: ~I64 := 0\n"
           "first := bump(&a, &b, &calls); second := bump(&a, &b, &calls)\n"
           "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11")
 
     for source, error in [
-        ("function f(p: @Point): p@.x = 1", "assignment requires writable storage"),
-        ("function f(p: @~Size): p@.width += 1", "assignment requires writable storage"),
-        ("function f(p: @Point): q := &p@.x; q@ = 1", "requires writable storage"),
-        ("function f(p: @Point): p@.missing", "unknown struct field"),
-        ("function f(p: Point): p@.x", "dereference requires a pointer"),
-        ("function f(p: @I64): p@.x", "field access requires a struct"),
-        ("function f(p: @Point): p@.", "expected a field name after '.'"),
+        ("function f(p: Point@): p@.x", "use prefix dereference before field access"),
+        ("function f(p: ~Point@): p@ .x = 1", "use prefix dereference before field access"),
+        ("function f(p: Point@): @p.x = 1", "assignment requires writable storage"),
+        ("function f(p: ~Size@): @p.width += 1", "assignment requires writable storage"),
+        ("function f(p: Point@): q := &@p.x; q@ = 1", "requires writable storage"),
+        ("function f(p: Point@): @p.missing", "unknown struct field"),
+        ("function f(p: Point): @p.x", "dereference requires a pointer"),
+        ("function f(p: I64@): @p.x", "field access requires a struct"),
+        ("function f(p: Point@): @p.", "expected a field name after '.'"),
     ]:
         build(point + size + source, error)
 
@@ -93,13 +102,13 @@ with TemporaryDirectory() as temp:
           "p: other.Size := {6, 7}; area(p)", "different struct declarations")
 
     build("""
-        struct Node: value: I64; next: ~@Node
-        function sum(head: @Node):
-            p: ~@Node := head
+        struct Node: value: I64; next: Node~@
+        function sum(head: Node@):
+            p: Node~@ := head
             total: ~I64 := 0
             while p != 0:
-                total += p@.value
-                p = p@.next
+                total += @p.value
+                p = @p.next
             total
         tail := Node{value = 22}
         head: ~Node := {20, 0}
@@ -109,9 +118,9 @@ with TemporaryDirectory() as temp:
         sum(&copy) if head.next == 0
     """)
     build("""
-        struct Buffer: data: @~I64; count: I64
-        function update(data: @~I64, count: I64): data[count - 1] += data[0]
-        function view(data: @~I64): Buffer{data, 2}
+        struct Buffer: data: ~I64@; count: I64
+        function update(data: ~I64@, count: I64): data[count - 1] += data[0]
+        function view(data: ~I64@): Buffer{data, 2}
         values: ~I64[] := [20, 2]
         fixed := Buffer{count = 2, data = values}
         update(..fixed)
@@ -121,35 +130,36 @@ with TemporaryDirectory() as temp:
 
     # Two imported layouts can refer back to each other through a pointer.
     (root / "owner.at").write_text("import link\nstruct Owner: link: ~link.Link\n")
-    (root / "link.at").write_text("import owner\nstruct Link: back: ~@owner.Owner; value: I64\n")
+    (root / "link.at").write_text("import owner\nstruct Link: back: owner.Owner~@; value: I64\n")
     build("""
         import owner
         obj: ~owner.Owner := {{value = 42}}
         obj.link.back = &obj
-        obj.link.back@.link.value
+        @(obj.link.back).link.value
     """)
 
     # The field's type comes from a forward call. It supplies the element type
     # for a positional literal, whose initializer uses the original block scope.
     warnings = build("""
-        struct Slot: data: ~@Point
+        struct Slot: data: Point~@
         struct Point: x: I64
-        struct Ref: slot: @~Slot
-        function read(slot: @~Slot, n: I64):
+        struct Ref: slot: ~Slot@
+        function read(slot: ~Slot@, n: I64):
             ref := wrap(slot)
             if true:
                 x := n + 2
-                ref.slot@.data = [{x}]
-                ref.slot@.data@.x
+                @(ref.slot).data = [{x}]
+                point := @(ref.slot).data
+                @point.x
             else: 0
-        function wrap(slot: @~Slot): Ref{slot}
+        function wrap(slot: ~Slot@): Ref{slot}
         storage: ~Slot := {}
         read(&storage, 40)
     """)
     assert "unused local" not in warnings, warnings
 
     build("""
-        struct Cursor: p: ~@I64
+        struct Cursor: p: I64~@
         function step(): 1
         values := [20, 22]
         cursor: ~Cursor := {}
@@ -159,8 +169,8 @@ with TemporaryDirectory() as temp:
         @saved + cursor.p@
     """)
     build("""
-        struct Cursor: data: ~@~I64
-        function redirect(c: @~Cursor, dest: @~I64): c@.data = dest; 2
+        struct Cursor: data: ~I64~@
+        function redirect(c: ~Cursor@, dest: ~I64@): @c.data = dest; 2
         old: ~I64 := 40
         other: ~I64 := 1
         c: ~Cursor := {&old}
@@ -168,13 +178,13 @@ with TemporaryDirectory() as temp:
         42 if old == 42 and other == 1 and c.data == &other
     """)
     for source, error in [
-        ("struct S: p: @Missing", "unknown type"),
-        ("struct S: p: @~I64\na := 0; s := S{&a}", "requires writable storage"),
-        ("struct S: p: @~I64\na: ~I64 := 0; s: ~S := {&a}; s.p = &a; 0", "requires writable storage"),
-        ("struct S: p: ~@~I64\na: ~I64 := 0; s := S{&a}; s.p = 0; 0", "requires writable storage"),
-        ("struct S: p: ~@I64\na: ~I64 := 0; s: ~S := {&a}; s.p@ = 42", "requires writable storage"),
-        ("struct S: p: ~@~I64\na := [1]; s: ~S := {}; s.p = a; 0", "requires writable storage"),
-        ("import shapes, other\nstruct S: p: @shapes.Size\nv := other.Size{}; s := S{&v}", "expected pointer"),
+        ("struct S: p: Missing@", "unknown type"),
+        ("struct S: p: ~I64@\na := 0; s := S{&a}", "requires writable storage"),
+        ("struct S: p: ~I64@\na: ~I64 := 0; s: ~S := {&a}; s.p = &a; 0", "requires writable storage"),
+        ("struct S: p: ~I64~@\na: ~I64 := 0; s := S{&a}; s.p = 0; 0", "requires writable storage"),
+        ("struct S: p: I64~@\na: ~I64 := 0; s: ~S := {&a}; s.p@ = 42", "requires writable storage"),
+        ("struct S: p: ~I64~@\na := [1]; s: ~S := {}; s.p = a; 0", "requires writable storage"),
+        ("import shapes, other\nstruct S: p: shapes.Size@\nv := other.Size{}; s := S{&v}", "expected pointer"),
     ]:
         build(source, error)
 

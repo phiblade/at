@@ -36,8 +36,8 @@ for _ from 0 to blocksToOrigin: milesToOrigin += milesPerBlock
 stepCount := LastTurn - Departure
 sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
-sample: ~@~I64 := samples
-first: @I64 := sample
+sample: ~I64~@ := samples
+first: I64@ := sample
 metric: distance.Metric := distance.squaredLength
 sample@ = distance.measure(&origin, &position, metric)
 for step in steps:
@@ -59,13 +59,13 @@ written := trace.decodeNewestFirst(code, sample, sampleCount)
 expectedCode: ~I64 := 0
 for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 separateBuffers := first != sample
-reverse: ~@I64 := sample + sampleCount
+reverse: I64~@ := sample + sampleCount
 last := trace.last(view)
 forwardOK := U8(1)
 reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
 if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
-for reading: @I64 in samples:
+for reading: I64@ in samples:
 	reverse -= 1
 	if @reverse != @reading:
 		verified &= !reverseOK
@@ -78,9 +78,9 @@ for k, distance in Checkpoint:
 matches := verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
 
 # Turn each step around in place, then take the steps in reverse order.
-for step: @~geo.Offset in steps:
-	step@.dx = -step@.dx
-	step@.dy = -step@.dy
+for step: ~geo.Offset@ in steps:
+	@step.dx = -@step.dx
+	@step.dy = -@step.dy
 for j from stepCount - 1 to -1 by -1:
 	geo.translate(&position, steps[j])
 
