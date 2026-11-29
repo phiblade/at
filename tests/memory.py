@@ -74,6 +74,66 @@ with TemporaryDirectory() as temp:
         42 if large(wrapsToEight) == 0 and large(U64(-1)) == 0 and signed(-1) == 0 and signed(0) == 0
     """)
 
+    check("""
+        struct Pair: marker: ~U8; value: ~I64
+        function grow(p: ~Pair@): realloc(p, 5)
+        p: ~Pair@ := 0
+        two := realloc(p, 2)
+        two[0].marker = 3
+        two[0].value = 11
+        two[1].marker = 5
+        two[1].value = 23
+        five := grow(two)
+        five[4].value = 42
+        ok := five[4].value == 42
+        smaller := realloc(five, 2)
+        total := smaller[0].marker + smaller[0].value + smaller[1].marker + smaller[1].value
+        free(smaller)
+        total if ok
+    """)
+    check("""
+        p: I64@ := alloc(42)
+        same := realloc(p, 1)
+        answer := @same
+        free(same)
+        answer
+    """)
+    check("""
+        function resize(): realloc(make(), 2)
+        function make(): alloc(40)
+        data := resize()
+        slots := alloc(data)
+        more := realloc(slots, 3)
+        more[0]@ += 2
+        value := @data
+        free(more)
+        free(data)
+        value
+    """)
+    check("""
+        function redirect(slot: ~I64~@@, other: ~I64@, calls: ~I64@):
+            @slot = other
+            @calls += 1
+            2
+        function counted(p: ~I64@, calls: ~I64@): @calls += 1; p
+        calls: ~I64 := 0
+        first: ~I64~@ := alloc(40)
+        other := alloc(2)
+        resized := realloc(first, redirect(&first, other, &calls))
+        again := realloc(counted(resized, &calls), calls *= 2)
+        ok := calls == 4 and first == other
+        answer := @again + @first
+        free(again)
+        free(other)
+        answer if ok
+    """)
+    check("""
+        function missing() => ~I64@
+        n: ~I64 := 0
+        bytes := sizeof(realloc(missing(), n += 1))
+        42 if bytes == sizeof(I64@) and n == 0
+    """)
+
     class Padded(ctypes.Structure):
         _fields_ = [("marker", ctypes.c_uint8), ("value", ctypes.c_int64)]
 
@@ -119,6 +179,35 @@ with TemporaryDirectory() as temp:
                     "main.c", "failure.c", "-o", "failure"], cwd=root, check=True)
     assert subprocess.run([root / "failure"], cwd=root, timeout=5).returncode == 17
 
+    # Invalid counts must bypass libc (especially zero). A real resize failure keeps the old block live.
+    check("""
+        p := alloc(42)
+        zero := realloc(p, 0) == 0
+        negative := realloc(p, -1) == 0
+        overflow := realloc(p, 2305843009213693953) == 0
+        wide := realloc(p, 18446744073709551615) == 0
+        resized := realloc(p, 4)
+        answer: ~I64 := 0
+        if resized == 0:
+            answer = @p - 25
+            free(p)
+        else:
+            answer = @resized
+            free(resized)
+        answer if zero and negative and overflow and wide
+    """)
+    (root / "failure.c").write_text(dedent("""
+        #include <stdint.h>
+        #include <stdlib.h>
+        void *fail_resize(void *base, size_t size) {
+            if (!base || size != 4 * sizeof(int64_t)) abort();
+            return NULL;
+        }
+    """))
+    subprocess.run([cc, "-std=c11", "-pedantic-errors", "-Drealloc=fail_resize",
+                    "main.c", "failure.c", "-o", "failure"], cwd=root, check=True)
+    assert subprocess.run([root / "failure"], cwd=root, timeout=5).returncode == 17
+
     for source, message in [
         ("alloc()", "expected an expression"),
         ("free(0, 0)", "expected ')'"),
@@ -130,6 +219,16 @@ with TemporaryDirectory() as temp:
         ("free(42)", "object pointer"),
         ("free([1, 2])", "object pointer"),
         ("x := free(0)", "does not produce a value"),
+        ("p := alloc(1); realloc(p)", "element count"),
+        ("p := alloc(1); realloc(p, 2, 3)", "expected ')'"),
+        ("realloc(0, 2)", "pointer to a complete object type"),
+        ("realloc([1, 2], 3)", "pointer to a complete object type"),
+        ("function f(): 42\nrealloc(f, 3)", "pointer to a complete object type"),
+        ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
+        ("import cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
+        ("p := alloc(1); realloc(p, true)", "allocation count must be an integer"),
+        ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
+        ("function f(): x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
         ("function f(): x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
         ("struct S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
     ]:

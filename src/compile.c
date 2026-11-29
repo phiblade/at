@@ -219,7 +219,7 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
-    expr->contains_call = kind == CALL || kind == ALLOCATE || kind == RELEASE;
+    expr->contains_call = kind == CALL || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
     return expr;
 }
 
@@ -446,23 +446,24 @@ static TypeRef qualified_type_name(Parser *p, Token first)
     return type;
 }
 
-static Expr *memory_expression(Parser *p, Token name, unsigned depth)
+static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned depth)
 {
-    ExprKind kind = token_is(name, "sizeof") ? SIZE_OF : token_is(name, "free") ? RELEASE : ALLOCATE;
     Expr *expr = node(p, kind, name);
     take(p); /* '(' */
     newlines(p);
     bool outer = p->type_operand;
-    p->type_operand = kind != RELEASE;
+    p->type_operand = kind == ALLOCATE || kind == SIZE_OF;
     expr->memory.operand = expression(p, 1, depth + 1);
     p->type_operand = outer;
     include_child(p, expr, expr->memory.operand);
     newlines(p);
-    if (kind == ALLOCATE && accept(p, ',')) {
+    if ((kind == ALLOCATE || kind == REALLOCATE) && accept(p, ',')) {
         newlines(p);
         expr->memory.count = expression(p, 1, depth + 1);
         include_child(p, expr, expr->memory.count);
         newlines(p);
+    } else if (kind == REALLOCATE) {
+        fail(p, p->token, "realloc requires a pointer and an element count");
     }
     expect(p, ')', "expected ')' after built-in operands");
     return expr;
@@ -527,8 +528,12 @@ static Expr *primary(Parser *p, unsigned depth)
     TypeRef type = {0};
     if (t.kind == TOK_NAME) {
         take(p);
-        if (p->token.kind == '(' && (token_is(t, "alloc") || token_is(t, "free") || token_is(t, "sizeof")))
-            return memory_expression(p, t, depth);
+        if (p->token.kind == '(') {
+            if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
+            if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
+            if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
+            if (token_is(t, "sizeof")) return memory_expression(p, SIZE_OF, t, depth);
+        }
         Lexer peek = p->lexer;
         Token next = p->token;
         while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
@@ -2611,26 +2616,30 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         function_reference(p, expr, f);
         break;
     }
-    case SIZE_OF: case ALLOCATE: {
+    case SIZE_OF: case ALLOCATE: case REALLOCATE: {
         Expr *operand = expr->memory.operand;
-        Type *object = memory_operand_type(p, scope, operand);
+        Type *object = expr->kind == REALLOCATE ? NULL : memory_operand_type(p, scope, operand);
         expr->memory.object = object;
         expr->memory.typed = object != NULL;
         if (opaque_type(object)) fail(p, operand->token, "expected a complete object type");
-        if (expr->memory.count) {
-            if (!object) fail(p, operand->token, "counted allocation requires a type");
-            Expr *count = expr->memory.count;
-            resolve(p, scope, count, count->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL);
-        }
         if (!object) {
+            if (expr->kind == ALLOCATE && expr->memory.count)
+                fail(p, operand->token, "counted allocation requires a type");
             bool outer = p->unevaluated;
             p->unevaluated |= expr->kind == SIZE_OF;
             resolve(p, scope, operand, NULL);
             p->unevaluated = outer;
         }
+        if (expr->memory.count) {
+            Expr *count = expr->memory.count;
+            resolve(p, scope, count, count->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL);
+        }
         if (expr->kind == SIZE_OF) {
             expr->type = &i64_type;
             constant = true;
+        } else if (expr->kind == REALLOCATE) {
+            if (!p->unevaluated) p->unit->program.uses_realloc = true;
+            expr->type_source = operand;
         } else {
             if (!p->unevaluated) p->unit->program.uses_alloc = true;
             if (object)
@@ -3032,6 +3041,9 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         if (expr->kind == REAL_LITERAL)
             return is_float(type) ? type : &native_types[N_F64].type;
         return native_info(type) && !(is_float(type) && expr->kind == WIDE_INTEGER) ? type : &i64_type;
+    } else if (expr->kind == REALLOCATE) {
+        if (!type->pointee || opaque_type(type->pointee))
+            fail(p, expr->token, "realloc requires a pointer to a complete object type");
     } else if (expr->kind == ALLOCATE) {
         expr->memory.object = type;
         type = pointer_type(p, type, is_ordinal(type) ? READ_POINTER : WRITE_POINTER, expr->token);
@@ -3719,6 +3731,8 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
             queue_pointer_source(p, &pending, e->operands.right, loads + 1);
         } else if (e->kind == ALLOCATE && !e->memory.typed && loads) {
             queue_pointer_source(p, &pending, e->memory.operand, loads - 1);
+        } else if (e->kind == REALLOCATE && loads) {
+            queue_pointer_source(p, &pending, e->memory.operand, loads);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
         } else if (e->kind == NAME_REF && e->binding && !e->binding->init.order && !e->binding->reassigned) {
@@ -4093,7 +4107,7 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
-            if (e->kind == ALLOCATE && e->memory.count && !integer_type(e->memory.count->type) &&
+            if ((e->kind == ALLOCATE || e->kind == REALLOCATE) && e->memory.count && !integer_type(e->memory.count->type) &&
                 !is_ordinal(e->memory.count->type))
                 fail(p, e->memory.count->token, "allocation count must be an integer");
             if (e->kind == RELEASE && !e->memory.operand->type->pointee && !is_zero_literal(e->memory.operand))

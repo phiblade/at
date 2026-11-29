@@ -119,7 +119,7 @@ A function's final statement must produce its result. A `:=` declaration has no 
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
-## Allocate and release storage
+## Allocate, resize, and release storage
 
 `alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
 
@@ -134,6 +134,18 @@ answer
 ```
 
 `alloc(value)` evaluates the initializer once, then copies it into the new object on success. This initializes read-only fields as part of construction. The pointer normally grants write access, and field permissions still apply. An ordinal retains its read-only permission. Use `free(p)` once on the base pointer when the allocation is no longer needed. Copies of that pointer share its lifetime. `free(0)` is a no-op.
+
+`realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
+
+```text
+data: ~I64~@ := alloc(42)
+if data != 0:
+	grown := realloc(data, 2)
+	if grown != 0:
+		data = grown
+		data[1] = data[0] + 1
+free(data)
+```
 
 `sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including struct padding, are resolved by the C backend.
 

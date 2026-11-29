@@ -232,7 +232,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_expr(out, expr->memory.operand);
         fputs("))", out);
         break;
-    case ALLOCATE:
+    case ALLOCATE: case REALLOCATE:
         abort(); /* emit_inputs stores the allocation in a temporary. */
     case REAL_LITERAL:
         if (expr->value < 0) fputc('-', out);
@@ -749,15 +749,22 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
 static void emit_inputs(Writer *w, Expr *expr) {
     if (expr->module_init && array_decays(expr))
         reserve_array_backing(w, expr);
-    if (expr->kind == ALLOCATE) {
+    if (expr->kind == ALLOCATE || expr->kind == REALLOCATE) {
         Expr *count = expr->memory.count;
-        Expr *value = expr->memory.typed ? NULL : expr->memory.operand;
+        Expr *operand = expr->memory.operand;
+        if (!expr->memory.typed) emit_temporary(w, operand, true);
         if (count) emit_temporary(w, count, true);
-        if (value) emit_temporary(w, value, true);
         size_t id = ++w->counter;
         statement_line(w, expr->token);
-        emit_type(w->out, expr->memory.object);
-        fprintf(w->out, " *at_tmp_%zu = at_alloc(", id);
+        if (expr->kind == REALLOCATE) {
+            emit_type(w->out, expr->type);
+            fprintf(w->out, " at_tmp_%zu = at_realloc((void *)(", id);
+            emit_expr(w->out, operand);
+            fputs("), ", w->out);
+        } else {
+            emit_type(w->out, expr->memory.object);
+            fprintf(w->out, " *at_tmp_%zu = at_alloc(", id);
+        }
         if (count) {
             if (!unsigned_integer(count->type)) {
                 emit_expr(w->out, count);
@@ -768,10 +775,10 @@ static void emit_inputs(Writer *w, Expr *expr) {
             fputs(unsigned_integer(count->type) ? ")" : ") : 0", w->out);
         } else fputc('1', w->out);
         fprintf(w->out, ", sizeof(*at_tmp_%zu));\n", id);
-        if (value) {
+        if (expr->kind == ALLOCATE && !expr->memory.typed) {
             indent_line(w);
             fprintf(w->out, "if (at_tmp_%zu) *at_tmp_%zu = ", id, id);
-            emit_expr(w->out, value);
+            emit_expr(w->out, operand);
             fputs(";\n", w->out);
         }
         expr->temporary = id;
@@ -1210,17 +1217,24 @@ void emit_program(FILE *out, Program *program) {
         fprintf(out, "_Static_assert(%s >= INT64_MIN && %s <= INT64_MAX, "
                 "\"target %s does not fit I64\");\n", n->minimum, n->maximum, n->type.name.text);
     }
-    unsigned headers = program->conversions || program->uses_alloc || program->uses_free ? C_STDLIB : 0;
+    unsigned headers = program->conversions || program->uses_alloc || program->uses_realloc || program->uses_free ? C_STDLIB : 0;
     if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         headers |= C_STDIO | C_STDLIB;
     for (SourceFile *file = program->files; file; file = file->next)
         headers |= file->c_header;
     if (headers & C_STDIO) fputs("#include <stdio.h>\n", out);
     if (headers & C_STDLIB) fputs("#include <stdlib.h>\n", out);
+    if (program->uses_alloc || program->uses_realloc)
+        fputs("static inline size_t at_allocation_size(uintmax_t count, size_t size)\n"
+              "{\n    return count <= SIZE_MAX / size ? (size_t)count * size : 0;\n}\n", out);
     if (program->uses_alloc)
         fputs("static inline void *at_alloc(uintmax_t count, size_t size)\n"
-              "{\n    if (count == 0 || count > SIZE_MAX / size) return NULL;\n"
-              "    return malloc((size_t)count * size);\n}\n", out);
+              "{\n    size_t bytes = at_allocation_size(count, size);\n"
+              "    return bytes ? malloc(bytes) : NULL;\n}\n", out);
+    if (program->uses_realloc)
+        fputs("static inline void *at_realloc(void *base, uintmax_t count, size_t size)\n"
+              "{\n    size_t bytes = at_allocation_size(count, size);\n"
+              "    return bytes ? realloc(base, bytes) : NULL;\n}\n", out);
     if (program->variants || program->tables || program->uses_range_type)
         fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; uint32_t rune; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)

@@ -152,7 +152,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               ALLOCATE, RELEASE, SIZE_OF } ExprKind;
+               ALLOCATE, REALLOCATE, RELEASE, SIZE_OF } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -410,7 +410,7 @@ typedef struct {
     Type *arrays;
     RangeTable *tables;
     bool uses_range_type;
-    bool uses_alloc, uses_free;
+    bool uses_alloc, uses_realloc, uses_free;
     bool uses_f32, uses_f64;
     uint32_t native_integer_inputs[N_COUNT];
     uint32_t widen_to_i64; /* Native types whose full range must fit I64 on the target. */

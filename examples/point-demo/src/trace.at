@@ -1,4 +1,4 @@
-import cstdio
+import cstdio, lines, text
 
 range EncodeError:
 	InvalidInput
@@ -77,3 +77,16 @@ function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
 		written := cstdio.fwrite(data, 1, count, file)
 		closed := cstdio.fclose(file)
 		written == count and closed == 0
+
+# When exclusive creation fails, show the first trace if it can be read.
+function showSavedReadings(path: CChar@) => Bool:
+	file := cstdio.fopen(path, "rb")
+	if file == 0: false
+	else:
+		line: ~lines.Line := {}
+		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
+		for i from 0 to line.length:
+			if ok: ok = cstdio.putchar(line.data[i]) >= 0
+		free(line.data)
+		closed := cstdio.fclose(file)
+		ok and closed == 0 and cstdio.putchar(b"\n") >= 0

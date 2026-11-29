@@ -725,7 +725,7 @@ free(origin)
 
 The result is a writable pointer to the object, except that ordinals retain read-only access. Constructing a struct initializes its read-only fields. Subsequent field writes follow ordinary field permissions. `free(p)` accepts an object pointer to the base of an allocation or the null pointer. It produces no value. Releasing a struct leaves separately allocated pointees under the caller's control.
 
-Typed `realloc` is provisional and follows C's movement and failure behavior. Its signature remains open.
+`realloc(p, count)` evaluates the pointer and integer element count once, in that order. The pointer must designate the base of a live allocation or be a typed null pointer. Its pointee must have a known size. The result has the same pointer type and access permissions. On success, the first `min(oldCount, count)` elements retain their contents, newly added storage is uninitialized, and all pointers into the old allocation become invalid even if the address stays the same. A typed null pointer starts a fresh allocation. A nonpositive count, byte-size overflow, or allocator failure returns `0` and preserves the old allocation. Use `free(p)` to release it.
 
 GLib supplies containers through runtime bindings. C prefixes map to namespaces, and names adapt to at casing conventions. Exact binding naming is not final.
 
@@ -845,7 +845,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
 - Array-by-value ABI lowering and temporary writable qualifiers need backend rules.
 - Initialization effects of callbacks invoked from foreign code remain open.
-- The typed `realloc` signature and general static range proofs for entry-file exit conversion remain open.
+- General static range proofs for entry-file exit conversion remain open.
 
 The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
 
