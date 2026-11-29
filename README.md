@@ -119,6 +119,24 @@ A function's final statement must produce its result. A `:=` declaration has no 
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
+## Allocate and release storage
+
+`alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
+
+```text
+struct Point: x: I64; y: I64
+
+p := alloc(Point{x = 40, y = 2})
+answer := if p == 0: 1
+else: @p.x + @p.y
+free(p)
+answer
+```
+
+`alloc(value)` evaluates the initializer once, then copies it into the new object on success. This initializes read-only fields as part of construction. The pointer normally grants write access, and field permissions still apply. An ordinal retains its read-only permission. Use `free(p)` once on the base pointer when the allocation is no longer needed. Copies of that pointer share its lifetime. `free(0)` is a no-op.
+
+`sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including struct padding, are resolved by the C backend.
+
 ## Pass a function
 
 A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.

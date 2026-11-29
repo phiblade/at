@@ -46,6 +46,16 @@ function decodeNewestFirst(code: ~I64, newest: ~I64@, count: I64) => I64:
 		while written < count
 	written
 
+# Return the decoded buffer and its length together. The caller owns both allocations.
+function replay(code: I64, count: U32) => ~Samples@:
+	data := alloc(I64, count)
+	if data == 0: 0
+	else:
+		written := decodeNewestFirst(code, data, count)
+		view := alloc(Samples{data, U32(written)})
+		if view == 0: free(data)
+		view
+
 function takeNewest(code: ~I64@) => I64:
 	match @code:
 		0: () => 0

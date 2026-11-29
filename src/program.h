@@ -151,7 +151,8 @@ struct Structure {
 
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
-               TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE } ExprKind;
+               TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
+               ALLOCATE, RELEASE, SIZE_OF } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -174,6 +175,7 @@ typedef struct Expr {
     Type *expected;
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool module_init; /* Evaluated in the startup code, outside a function body. */
+    bool unevaluated; /* Inside a sizeof operand. */
     bool discarded;
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
@@ -196,6 +198,7 @@ typedef struct Expr {
         RangeTable *range;
         RangeEntry *entry;
         TypeRef pattern;
+        struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct {
@@ -208,6 +211,11 @@ typedef struct Expr {
         struct { struct Expr *left, *right; } operands;
     };
 } Expr;
+
+static inline const Type *size_operand(const Expr *expr)
+{
+    return expr->memory.typed ? expr->memory.object : expr->memory.operand->type;
+}
 
 /* Inline projections share their base's storage; pointer indexing starts a new one. */
 static inline Expr *storage_base(Expr *expr)
@@ -330,7 +338,7 @@ static inline bool retains_condition(const Expr *expr) {
 /* A declaration's expression is its initializer. Only an expression statement has a value. */
 static inline Expr *body_result(const Body *body) {
     Statement *last = body->last;
-    return last && !last->name.text ? last->expr : NULL;
+    return last && !last->name.text && last->expr && last->expr->kind != RELEASE ? last->expr : NULL;
 }
 
 struct Function {
@@ -344,6 +352,7 @@ struct Function {
     Statement *init_visit;
     Function *next_init_check;
     bool address_taken;
+    bool unevaluated_lambda;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }
@@ -401,6 +410,7 @@ typedef struct {
     Type *arrays;
     RangeTable *tables;
     bool uses_range_type;
+    bool uses_alloc, uses_free;
     bool uses_f32, uses_f64;
     uint32_t native_integer_inputs[N_COUNT];
     uint32_t widen_to_i64; /* Native types whose full range must fit I64 on the target. */

@@ -222,6 +222,18 @@ static void emit_expr(FILE *out, const Expr *expr)
         return;
     }
     switch (expr->kind) {
+    case SIZE_OF:
+        fputs("((int64_t)sizeof(", out);
+        emit_type(out, size_operand(expr));
+        fputs("))", out);
+        break;
+    case RELEASE:
+        fputs("free((void *)(", out);
+        emit_expr(out, expr->memory.operand);
+        fputs("))", out);
+        break;
+    case ALLOCATE:
+        abort(); /* emit_inputs stores the allocation in a temporary. */
     case REAL_LITERAL:
         if (expr->value < 0) fputc('-', out);
         name(out, "", expr->token);
@@ -737,7 +749,35 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
 static void emit_inputs(Writer *w, Expr *expr) {
     if (expr->module_init && array_decays(expr))
         reserve_array_backing(w, expr);
-    if (expr->kind == MATCH) {
+    if (expr->kind == ALLOCATE) {
+        Expr *count = expr->memory.count;
+        Expr *value = expr->memory.typed ? NULL : expr->memory.operand;
+        if (count) emit_temporary(w, count, true);
+        if (value) emit_temporary(w, value, true);
+        size_t id = ++w->counter;
+        statement_line(w, expr->token);
+        emit_type(w->out, expr->memory.object);
+        fprintf(w->out, " *at_tmp_%zu = at_alloc(", id);
+        if (count) {
+            if (!unsigned_integer(count->type)) {
+                emit_expr(w->out, count);
+                fputs(" > 0 ? ", w->out);
+            }
+            fputs("(uintmax_t)(", w->out);
+            emit_expr(w->out, count);
+            fputs(unsigned_integer(count->type) ? ")" : ") : 0", w->out);
+        } else fputc('1', w->out);
+        fprintf(w->out, ", sizeof(*at_tmp_%zu));\n", id);
+        if (value) {
+            indent_line(w);
+            fprintf(w->out, "if (at_tmp_%zu) *at_tmp_%zu = ", id, id);
+            emit_expr(w->out, value);
+            fputs(";\n", w->out);
+        }
+        expr->temporary = id;
+    } else if (expr->kind == RELEASE) {
+        emit_inputs(w, expr->memory.operand);
+    } else if (expr->kind == MATCH) {
         reserve_branch_arrays(w, expr);
         emit_match(w, expr);
     } else if (expr->kind == CONDITIONAL) {
@@ -1170,13 +1210,17 @@ void emit_program(FILE *out, Program *program) {
         fprintf(out, "_Static_assert(%s >= INT64_MIN && %s <= INT64_MAX, "
                 "\"target %s does not fit I64\");\n", n->minimum, n->maximum, n->type.name.text);
     }
-    unsigned headers = program->conversions ? C_STDLIB : 0;
+    unsigned headers = program->conversions || program->uses_alloc || program->uses_free ? C_STDLIB : 0;
     if (program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         headers |= C_STDIO | C_STDLIB;
     for (SourceFile *file = program->files; file; file = file->next)
         headers |= file->c_header;
     if (headers & C_STDIO) fputs("#include <stdio.h>\n", out);
     if (headers & C_STDLIB) fputs("#include <stdlib.h>\n", out);
+    if (program->uses_alloc)
+        fputs("static inline void *at_alloc(uintmax_t count, size_t size)\n"
+              "{\n    if (count == 0 || count > SIZE_MAX / size) return NULL;\n"
+              "    return malloc((size_t)count * size);\n}\n", out);
     if (program->variants || program->tables || program->uses_range_type)
         fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; uint32_t rune; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
@@ -1274,7 +1318,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
-            if (is_external(f)) continue;
+            if (is_external(f) || f->unevaluated_lambda) continue;
             fprintf(out, "#line %zu\n", f->name.line);
             signature(out, f);
             fputs(";\n", out);
@@ -1283,7 +1327,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
-            if (!is_external(f)) emit_function(out, f);
+            if (!is_external(f) && !f->unevaluated_lambda) emit_function(out, f);
     }
 
     source_file(out, program->files->path);

@@ -131,6 +131,8 @@ typedef struct {
     PendingInput *pending_inputs;
     InitDependencies *init;
     UnusedLocal *unused_locals;
+    bool type_operand;
+    bool unevaluated;
     jmp_buf failed;
 } Parser;
 
@@ -217,14 +219,14 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
-    expr->contains_call = kind == CALL;
+    expr->contains_call = kind == CALL || kind == ALLOCATE || kind == RELEASE;
     return expr;
 }
 
 static void include_child(Parser *p, Expr *parent, const Expr *child)
 {
     /* A lambda's body contributes nesting, but its effects occur only on a call. */
-    if (parent->kind != FUNCTION_REF) {
+    if (parent->kind != FUNCTION_REF && parent->kind != SIZE_OF) {
         parent->contains_assignment |= child->contains_assignment;
         parent->contains_call |= child->contains_call;
     }
@@ -444,9 +446,42 @@ static TypeRef qualified_type_name(Parser *p, Token first)
     return type;
 }
 
+static Expr *memory_expression(Parser *p, Token name, unsigned depth)
+{
+    ExprKind kind = token_is(name, "sizeof") ? SIZE_OF : token_is(name, "free") ? RELEASE : ALLOCATE;
+    Expr *expr = node(p, kind, name);
+    take(p); /* '(' */
+    newlines(p);
+    bool outer = p->type_operand;
+    p->type_operand = kind != RELEASE;
+    expr->memory.operand = expression(p, 1, depth + 1);
+    p->type_operand = outer;
+    include_child(p, expr, expr->memory.operand);
+    newlines(p);
+    if (kind == ALLOCATE && accept(p, ',')) {
+        newlines(p);
+        expr->memory.count = expression(p, 1, depth + 1);
+        include_child(p, expr, expr->memory.count);
+        newlines(p);
+    }
+    expect(p, ')', "expected ')' after built-in operands");
+    return expr;
+}
+
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
+    if (p->type_operand && (t.kind == '~' || t.kind == TOK_NAME)) {
+        /* A tilde in the named pointer layers is unambiguously type syntax. */
+        Lexer scan = p->lexer;
+        Token end = t;
+        while (end.kind == TOK_NAME || end.kind == '.' || end.kind == '@') end = next_token(&scan);
+        if (end.kind == '~') {
+            Expr *type = node(p, TYPE_PATTERN, t);
+            type->pattern = parse_single_type(p, NULL);
+            return type;
+        }
+    }
     if (t.kind == TOK_BYTE || t.kind == TOK_RUNE)
         return character_literal(p);
     if (accept(p, TOK_TEXT)) {
@@ -492,6 +527,8 @@ static Expr *primary(Parser *p, unsigned depth)
     TypeRef type = {0};
     if (t.kind == TOK_NAME) {
         take(p);
+        if (p->token.kind == '(' && (token_is(t, "alloc") || token_is(t, "free") || token_is(t, "sizeof")))
+            return memory_expression(p, t, depth);
         Lexer peek = p->lexer;
         Token next = p->token;
         while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
@@ -1925,7 +1962,7 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result);
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
-    f->address_taken = true;
+    if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
     if (f->result.resolved)
@@ -2271,6 +2308,71 @@ static Type *resolve_dimensions(Parser *p, const Scope *scope, Type *element,
     return element;
 }
 
+/* Names, postfix @, | and brackets can spell either a type or a value.
+   Decide after declarations are indexed, using the operand's lexical scope. */
+static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
+{
+    if (expr->kind == TYPE_PATTERN) {
+        resolve_storage_type(p, &expr->pattern);
+        return expr->pattern.resolved;
+    }
+    if (expr->kind == INDEX) {
+        ArrayDimension *dims = NULL, **tail = &dims;
+        Expr *base = expr;
+        while (base->kind == INDEX) {
+            *tail = &allocate(p)->dimension;
+            (*tail)->length = base->operands.right;
+            tail = &(*tail)->outer;
+            base = base->operands.left;
+        }
+        Type *element = memory_operand_type(p, scope, base);
+        return element ? resolve_dimensions(p, scope, element, dims, base->token) : NULL;
+    }
+    if (expr->kind == DEREFERENCE && expr->token.text > expr->operands.right->token.text) {
+        Type *base = memory_operand_type(p, scope, expr->operands.right);
+        return base ? pointer_type(p, base, READ_POINTER, expr->token) : NULL;
+    }
+    if (expr->kind == BITWISE && expr->token.kind == '|') {
+        Type *left = memory_operand_type(p, scope, expr->operands.left);
+        if (!left) return NULL;
+        Type *right = memory_operand_type(p, scope, expr->operands.right);
+        if (!right) fail(p, expr->token, "expected a type in variant operand");
+        Alternative *list = NULL;
+        Type *parts[] = {left, right};
+        for (size_t i = 0; i < 2; ++i) {
+            if (opaque_type(parts[i])) fail(p, expr->token, "opaque types can only be used through pointers");
+            if (parts[i]->alternatives)
+                for (Alternative *a = parts[i]->alternatives; a; a = a->next)
+                    add_declared_alternative(p, &list, a->type, expr->token);
+            else add_declared_alternative(p, &list, parts[i], expr->token);
+        }
+        return variant_type(p, list);
+    }
+    SourceFile *file = p->file;
+    if (expr->kind == NAME_REF) {
+        Binding value = find_binding(p, scope, expr->token);
+        if (value.local || value.parameter) return NULL;
+        Type *type = builtin_type(expr->token);
+        if (type) {
+            if (type == &range_type) p->unit->program.uses_range_type = true;
+            if (type == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
+            if (type == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
+            return type;
+        }
+        RangeTable *table = find_table(p, expr->token);
+        if (table) return &table->key_type;
+    } else if (expr->kind == FIELD) {
+        file = expression_namespace(p, scope, expr->operands.left, false);
+        if (!file) return NULL;
+    } else return NULL;
+    Token name = expr->token;
+    follow_import(&file, &name, expr->kind == FIELD);
+    TypeAlias *alias = find_alias(file, name);
+    if (alias) return alias->resolved;
+    Structure *s = find_structure(file, name);
+    return s ? &s->type : NULL;
+}
+
 /* A bound can mention another record before its layout is visited. */
 static Type *field_type(Parser *p, Structure *record, Member *field)
 {
@@ -2468,6 +2570,7 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call)
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
 {
     expr->file = p->file;
+    expr->unevaluated = p->unevaluated;
     expr->module_init = p->init && p->init->order;
     expr->next_check = p->file->checks;
     p->file->checks = expr;
@@ -2499,6 +2602,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case FUNCTION_REF: {
         /* Bind the body at its declaration, before resolving this function value. */
         Function *f = expr->function;
+        f->unevaluated_lambda = p->unevaluated;
         Scope lambda = {.function = f, .parent = scope};
         InitDependencies *outer = p->init;
         p->init = p->unit->program.initializers ? &f->init : NULL;
@@ -2507,7 +2611,43 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         function_reference(p, expr, f);
         break;
     }
-    case TYPE_PATTERN: case TABLE_REF: case NUMERIC_CAST:
+    case SIZE_OF: case ALLOCATE: {
+        Expr *operand = expr->memory.operand;
+        Type *object = memory_operand_type(p, scope, operand);
+        expr->memory.object = object;
+        expr->memory.typed = object != NULL;
+        if (opaque_type(object)) fail(p, operand->token, "expected a complete object type");
+        if (expr->memory.count) {
+            if (!object) fail(p, operand->token, "counted allocation requires a type");
+            Expr *count = expr->memory.count;
+            resolve(p, scope, count, count->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL);
+        }
+        if (!object) {
+            bool outer = p->unevaluated;
+            p->unevaluated |= expr->kind == SIZE_OF;
+            resolve(p, scope, operand, NULL);
+            p->unevaluated = outer;
+        }
+        if (expr->kind == SIZE_OF) {
+            expr->type = &i64_type;
+            constant = true;
+        } else {
+            if (!p->unevaluated) p->unit->program.uses_alloc = true;
+            if (object)
+                expr->type = pointer_type(p, object, is_ordinal(object) ? READ_POINTER : WRITE_POINTER, expr->token);
+            else expr->type_source = operand;
+        }
+        break;
+    }
+    case RELEASE:
+        if (!expr->discarded) fail(p, expr->token, "free does not produce a value");
+        if (!p->unevaluated) p->unit->program.uses_free = true;
+        resolve(p, scope, expr->memory.operand, NULL);
+        expr->type = &void_type;
+        break;
+    case TYPE_PATTERN:
+        fail(p, expr->token, "expected a value, got a type");
+    case TABLE_REF: case NUMERIC_CAST:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
         if (is_float(expected))
@@ -2612,7 +2752,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case ASSIGN: {
         Expr *target = expr->operands.left;
         resolve(p, scope, target, NULL);
-        if (expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
+        if (!p->unevaluated && expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
             target->binding->reassigned = true;
         expr->type_source = target;
         if (!target->type_known) {
@@ -2763,7 +2903,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
             if (s->condition && refine_name(expr, s->condition, s->condition_true))
                 break;
-    if (p->init && (expr->kind == CALL ||
+    if (!p->unevaluated && p->init && (expr->kind == CALL ||
         (expr->kind == NAME_REF && expr->binding && expr->binding->init.order))) {
         if (expr->kind == NAME_REF && p->init->order && expr->binding->init.order >= p->init->order)
             fail(p, expr->token, "module binding used before initialization");
@@ -2892,6 +3032,9 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         if (expr->kind == REAL_LITERAL)
             return is_float(type) ? type : &native_types[N_F64].type;
         return native_info(type) && !(is_float(type) && expr->kind == WIDE_INTEGER) ? type : &i64_type;
+    } else if (expr->kind == ALLOCATE) {
+        expr->memory.object = type;
+        type = pointer_type(p, type, is_ordinal(type) ? READ_POINTER : WRITE_POINTER, expr->token);
     } else if (expr->kind == FUNCTION_REF) {
         type = callable_type(p, expr->function->parameters, type);
     } else if (expr->kind == CALL && !expr->call.target) {
@@ -3203,7 +3346,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         }
     }
     if (use_result && !result && (scope.parent || scope.function)) {
-        Token where = body->last->loop ? body->last->loop->keyword : body->last->name;
+        Token where = body->last->loop ? body->last->loop->keyword :
+                      body->last->name.text ? body->last->name : body->last->expr->token;
         fail(p, where, is_function_scope(&scope) ? "function must end with an expression that produces a value" :
              "conditional branch must end with a value");
     }
@@ -3573,6 +3717,8 @@ static void check_pointer_escape(Parser *p, Expr *result, bool module_store)
             queue_pointer_source(p, &pending, base->kind == DEREFERENCE ? base->operands.right : base->operands.left, 0);
         } else if (e->kind == DEREFERENCE) {
             queue_pointer_source(p, &pending, e->operands.right, loads + 1);
+        } else if (e->kind == ALLOCATE && !e->memory.typed && loads) {
+            queue_pointer_source(p, &pending, e->memory.operand, loads - 1);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
         } else if (e->kind == NAME_REF && e->binding && !e->binding->init.order && !e->binding->reassigned) {
@@ -3926,6 +4072,7 @@ static bool check_files(Parser *p) {
         p->pending_inputs = input->next;
         p->init = input->init;
         Expr *e = input->operation;
+        p->unevaluated = e->unevaluated;
         infer_type(p, e->type_source);
         p->file = e->file;
         if (e->kind == CALL) {
@@ -3935,6 +4082,7 @@ static bool check_files(Parser *p) {
             resolve(p, input->scope, e->operands.right, assignment_context(p, e));
         }
     }
+    p->unevaluated = false;
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)
             source_warning(entry->file->path, entry->binding->name, entry->message);
@@ -3945,6 +4093,11 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
+            if (e->kind == ALLOCATE && e->memory.count && !integer_type(e->memory.count->type) &&
+                !is_ordinal(e->memory.count->type))
+                fail(p, e->memory.count->token, "allocation count must be an integer");
+            if (e->kind == RELEASE && !e->memory.operand->type->pointee && !is_zero_literal(e->memory.operand))
+                fail(p, e->token, "free requires an object pointer or 0");
             if (infers_branch_type(e) && e->type->alternatives) {
                 TypeSources sources = type_sources(e);
                 for (Expr *source; (source = next_source(&sources)); )
@@ -4067,7 +4220,7 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Expr *e = file->checks; e; e = e->next_check) {
-            if (e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
+            if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
                 Expr *base = storage_base(e->operands.left);
                 if (base->kind == NAME_REF && base->binding && base->binding->init.order)
                     check_pointer_escape(p, e->operands.right, true);

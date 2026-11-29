@@ -114,6 +114,7 @@
     { "name": "constant.numeric.integer.octal.at", "match": "\\b0o[0-7]+\\b" },
     { "name": "constant.numeric.integer.decimal.at", "match": "\\b[0-9]+\\b" },
     { "include": "#builtin-type" },
+    { "name": "support.function.builtin.at", "match": "(?<!\\.)\\b(?:alloc|free|sizeof)(?=[ \\t]*\\()" },
     { "name": "entity.name.function.at", "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\()" },
     { "name": "entity.name.type.struct.at", "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\{)" },
     { "name": "entity.name.type.at", "match": "\\b[A-Z][a-zA-Z_0-9]*\\b" },

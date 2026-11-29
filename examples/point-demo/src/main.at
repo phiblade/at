@@ -61,21 +61,22 @@ rise := measure(&start, &position, vertical)
 view := trace.Samples{first, U32(sample - first + 1)}
 encoded: trace.EncodeResult := trace.encode(..view)
 code := encoded if encoded is I64 else -1
-newest: ~I64[] := samples
-sample = &newest[0]
-written := trace.decodeNewestFirst(code, sample, sampleCount)
+replay := trace.replay(code, U32(sampleCount))
 expectedCode: ~I64 := 0
 for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
-separateBuffers := first != sample
-reverse: I64~@ := sample + sampleCount
 last := trace.last(view)
 forwardOK := U8(0b01)
 reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
-if last != 0 and @last == $LastTurn and newest[0] == @last: verified |= reverseOK
-for reading: I64@ in samples:
-	if trace.previous(&reverse) != @reading:
-		verified &= !reverseOK
+if replay != 0:
+	newest := @replay.data
+	if @replay.count == sampleCount and first != newest and last != 0 and @last == $LastTurn and newest[0] == @last:
+		verified |= reverseOK
+		reverse: I64~@ := newest + sampleCount
+		for reading: I64@ in samples:
+			if trace.previous(&reverse) != @reading: verified &= !reverseOK
+	free(newest)
+	free(replay)
 
 readings: ~U8[] := "00/00/00"
 for k, distance in Checkpoint:
@@ -92,7 +93,7 @@ for j from stepCount - 1 to -1 by -1:
 	geo.translate(&position, steps[j])
 
 home := geo.distanceSquared(&position, &start) == 0
-traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
+traceOK := code == expectedCode and trace.checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
 byteLimits: U8[] := [0x00, 0o377]
 zeroPacked := match trace.encode([byteLimits[0]], 1):
@@ -110,5 +111,5 @@ for k in Failure:
 	if failed and status == 0: status = k
 if status != 0:
 	text.print("route readings %s, failure %d\n", [readings, status], 2)
-	if trace.saveReadings("route-failure.txt", readings, 8): text.write("saved route-failure.txt\n")
+	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 status

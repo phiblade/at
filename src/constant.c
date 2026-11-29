@@ -235,6 +235,25 @@ static bool fold_signed_shift(const Expr *expr, const IntegerRange *range, int64
 
 static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant)
 {
+    if (expr->kind == SIZE_OF) {
+        /* ABI-dependent sizes stay as C11 sizeof expressions for the target. */
+        const Type *type = size_operand(expr);
+        int64_t count = 1;
+        while (type && type->element) {
+            if (!type->length || count > INT64_MAX / type->length) return false;
+            count *= type->length;
+            type = type->element;
+        }
+        if (!type) return false;
+        int64_t size = fixed_integer_width(type) / 8;
+        if (type == &rune_type || type == &native_types[N_F32].type) size = 4;
+        if (is_ordinal(type) || type == &native_types[N_F64].type) size = 8;
+        if (type == &native_types[N_CHAR].type || type == &native_types[N_SCHAR].type ||
+            type == &native_types[N_UCHAR].type) size = 1;
+        if (!size || count > INT64_MAX / size) return false;
+        *value = count * size;
+        return true;
+    }
     /* Folding native operations with I64 rules would lose their target semantics. */
     const IntegerRange *range = fixed_integer_range(expr->type);
     if (unsigned_operation(expr, range)) {

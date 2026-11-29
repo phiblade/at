@@ -256,7 +256,7 @@ String `==` and `!=` compare pointer addresses. `text.compare(a, b)` compares un
 
 ## Arithmetic and evaluation
 
-`sizeof(...)` reports the byte size of a type or expression. Its operand is not evaluated; `sizeof(Point)` and `sizeof(point)` are the type and expression forms. Fixed-array size is known at compile time.
+`sizeof(...)` reports the byte size of a complete object type or expression as an `I64`. The compiler type-checks the operand without evaluating it. `sizeof(Point)` includes target struct padding and `sizeof(point)` uses the expression's own type. Fixed arrays retain their full inline size. The At constant evaluator folds target-independent sizes for array bounds. The C compiler supplies ABI-dependent sizes.
 
 Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Explicit numeric casts use `Type(value)` and evaluate the operand once. They accept fixed-width, native, and C ABI numeric types and their aliases. An ordinal supplies its integer value.
 
@@ -710,18 +710,20 @@ A conversion can drop write access to the immediate pointee. All deeper layers m
 
 There is no garbage collection, ownership system, automatic destruction, or defer statement. Allocation and cleanup are explicit. Dangling references, double frees, and invalid memory access remain programmer responsibilities.
 
-Typed allocation is a thin malloc wrapper:
+Typed allocation uses the C allocator.
 
 ```text
 p := alloc(Point)
 buffer := alloc(I64, 100)
+origin := alloc(Point{x = 0, y = 0})
 free(p)
 free(buffer)
+free(origin)
 ```
 
-alloc(Type) allocates space for one value; alloc(Type, count) allocates contiguous storage. Memory is uninitialized. Allocation failure returns 0.
+`alloc(T)` and `alloc(T, count)` take a compile-time type and allocate uninitialized storage. The count is an integer evaluated once. A nonpositive count, byte-size overflow, or allocator failure returns a null pointer. `alloc(value)` evaluates the value once before allocation and initializes one object on success. Bare type names in these operands resolve in lexical scope; a local value can shadow a type name.
 
-Fresh allocation is intended to permit initialization and writable access; the exact writable result type and how it interacts with read-only field declarations must be formalized.
+The result is a writable pointer to the object, except that ordinals retain read-only access. Constructing a struct initializes its read-only fields. Subsequent field writes follow ordinary field permissions. `free(p)` accepts an object pointer to the base of an allocation or the null pointer. It produces no value. Releasing a struct leaves separately allocated pointees under the caller's control.
 
 Typed `realloc` is provisional and follows C's movement and failure behavior. Its signature remains open.
 
@@ -843,7 +845,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
 - Array-by-value ABI lowering and temporary writable qualifiers need backend rules.
 - Initialization effects of callbacks invoked from foreign code remain open.
-- alloc permissions, realloc signatures, and entry-file exit conversion need reconciliation with the final type rules.
+- The typed `realloc` signature and general static range proofs for entry-file exit conversion remain open.
 
 The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
 
