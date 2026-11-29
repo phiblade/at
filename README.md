@@ -457,7 +457,7 @@ values[0] + values[1]  # 42
 
 `buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable struct.
 
-## Import a file
+## Import a file or directory module
 
 Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.
 
@@ -466,7 +466,18 @@ import geometry
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. Imported files can contain functions, structs, range tables, and their own direct file imports. All files compile into one C11 translation unit.
+The same build command produces an executable that exits with `25`. Each import resolves relative to the file containing it. For example, `import math.geometry as geo` loads `math/geometry.at` and makes its functions and types available through `geo`. All imported sources compile into one C11 translation unit.
+
+To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
+
+```text
+import geometry as geo, geometry.measure
+origin: geo.Point := {}
+point := geo.Point{3, 4}
+measure(&origin, &point, geo.squaredLength)  # 25
+```
+
+Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. At first tries the longest file or directory path. If both `geometry.at` and `geometry/index.at` exist, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index.
 
 ## Call C from At
 

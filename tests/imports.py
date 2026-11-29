@@ -111,3 +111,54 @@ with TemporaryDirectory() as temp:
     (src / "disguised.at").symlink_to(entry)
     entry.write_text("import disguised")
     build(error="cannot import the entry file")
+
+    tools = src / "tools"
+    tools.mkdir()
+    index = tools / "index.at"
+    index.write_text("import shape as shapes, shape.Point as P, ops.answer as solve\n")
+    (tools / "shape.at").write_text("struct Point: x: I64\ntype Byte = U8\n")
+    (tools / "ops.at").write_text("import shape.Point\nfunction answer(p: Point): helper(p.x)\n"
+                                  "function helper(x: I64): x + 1\n")
+    entry.write_text("import tools as t, tools.solve as answer, tools.shapes.Byte as Byte\n"
+                     "function inspect(p: t.shapes.Point | Bool):\n"
+                     "  match p:\n    t.P: (v) => v.x\n    _: 0\n"
+                     "p := t.shapes.Point{40}\nf := t.solve\n"
+                     "42 if inspect(p) == 40 and f(p) == 41 and answer(t.P{41}) == 42 and Byte(257) == 1\n")
+    assert "unused import" not in build("--emit-c")
+    assert subprocess.run([native]).returncode == 42
+    assert '"src/tools/index.at"' in saved.read_text()
+
+    entry.write_text("import tools.ops.helper as increment\nincrement(41)\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+    for program, error in [
+        ("import tools.helper", "unknown name in import"),
+        ("import tools\ntools.helper(41)", "unknown function in imported file"),
+        ("import tools.ops.Point", "unknown name in import"),  # Private import in ops.at.
+        ("import tools.solve.x", "import path continues past a declaration"),
+        ("import tools.P, tools.shapes.Point as P", "import name already in use"),
+        ("import tools.P as Rune", "imported type name conflicts with a built-in type"),
+        ("import tools.solve\nsolve(1)", "expected type 'Point'"),
+    ]:
+        entry.write_text(program)
+        build(error=error)
+
+    # A real source file keeps its meaning beside a same-named directory module.
+    (src / "tools.at").write_text("function solve(): 41\n")
+    entry.write_text("import tools, tools.index.solve as real, tools.shape.Point\n"
+                     "real(Point{tools.solve()})\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
+    (src / "tools.at").unlink()
+    entry.write_text("import tools\n42\n")
+    index.write_text("import index.y as x, index.x as y\n")
+    build(error="cyclic import alias")
+    index.write_text("import shape.absent as oops\n")
+    build(error="src/tools/index.at:1:14: error: unknown name in import")
+    index.write_text("import ops.answer as solve\n")
+    build("-o", "src/tools/index.at", error="output would overwrite input")
+
+    # Selecting a bundled declaration still uses the C header of its defining file.
+    entry.write_text("import cstdlib.abs as absolute\nabsolute(-42)\n")
+    build()
+    assert subprocess.run([native]).returncode == 42

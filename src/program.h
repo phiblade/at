@@ -103,10 +103,15 @@ typedef struct PointerLayer {
     struct PointerLayer *next;
 } PointerLayer;
 
+typedef struct NamePart {
+    Token name;
+    struct NamePart *next;
+} NamePart;
+
 typedef struct TypeRef {
     struct TypeRef *next;
     Token name;
-    Token qualifier;
+    NamePart *qualifiers;
     PointerLayer *pointers;
     Type *resolved;
 } TypeRef;
@@ -332,7 +337,10 @@ static inline Member *call_parameters(const Expr *call) {
 
 typedef struct Import {
     Token name;
-    SourceFile *file;
+    SourceFile *owner, *file;
+    Token member; /* Empty for a namespace. Otherwise a declaration in file. */
+    NamePart *pending;
+    struct Import *parent; /* While resolving a chain of re-exports. */
     bool used;
     struct Import *next;
 } Import;
@@ -348,6 +356,7 @@ struct SourceFile {
     ino_t directory_inode;
     size_t id;
     unsigned c_header;
+    bool barrel;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Structure *structures;
     TypeAlias *aliases;
@@ -386,7 +395,7 @@ int float_integer_magnitude(double value, uint64_t *magnitude);
 bool known_wide_integer(const Expr *expr, uint64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
-SourceFile *load_source(Program *program, char *path, bool search_library);
+SourceFile *load_source(Program *program, char *path, bool *missing);
 SourceFile *find_input(const Program *program, const struct stat *info);
 void free_sources(Program *program);
 

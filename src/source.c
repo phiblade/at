@@ -27,31 +27,18 @@ static bool stat_directory(char *path, struct stat *info) {
     return ok;
 }
 
-SourceFile *load_source(Program *program, char *path, bool search_library) {
+SourceFile *load_source(Program *program, char *path, bool *missing) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     unsigned header = 0;
     if (strcmp(base, "cstdio.at") == 0) header = C_STDIO;
     if (strcmp(base, "cstdlib.at") == 0) header = C_STDLIB;
+    bool barrel = strcmp(base, "index.at") == 0;
+    if (missing) *missing = false;
     FILE *input = fopen(path, "rb");
-    if (!input && errno == ENOENT && search_library) {
-        char *bundled = malloc(sizeof(AT_LIBRARY_DIR "/") + strlen(base));
-        if (!bundled) {
-            perror("at: allocating library path");
-            free(path);
-            return NULL;
-        }
-        sprintf(bundled, "%s/%s", AT_LIBRARY_DIR, base);
-        input = fopen(bundled, "rb");
-        if (input || errno != ENOENT) {
-            free(path);
-            path = bundled;
-        } else {
-            free(bundled);
-        }
-    }
     if (!input) {
-        perror(path);
+        if (missing && (errno == ENOENT || errno == ENOTDIR)) *missing = true;
+        else perror(path);
         free(path);
         return NULL;
     }
@@ -67,7 +54,7 @@ SourceFile *load_source(Program *program, char *path, bool search_library) {
     for (SourceFile *seen = program->files; seen; seen = seen->next) {
         if (same_input(seen, &info) && (seen == program->files ||
             (seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
-             seen->c_header == header))) {
+             seen->c_header == header && seen->barrel == barrel))) {
             file = seen;
             goto done;
         }
@@ -96,6 +83,7 @@ SourceFile *load_source(Program *program, char *path, bool search_library) {
     file->path = path;
     file->text = text;
     file->c_header = header;
+    file->barrel = barrel;
     file->device = info.st_dev;
     file->inode = info.st_ino;
     file->directory_device = directory.st_dev;

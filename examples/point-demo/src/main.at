@@ -1,5 +1,5 @@
-import geometry.point as geo,
-	geometry.distance,
+import geometry as geo,
+	geometry.measure,
 	trace,
 	cstdlib, text
 
@@ -28,12 +28,12 @@ offset := (mark: Rune): geo.Offset =>
 		_: {}
 steps: ~geo.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 
-manhattan: distance.Metric := (dx: I64, dy: I64) =>
+manhattan: geo.Metric := (dx: I64, dy: I64) =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
 	x + y
 homeward := Leg{[&start, &origin]}
-blocksToOrigin := distance.measure(homeward.ends[0], homeward.ends[1], manhattan)
+blocksToOrigin := measure(homeward.ends[0], homeward.ends[1], manhattan)
 expectedBlocks := cstdlib.abs(CInt(start.x)) + cstdlib.abs(CInt(start.y))
 # Each city block measures half a mile on this map.
 milesPerBlock: Float := 0.5
@@ -45,16 +45,16 @@ sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~I64~@ := samples
 first: I64@ := sample
-metric: distance.Metric := distance.squaredLength
-sample@ = distance.measure(&origin, &position, metric)
+metric: geo.Metric := geo.squaredLength
+sample@ = measure(&origin, &position, metric)
 for step in steps:
 	geo.translate(&position, step)
 	sample += 1
-	sample@ = distance.measure(&origin, &position, metric)
+	sample@ = measure(&origin, &position, metric)
 
 # Measure the climb before walking home.
-vertical: distance.Metric := (_: I64, dy: I64) => dy
-rise := distance.measure(&start, &position, vertical)
+vertical: geo.Metric := (_: I64, dy: I64) => dy
+rise := measure(&start, &position, vertical)
 
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, U32(sample - first + 1)}
@@ -90,7 +90,7 @@ for step: ~geo.Offset@ in steps:
 for j from stepCount - 1 to -1 by -1:
 	geo.translate(&position, steps[j])
 
-home := distance.distanceSquared(&position, &start) == 0
+home := geo.distanceSquared(&position, &start) == 0
 traceOK := separateBuffers and written == sampleCount and code == expectedCode and trace.checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
 byteLimits: U8[] := [0x00, 0o377]

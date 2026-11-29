@@ -739,7 +739,7 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-Directories define modules. A directory's `index.at` is its barrel and selects the public names through imports and aliases.
+A directory's `index.at` defines its module. Its functions, structs, type aliases, and imports are public under their local names. For example, `import point.Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original struct. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
@@ -762,7 +762,7 @@ run()
 
 Source imports resolve from the importing file's directory downward. A declared dependency shares code across directory branches.
 
-A module import resolves its barrel. Direct file imports bypass the barrel and can cross package boundaries.
+An import selects the longest prefix that names a source file or directory module. Any remaining components select public names. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
 For example, from the directory containing foo:
 
@@ -846,6 +846,6 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 
 ## Implementation targets
 
-The compiler builds `main.at` and its directly imported files into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. Direct file imports support qualified functions and structs, forward references, and namespace aliases. Exception handling is planned.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Exception handling is planned.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
