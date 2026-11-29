@@ -341,10 +341,13 @@ static Expr *primary(Parser *p, unsigned depth)
     if (t.kind == TOK_BYTE)
         return byte_literal(p);
     if (accept(p, TOK_TEXT)) {
-        for (size_t i = 1; i + 1 < t.length; ++i)
+        Expr *expr = node(p, TEXT_LITERAL, t);
+        expr->array.length = 1; /* Include the trailing NUL in an inline copy. */
+        for (size_t i = 1; i + 1 < t.length; ++i) {
+            ++expr->array.length;
             if (t.text[i] == '\\' && simple_escape(t.text[++i]) < 0)
                 fail(p, t, "unknown string escape");
-        Expr *expr = node(p, TEXT_LITERAL, t);
+        }
         expr->type = &text_type;
         return expr;
     }
@@ -2095,6 +2098,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         constant = expr->kind == LITERAL;
         break;
     case TEXT_LITERAL:
+        if (expected && expected->element) {
+            if (expected->element != &u8_type)
+                fail(p, expr->token, "a string literal requires U8 array elements");
+            expr->type = array_type(p, &u8_type, expr->array.length, expr->token);
+        }
         break;
     case TYPE_TEST: {
         Expr *pattern = expr->operands.right;

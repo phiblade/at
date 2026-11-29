@@ -1,7 +1,7 @@
 import geometry.point as geo,
 	geometry.distance,
 	trace,
-	cstdlib
+	cstdlib, text
 
 range Checkpoint:
 	Departure = 25
@@ -70,9 +70,12 @@ for reading: @I64 in samples:
 	if @reverse != @reading:
 		verified &= !reverseOK
 
+readings: ~U8[] := "00/00/00"
 for k, distance in Checkpoint:
 	if samples[k] != distance: verified &= !forwardOK
-matches := verified == (forwardOK | reverseOK)
+	readings[3 * k] = U8(b"0" + samples[k] / 10)
+	readings[3 * k + 1] = U8(b"0" + samples[k] % 10)
+matches := verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
 
 # Turn each step around in place, then take the steps in reverse order.
 for step: @~geo.Offset in steps:
@@ -98,4 +101,5 @@ for k in Failure:
 		RouteMismatch: blocksToOrigin != expectedBlocks or milesToOrigin != 3.5 or rise != 3 or not home
 		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
+if status != 0: text.print("route readings %s, failure %d\n", [readings, status], 2)
 status

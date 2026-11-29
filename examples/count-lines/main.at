@@ -1,9 +1,4 @@
-import cstdio
-
-function writeDigits(count: I64) => Bool:
-	prefixOK := count < 10 or writeDigits(count / 10)
-	digit := count % 10
-	prefixOK and cstdio.putchar(CInt(b"0" + digit)) >= 0
+import cstdio, text
 
 lines: ~I64 := 0
 do:
@@ -11,4 +6,4 @@ do:
 	if byte == b"\n": lines += 1
 while byte >= 0
 
-0 if writeDigits(lines) and cstdio.putchar(b"\n") >= 0 else 1
+0 if text.print("%d\n", [lines], 1) else 1

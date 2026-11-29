@@ -230,9 +230,15 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_member_text(out, expr->entry);
         break;
     case TEXT_LITERAL:
-        fputs("((const uint8_t *)", out);
+        if (expr->type->element) {
+            fputc('(', out);
+            emit_type(out, expr->type);
+            fputs("){.items = ", out);
+        } else {
+            fputs("((const uint8_t *)", out);
+        }
         emit_text(out, expr->token);
-        fputc(')', out);
+        fputc(expr->type->element ? '}' : ')', out);
         break;
     case TABLE_REF:
         fprintf(out, "at_table_%zu", expr->range->id);

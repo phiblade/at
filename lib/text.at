@@ -1,0 +1,45 @@
+import cstdio
+
+type Arg = @U8 | I64
+
+# Compare NUL-terminated strings in unsigned byte order.
+function compare(left: @U8, right: @U8) => I64:
+	i: ~I64 := 0
+	while left[i] != 0 and left[i] == right[i]: i += 1
+	I64(left[i]) - I64(right[i])
+
+# Write the bytes up to the first NUL to stdout.
+function write(s: @U8) => Bool:
+	ok: ~Bool := s != 0
+	i: ~I64 := 0
+	while ok and s[i] != 0:
+		ok = cstdio.putchar(s[i]) >= 0
+		i += 1
+	ok
+
+function writeDigits(n: U64) => Bool:
+	prefixOK := n < 10 or writeDigits(n / 10)
+	prefixOK and cstdio.putchar(CInt(b"0" + U8(n % 10))) >= 0
+
+function writeArg(spec: U8, arg: Arg) => Bool:
+	if arg is @U8:
+		spec == b"s" and write(arg)
+	else:
+		magnitude := U64(0) - U64(arg) if arg < 0 else U64(arg)
+		spec == b"d" and (arg >= 0 or cstdio.putchar(b"-") >= 0) and writeDigits(magnitude)
+
+# %s writes text, %d writes a signed decimal integer, and %% writes a percent.
+function print(format: @U8, args: @Arg, count: I64) => Bool:
+	ok: ~Bool := format != 0 and count >= 0 and (count == 0 or args != 0)
+	i: ~I64 := 0
+	used: ~I64 := 0
+	while ok and format[i] != 0:
+		if format[i] == b"%":
+			i += 1
+			if format[i] == b"%": ok = cstdio.putchar(b"%") >= 0
+			else:
+				ok = used < count and writeArg(format[i], args[used])
+				used += 1
+		else: ok = cstdio.putchar(format[i]) >= 0
+		i += 1
+	ok and used == count

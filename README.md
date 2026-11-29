@@ -278,6 +278,23 @@ values[0] + values[1]  # 42
 
 Each iteration binds `p` to the address of the current element. Use `@T` for read-only access, including to elements of a computed array. Use `@~T` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `point@.x += 1`.
 
+## Work with text
+
+A string literal normally supplies a read-only `@U8` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
+
+```text
+import text
+
+label: ~U8[] := "port"
+label[0] = b"P"
+ok := text.compare(label, "Port") == 0
+0 if ok and text.print("%s %d\n", [label, 8080], 2) else 1
+```
+
+This prints `Port 8080`. Pointer `==` compares addresses. `text.compare(a, b)` compares unsigned bytes through the first NUL and returns a negative, zero, or positive integer. An embedded `\0` ends the text seen by the library. The array still contains any bytes that follow it.
+
+`text.write(s)` writes plain text to stdout. `text.print(format, args, count)` accepts `%s` for text, `%d` for an `I64`, and `%%` for one percent sign. Each argument has type `text.Arg` (`@U8 | I64`). Supply the number of available arguments, or pass `0, 0` for an empty list. Both output functions return a `Bool`. A format, argument, or output error returns `false` and may leave a prefix on stdout.
+
 ## Pass an array through a read-only pointer
 
 ```text

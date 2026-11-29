@@ -4,7 +4,7 @@
 /* Emit bytes instead of passing At escape sequences through to the C frontend. */
 void emit_text(FILE *out, Token text)
 {
-    fputc('"', out);
+    fputs("u8\"", out);
     for (size_t i = 1; i + 1 < text.length; ++i) {
         unsigned char c = (unsigned char)text.text[i];
         if (c == '\\')

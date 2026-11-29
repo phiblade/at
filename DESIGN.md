@@ -250,9 +250,9 @@ buffer: ~U8[] := "hello"    # Writable inline U8[6].
 
 Double-quoted strings are single-line. Triple double quotes delimit multiline strings; common indentation and opening and closing blank lines are stripped. Exact edge-case stripping rules remain unspecified.
 
-There is no string interpolation. Formatting uses runtime library functions with printf-style percent placeholders.
+There is no string interpolation. The bundled `text` module writes NUL-terminated strings to stdout with `write(s)`. Its `print(format, args, count)` accepts a pointer to `@U8 | I64` arguments and a count. The supported placeholders are `%s` for text, `%d` for signed decimal, and `%%` for a percent sign.
 
-String == and != compare pointer addresses. Text comparison is a library operation.
+String `==` and `!=` compare pointer addresses. `text.compare(a, b)` compares unsigned bytes up to the first NUL and returns a negative, zero, or positive integer.
 
 ## Arithmetic and evaluation
 

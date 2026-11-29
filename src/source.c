@@ -34,7 +34,7 @@ SourceFile *load_source(Program *program, char *path, bool search_library) {
     if (strcmp(base, "cstdio.at") == 0) header = C_STDIO;
     if (strcmp(base, "cstdlib.at") == 0) header = C_STDLIB;
     FILE *input = fopen(path, "rb");
-    if (!input && errno == ENOENT && search_library && header) {
+    if (!input && errno == ENOENT && search_library) {
         char *bundled = malloc(sizeof(AT_LIBRARY_DIR "/") + strlen(base));
         if (!bundled) {
             perror("at: allocating library path");
@@ -42,9 +42,13 @@ SourceFile *load_source(Program *program, char *path, bool search_library) {
             return NULL;
         }
         sprintf(bundled, "%s/%s", AT_LIBRARY_DIR, base);
-        free(path);
-        path = bundled;
-        input = fopen(path, "rb");
+        input = fopen(bundled, "rb");
+        if (input || errno != ENOENT) {
+            free(path);
+            path = bundled;
+        } else {
+            free(bundled);
+        }
     }
     if (!input) {
         perror(path);

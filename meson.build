@@ -16,6 +16,7 @@ test('explicit variants', python, args: [files('tests/variants.py'), at])
 test('function pointers', python, args: [files('tests/callables.py'), at])
 test('C interop', python, args: [files('tests/interop.py'), at])
 test('local arrays', python, args: [files('tests/arrays.py'), at])
+test('text and buffers', python, args: [files('tests/text.py'), at])
 
 test('point demo', python,
      args: [files('tests/point_demo.py'), at, files('examples/point-demo/src/main.at')])
