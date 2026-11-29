@@ -396,7 +396,11 @@ typedef struct Import {
     struct Import *next;
 } Import;
 
-enum { C_STDIO = 1, C_STDLIB = 2 };
+typedef enum { C_NONE, C_STDIO, C_STDLIB, C_CTYPE, C_STRING, C_ERRNO, C_MATH, C_HEADER_COUNT } CHeader;
+typedef struct {
+    const char *module, *header;
+} CHeaderBinding;
+extern const CHeaderBinding c_bindings[C_HEADER_COUNT];
 
 struct SourceFile {
     const struct AtPackage *package;
@@ -407,7 +411,7 @@ struct SourceFile {
     dev_t directory_device;
     ino_t directory_inode;
     size_t id;
-    unsigned c_header;
+    CHeader c_header;
     bool barrel;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Structure *structures;
@@ -438,6 +442,7 @@ typedef struct {
     size_t exception_slots;
     bool raises;
     bool uses_range_type;
+    bool c_headers[C_HEADER_COUNT];
     bool uses_alloc, uses_realloc, uses_free;
     bool uses_f32, uses_f64;
     uint32_t native_integer_inputs[N_COUNT];

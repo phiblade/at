@@ -65,13 +65,13 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool run_cc(const char *source, const char *output, NativeInputs native)
+static bool run_cc(const char *source, const char *output, NativeInputs native, bool libm)
 {
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
     char *base[] = {(char *)cc, "-std=c11", "-O0", "-g"};
     size_t n = sizeof base / sizeof base[0];
-    char **args = calloc(n + native.cflags.count + 3 + native.objects.count + native.libs.count + 1,
+    char **args = calloc(n + native.cflags.count + 3 + native.objects.count + native.libs.count + libm + 1,
                          sizeof *args);
     if (!args) {
         perror("at: allocating C compiler arguments");
@@ -88,6 +88,7 @@ static bool run_cc(const char *source, const char *output, NativeInputs native)
         args[n++] = with_suffix(*path == '/' ? "" : "./", path);
     }
     for (size_t i = 0; i < native.libs.count; ++i) args[n++] = native.libs.items[i];
+    if (libm) args[n++] = "-lm";
     bool ok = run_tool(args, NULL);
     for (size_t i = 0; i < native.objects.count; ++i) free(args[first_object + i]);
     free(args);
@@ -175,6 +176,7 @@ bool build_program(const char *input, const char *output, bool emit_c, NativeInp
         perror(c_file);
         goto done;
     }
+    bool libm = at_needs_libm(unit);
     bool translated = at_write_c(unit, generated);
     at_free(unit);
     unit = NULL;
@@ -182,7 +184,7 @@ bool build_program(const char *input, const char *output, bool emit_c, NativeInp
         perror(c_file);
         goto done;
     }
-    if (!translated || !run_cc(c_file, binary, native))
+    if (!translated || !run_cc(c_file, binary, native, libm))
         goto done;
     if (emit_c && !publish(c_file, saved_c))
         goto done;

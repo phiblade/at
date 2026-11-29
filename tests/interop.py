@@ -145,7 +145,64 @@ with TemporaryDirectory() as tmp:
     """)
     run()
 
+    # Preserve embedded NULs and overlap when moving bytes in native storage.
+    build(r"""
+        import cstring as s, cctype as c, cstdlib, cstdio.EOF
+        bytes: ~U8[] := [65, 0, 66, 255, 0]
+        s.memmove(&bytes[1], bytes, 4)
+        copy: ~U8[] := [0, 0, 0, 0, 0]
+        s.memcpy(copy, bytes, 5)
+        s.memset(copy, 33, 1)
+        digit := c.isdigit
+        buf: ~CChar[] := "......."
+        s.strcpy(buf, "12")
+        s.strcat(buf, "3")
+        expected: U8[] := [65, 0, 66, 255]
+        ok := s.strlen("猫") == 3 and s.strncmp(buf, "1234", 3) == 0 and cstdlib.atoi(buf) == 123
+        42 if ok and digit(b"3") != 0 and digit(EOF) == 0 and c.toupper(b"a") == b"A" and copy[0] == 33 and s.memcmp(&copy[1], expected, 4) == 0
+    """)
+    run()
+
+    build(r"""
+        import cstdio as io, cstring as s, cerrno
+        initial := cerrno.errno
+        missing := io.fopen("no-such-input", "rb")
+        afterOpen := cerrno.errno
+        file := io.fopen("seek.tmp", "w+b")
+        if file == 0: 1
+        else:
+            written := io.fputs("one\ntwo\n", file)
+            size := io.ftell(file)
+            seek := io.fseek(file, 4, io.SEEK_SET)
+            line: ~CChar[] := "......."
+            read := io.fgets(line, 8, file) != 0 and s.strcmp(line, "two\n") == 0
+            closed := io.fclose(file)
+            moved := io.rename("seek.tmp", "seek.done")
+            removed := io.remove("seek.done")
+            42 if missing == 0 and initial != afterOpen and written >= 0 and size == 8 and seek == 0 and read and closed == 0 and moved == 0 and removed == 0
+    """)
+    run()
+
+    # An indirect import must link libm even for a runtime-selected call.
+    (root / 'geometry').mkdir()
+    (root / 'geometry/index.at').write_text('import cmath.hypotf, cmath.modf\n'
+                                            'function length(x: CFloat, y: CFloat): hypotf(x, y)\n')
+    build("""
+        import geometry
+        split := geometry.modf
+        whole: ~CDouble := 0.0
+        part := split(42.5, &whole)
+        42 if geometry.length(3.0, 4.0) == 5.0 and whole == 42.0 and part == 0.5
+    """, '--emit-c')
+    run()
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-lm', '-o', 'main'],
+                   cwd=root, check=True)
+    run()
+
     for source, error in [
+        ('import cstring\ncstring.memset("literal", 0, 1)', 'requires writable storage'),
+        ('import cmath\nwhole: CDouble := 0.0\ncmath.modf(1.0, &whole)', 'requires writable storage'),
+        ('import cerrno\ncerrno.errno = 0\n42', 'assignment requires writable storage'),
         ('type Stream', 'requires a C header binding module'),
         ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
         ('import cstdio.stdout as out\np := &out', 'address of a C header value'),
@@ -419,6 +476,8 @@ with TemporaryDirectory() as tmp:
 
     bindings = root / 'fixtures'
     bindings.mkdir()
+    (bindings / 'cstring.at').write_text('function strlen(s: ~CChar@) => CSize\n')
+    build('import fixtures.cstring\n42', error='incompatible C binding for strlen')
     # Even unused opaque declarations must name real typedefs in the header.
     (bindings / 'cstdio.at').write_text('type MissingNativeType\n')
     err = build('import fixtures.cstdio\n42', error='MissingNativeType')

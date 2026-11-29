@@ -4899,6 +4899,10 @@ bool at_is_input(const Compilation *unit, const struct stat *info) {
     return find_input(&unit->program, info) != NULL;
 }
 
+bool at_needs_libm(const Compilation *unit) {
+    return unit->program.c_headers[C_MATH];
+}
+
 bool at_write_c(Compilation *unit, FILE *output) {
     emit_program(output, &unit->program);
     if (ferror(output)) {

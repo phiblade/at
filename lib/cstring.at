@@ -1,0 +1,17 @@
+function memcpy(dest: ~Void@, src: Void@, count: CSize) => ~Void@
+function memmove(dest: ~Void@, src: Void@, count: CSize) => ~Void@
+function memset(dest: ~Void@, value: CInt, count: CSize) => ~Void@
+function memcmp(left: Void@, right: Void@, count: CSize) => CInt
+
+function strlen(s: CChar@) => CSize
+function strcmp(left: CChar@, right: CChar@) => CInt
+function strncmp(left: CChar@, right: CChar@, count: CSize) => CInt
+function strcoll(left: CChar@, right: CChar@) => CInt
+function strspn(s: CChar@, accept: CChar@) => CSize
+function strcspn(s: CChar@, reject: CChar@) => CSize
+function strxfrm(dest: ~CChar@, src: CChar@, count: CSize) => CSize
+
+function strcpy(dest: ~CChar@, src: CChar@) => ~CChar@
+function strncpy(dest: ~CChar@, src: CChar@, count: CSize) => ~CChar@
+function strcat(dest: ~CChar@, src: CChar@) => ~CChar@
+function strncat(dest: ~CChar@, src: CChar@, count: CSize) => ~CChar@

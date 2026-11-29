@@ -23,6 +23,7 @@ struct AtPackage {
 /* import_dirs is null-terminated. A supplied package graph lives until at_free. */
 Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package, size_t exception_slots);
 bool at_is_input(const Compilation *unit, const struct stat *info);
+bool at_needs_libm(const Compilation *unit);
 bool at_write_c(Compilation *unit, FILE *output);
 void at_free(Compilation *unit);
 

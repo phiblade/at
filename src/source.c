@@ -5,6 +5,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+const CHeaderBinding c_bindings[C_HEADER_COUNT] = {
+    [C_STDIO]  = {"cstdio.at",  "stdio.h"},
+    [C_STDLIB] = {"cstdlib.at", "stdlib.h"},
+    [C_CTYPE]  = {"cctype.at",  "ctype.h"},
+    [C_STRING] = {"cstring.at", "string.h"},
+    [C_ERRNO]  = {"cerrno.at",  "errno.h"},
+    [C_MATH]   = {"cmath.at",   "math.h"},
+};
+
+static CHeader binding_header(const char *base)
+{
+    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
+        if (strcmp(base, c_bindings[i].module) == 0) return i;
+    return C_NONE;
+}
+
 static bool same_input(const SourceFile *file, const struct stat *info) {
     return file->device == info->st_dev && file->inode == info->st_ino;
 }
@@ -30,9 +46,7 @@ static bool stat_directory(char *path, struct stat *info) {
 SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
-    unsigned header = 0;
-    if (strcmp(base, "cstdio.at") == 0) header = C_STDIO;
-    if (strcmp(base, "cstdlib.at") == 0) header = C_STDLIB;
+    CHeader header = binding_header(base);
     bool barrel = strcmp(base, "index.at") == 0;
     if (missing) *missing = false;
     FILE *input = fopen(path, "rb");
@@ -84,6 +98,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
     file->path = path;
     file->text = text;
     file->c_header = header;
+    if (header) program->c_headers[header] = true;
     file->barrel = barrel;
     file->device = info.st_dev;
     file->inode = info.st_ino;

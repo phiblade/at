@@ -608,13 +608,31 @@ import cstdlib
 cstdlib.abs(-42)  # Exits with 42.
 ```
 
-The binding in `lib/cstdlib.at` is one line.
+`lib/cstdlib.at` declares the C signature in At.
 
 ```text
 function abs(value: CInt) => CInt
 ```
 
-A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks declarations in `cstdlib.at` against `<stdlib.h>` and those in `cstdio.at` against `<stdio.h>`. Both modules ship with the compiler. For example, `import cstdio.fopen` selects the bundled declaration even when the project contains `cstdio/fopen.at`.
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import cstdio.fopen` selects the bundled declaration even when the project contains `cstdio/fopen.at`.
+
+| Import | C11 facilities available in At |
+| --- | --- |
+| `cstdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
+| `cstdlib` | Integer absolute value, string-to-number conversion, `rand`, `system`, exit status constants |
+| `cstring` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
+| `cctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `cstdio.EOF`. |
+| `cerrno` | Read the current `errno` after a failing call and the C11 constants `EDOM`, `EILSEQ`, and `ERANGE` |
+| `cmath` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
+
+```text
+import cmath, cstring
+
+radius := cmath.hypot(3.0, 4.0)
+42 if radius == 5.0 and cstring.strlen("猫") == 3
+```
+
+Both At drivers link the math library when an import reaches `cmath`. When compiling emitted C yourself on Unix, put `-lm` after the source or objects. C string functions operate on bytes up to the first NUL. For binary data, pass an explicit byte count to `memcmp`, `memcpy`, or `memmove`. Use `memmove` when the buffers overlap.
 
 Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `cstdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
 

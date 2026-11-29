@@ -1475,13 +1475,12 @@ void emit_program(FILE *out, Program *program) {
         fprintf(out, "_Static_assert(%s >= INT64_MIN && %s <= INT64_MAX, "
                 "\"target %s does not fit I64\");\n", n->minimum, n->maximum, n->type.name.text);
     }
-    unsigned headers = program->conversions || program->uses_alloc || program->uses_realloc || program->uses_free ? C_STDLIB : 0;
+    if (program->conversions || program->uses_alloc || program->uses_realloc || program->uses_free)
+        program->c_headers[C_STDLIB] = true;
     if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
-        headers |= C_STDIO | C_STDLIB;
-    for (SourceFile *file = program->files; file; file = file->next)
-        headers |= file->c_header;
-    if (headers & C_STDIO) fputs("#include <stdio.h>\n", out);
-    if (headers & C_STDLIB) fputs("#include <stdlib.h>\n", out);
+        program->c_headers[C_STDIO] = program->c_headers[C_STDLIB] = true;
+    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
+        if (program->c_headers[i]) fprintf(out, "#include <%s>\n", c_bindings[i].header);
     if (program->uses_alloc || program->uses_realloc)
         fputs("static inline size_t at_allocation_size(uintmax_t count, size_t size)\n"
               "{\n    return count <= SIZE_MAX / size ? (size_t)count * size : 0;\n}\n", out);
