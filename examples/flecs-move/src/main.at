@@ -19,20 +19,17 @@ function move(it: ~flecs.ecs_iter_t@) => Void:
         positions[i].x += velocities[i].x * dt
         positions[i].y += velocities[i].y * dt
 
-world := flecs.ecs_init()
-pName: flecs.ecs_entity_desc_t := {name = nameof(Position), use_low_id = true}
-pDesc: flecs.ecs_component_desc_t := {
-    entity = flecs.ecs_entity_init(world, &pName),
-    type = {size = I32(sizeof(Position)), alignment = I32(alignof(Position))}
-}
-pId := flecs.ecs_component_init(world, &pDesc)
+function register(world: ~flecs.ecs_world_t@, T: Type) => flecs.ecs_entity_t:
+    name: flecs.ecs_entity_desc_t := {name = nameof(T), use_low_id = true}
+    desc: flecs.ecs_component_desc_t := {
+        entity = flecs.ecs_entity_init(world, &name),
+        type = {size = I32(sizeof(T)), alignment = I32(alignof(T))}
+    }
+    flecs.ecs_component_init(world, &desc)
 
-vName: flecs.ecs_entity_desc_t := {name = nameof(Velocity), use_low_id = true}
-vDesc: flecs.ecs_component_desc_t := {
-    entity = flecs.ecs_entity_init(world, &vName),
-    type = {size = I32(sizeof(Velocity)), alignment = I32(alignof(Velocity))}
-}
-vId := flecs.ecs_component_init(world, &vDesc)
+world := flecs.ecs_init()
+pId := register(world, Position)
+vId := register(world, Velocity)
 
 system: flecs.ecs_system_desc_t := {
     query = {expr = "[inout] Position(self), [in] Velocity(self)"},

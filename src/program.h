@@ -116,6 +116,7 @@ typedef struct TypeRef {
     struct TypeRef *next;
     Token name;
     NamePart *qualifiers;
+    struct Member *type_argument; /* Lexical type parameter in a specialized body. */
     PointerLayer *pointers;
     Type *resolved;
 } TypeRef;
@@ -142,7 +143,7 @@ typedef struct Member {
     Token name;
     TypeRef type;
     ArrayDimension *dimensions;
-    bool writable;
+    bool writable, compile_time;
     struct Member *next;
 } Member;
 
@@ -204,6 +205,7 @@ typedef struct Expr {
         Function *function;
         struct {
             struct Statement *binding; /* NULL for a parameter. */
+            Member *type_argument; /* Lexical Type operand, including inside a noncapturing lambda. */
             struct Expr *unrefined; /* Original name whose storage a narrowed read uses. */
             Type *tested; /* Set when refinement depends on the subject's inferred type. */
             bool matched;
@@ -368,6 +370,10 @@ struct Function {
     Token name; /* The opening parenthesis for an anonymous function. */
     SourceFile *file;
     Member *parameters;
+    struct GenericBody *generic;
+    Member *type_arguments;
+    Function *next_instance;
+    size_t instance_id;
     TypeRef result;
     FailureSpec *errors;
     struct FailureSite *failure_callers;
@@ -417,6 +423,7 @@ struct SourceFile {
     Token native_header;
     bool barrel;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
+    Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;
     TypeAlias *aliases;
     Expr *checks;

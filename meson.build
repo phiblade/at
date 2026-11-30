@@ -22,6 +22,7 @@ test('conditions and comparisons', python, args: [files('tests/conditions.py'), 
 test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('range tables', python, args: [files('tests/tables.py'), at])
 test('explicit variants', python, args: [files('tests/variants.py'), at])
+test('compile-time Type parameters', python, args: [files('tests/type_parameters.py'), at])
 test('function pointers', python, args: [files('tests/callables.py'), at])
 test('generated C11 bindings', python, args: [files('tools/generate-libc.py'), '--check'])
 test('C interop', python, args: [files('tests/interop.py'), at])

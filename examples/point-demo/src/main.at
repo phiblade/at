@@ -126,8 +126,11 @@ for k in Failure:
 		RouteMismatch: blocksToOrigin != expectedBlocks or directBlocks != 5.0 or milesToOrigin != 3.5 or rise != 3 or not home
 		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
+function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
+	text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
+
 if status != 0:
-	text.print("%s readings %s, failure %d\n", [nameof(Route), readings, status], 3)
+	reportFailure(Route, readings, status)
 	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
 status

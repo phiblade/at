@@ -183,6 +183,21 @@ free(data)
 
 `sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including structure padding, are resolved by the C backend.
 
+## Pass a type
+
+A named At function can take a type as a positional argument. Declare the parameter as `Type`. The caller can supply a built-in, a user-defined type, a type alias, or another `Type` parameter. A compound type such as `I64[3]` also works for layout queries. Give it a named alias when using `nameof(T)`.
+
+```text
+structure Component: name: CChar@; size: I64; alignment: I64
+function component(T: Type) => Component: {nameof(T), sizeof(T), alignof(T)}
+structure Velocity: x: Float; y: Float
+velocity := component(Velocity)
+```
+
+At checks the specialized body with the caller’s concrete type. The generated C function takes only its ordinary value arguments. Repeated calls with the same types and declared names reuse a specialization. Distinct type aliases can have identical layouts and different `nameof` results.
+
+Use direct calls for these functions. `Type` parameters have no runtime storage or C ABI. Ordinary parameter types and explicit return types are fixed in the declaration.
+
 ## Pass a function
 
 A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.

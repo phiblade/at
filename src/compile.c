@@ -9,6 +9,7 @@
 
 enum { MAX_DEPTH = 256 };
 
+static Type meta_type = {.name = {.text = "Type", .length = 4}};
 static Type never_type; /* Raising a failure has no successful result. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
@@ -55,6 +56,14 @@ typedef struct TypeNameLiteral {
     Expr *literal;
     struct TypeNameLiteral *next;
 } TypeNameLiteral;
+
+/* The body is parsed in its defining module with concrete Type arguments. */
+typedef struct GenericBody {
+    Token first;
+    Lexer lexer;
+    ptrdiff_t indent;
+    Function *instances;
+} GenericBody;
 
 typedef struct UnusedLocal {
     Statement *binding;
@@ -127,6 +136,7 @@ typedef union {
     PackageIndex package_index;
     PendingInput input;
     TypeNameLiteral type_name_literal;
+    GenericBody generic;
     PointerOrigin origin;
     UnusedLocal unused;
 } Node;
@@ -156,6 +166,9 @@ typedef struct {
     size_t max_type_depth;
     PendingInput *pending_inputs;
     TypeNameLiteral *type_names;
+    Member *parsing_types;
+    size_t next_instance_id;
+    unsigned instance_depth;
     InitDependencies *init;
     UnusedLocal *unused_locals;
     FailureScope *failures;
@@ -477,7 +490,10 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
                 label = take(p);
                 take(p);
             }
+            bool outer_type_operand = p->type_operand;
+            if (parent->kind == CALL) p->type_operand = true;
             Expr *item = parse_context_expression(p, depth + 1, false);
+            p->type_operand = outer_type_operand;
             item->label = label;
             include_child(p, parent, item);
             if (parent->kind == ARRAY_LITERAL)
@@ -492,6 +508,8 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
 static bool starts_lambda(const Parser *p);
 static Expr *lambda_expression(Parser *p, unsigned depth);
 
+static Member *find_member(Member *members, Token name);
+
 static TypeRef qualified_type_name(Parser *p, Token first)
 {
     TypeRef type = {.name = first};
@@ -502,6 +520,7 @@ static TypeRef qualified_type_name(Parser *p, Token first)
         tail = &(*tail)->next;
         type.name = expect(p, TOK_NAME, "expected a type name after '.'");
     }
+    if (!type.qualifiers) type.type_argument = find_member(p->parsing_types, first);
     return type;
 }
 
@@ -617,7 +636,11 @@ static Expr *primary(Parser *p, unsigned depth)
         Token next = p->token;
         while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
             next = next_token(&peek);
-        if (next.kind != '{') return node(p, NAME_REF, t);
+        if (next.kind != '{') {
+            Expr *ref = node(p, NAME_REF, t);
+            ref->type_argument = find_member(p->parsing_types, t);
+            return ref;
+        }
         type = qualified_type_name(p, t);
     }
     if (accept(p, '{')) {
@@ -851,6 +874,7 @@ static TypeRef parse_result_type(Parser *p)
 
 static Type *builtin_type(Token name)
 {
+    if (token_is(name, "Type")) return &meta_type;
     if (token_is(name, "Void")) return &void_type;
     if (token_is(name, "CBool")) return &bool_type;
     for (size_t i = 0; i < N_COUNT; ++i) {
@@ -1645,6 +1669,13 @@ static void parse_parameters(Parser *p, Function *f)
             *tail = &allocate(p)->member;
             (*tail)->name = param;
             (*tail)->type = parse_storage_type(p, &(*tail)->writable);
+            TypeRef *type = &(*tail)->type;
+            if (!type->qualifiers && token_is(type->name, "Type") && !type->pointers && !type->next) {
+                if (f->name.kind != TOK_NAME || (*tail)->writable)
+                    fail(p, param, "Type requires a read-only parameter of a named function");
+                if (!f->generic) f->generic = &allocate(p)->generic;
+                (*tail)->compile_time = true;
+            }
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
             tail = &(*tail)->next;
@@ -1719,6 +1750,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         f->errors = parse_throws(p);
         f->explicit_throws = f->errors != NULL;
         if (ends_declaration(p->token)) {
+            if (f->generic) fail(p, name, "a function with Type parameters requires an At body");
             if (f->errors) fail(p, name, "external C functions cannot declare throws");
             if (token_is(name, "main"))
                 fail(p, name, "external symbol 'main' is the executable entry point");
@@ -1731,7 +1763,18 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         expect(p, ':', "expected ':' or '=>' after parameter list");
     }
     size_t sites = p->failure_sites;
+    Function *outer_lambdas = p->lambdas;
+    TypeNameLiteral *outer_names = p->type_names;
+    if (f->generic) {
+        f->generic->first = p->token;
+        f->generic->lexer = p->lexer;
+        f->generic->indent = top_indent;
+    }
     parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
+    if (f->generic) {
+        p->lambdas = outer_lambdas;
+        p->type_names = outer_names;
+    }
     f->infers_failures = !f->explicit_throws && p->failure_sites != sites;
     return f;
 }
@@ -1982,6 +2025,8 @@ static void parse_file(Parser *p)
         }
     }
     *tail = p->lambdas;
+    while (*tail) tail = &(*tail)->next;
+    p->file->function_tail = tail;
     p->lambdas = NULL;
 }
 
@@ -2032,22 +2077,38 @@ static void use_table(Parser *p, RangeTable *table)
             i->used = true;
 }
 
+static void use_type_layout(Parser *p, Type *type)
+{
+    if (type == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
+    if (type == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
+    if (type == &range_type) p->unit->program.uses_range_type = true;
+}
+
 /* Return an unfinished dependency only during the alias declaration pass. */
 static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
 {
     if (!type->name.text)
         return NULL;
+    if (type->type_argument) {
+        type->resolved = type->type_argument->type.resolved;
+        if (declared_name) {
+            *declared_name = type->type_argument->type.name;
+            if (!declared_name->length) fail(p, type->name, "nameof requires a named type argument");
+        } else {
+            use_type_layout(p, type->resolved);
+        }
+        return NULL;
+    }
     if (declared_name) *declared_name = type->name;
     if (!type->qualifiers) {
         type->resolved = builtin_type(type->name);
-        /* Naming a built-in needs only its spelling in the generated C. */
-        if (type->resolved && declared_name) return NULL;
-        if (type->resolved == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
-        if (type->resolved == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
-        if (type->resolved == &range_type)
-            p->unit->program.uses_range_type = true;
-        if (type->resolved)
+        if (type->resolved) {
+            if (!declared_name) {
+                if (type->resolved == &meta_type) fail(p, type->name, "Type is only valid as a compile-time parameter");
+                use_type_layout(p, type->resolved);
+            }
             return NULL;
+        }
         RangeTable *table = find_table(p, type->name);
         if (table) {
             use_table(p, table);
@@ -2153,6 +2214,7 @@ static Type *function_type(Parser *p, Function *f, Type *result)
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
+    if (f->generic) fail(p, expr->token, "a function with Type parameters requires a direct call");
     if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
@@ -2167,6 +2229,7 @@ static void bind_storage(Expr *expr, Statement *s)
     /* A qualified reference was parsed as FIELD and still holds its base. */
     expr->kind = s->header_value ? HEADER_VALUE : NAME_REF;
     expr->binding = s;
+    expr->type_argument = NULL;
     expr->unrefined = NULL;
     expr->tested = NULL;
     expr->writable = s->writable;
@@ -2186,6 +2249,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
     }
     Member *param = binding.parameter;
     if (!param) {
+        if (expr->type_argument) fail(p, expr->token, "a Type parameter cannot be used as a runtime value");
         SourceFile *file = p->file;
         Token name = expr->token;
         follow_import(&file, &name, false);
@@ -2293,7 +2357,7 @@ static SourceFile *expression_namespace(Parser *p, const Scope *scope, Expr *exp
     SourceFile *file = p->file;
     if (expr->kind == NAME_REF) {
         Binding binding = find_binding(p, scope, expr->token);
-        if (binding.local || binding.parameter) return NULL;
+        if (binding.local || binding.parameter || expr->type_argument) return NULL;
     } else if (expr->kind == FIELD) {
         file = expression_namespace(p, scope, expr->operands.left, diagnose);
         if (!file) return NULL;
@@ -2315,6 +2379,10 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
     } else if (expr->kind == NAME_REF) {
         Binding binding = find_binding(p, scope, expr->token);
         if (binding.local || binding.parameter) return NULL;
+        if (expr->type_argument) {
+            if (cast_type) *cast_type = expr->type_argument->type.resolved;
+            return NULL;
+        }
     } else {
         return NULL;
     }
@@ -2565,6 +2633,35 @@ static Type *resolve_dimensions(Parser *p, const Scope *scope, Type *element,
     return element;
 }
 
+static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token *spelling)
+{
+    if (spelling) *spelling = expr->token;
+    SourceFile *file = p->file;
+    if (expr->kind == NAME_REF) {
+        Binding value = find_binding(p, scope, expr->token);
+        if (value.local || value.parameter) return NULL;
+        Type *type = expr->type_argument ? expr->type_argument->type.resolved : builtin_type(expr->token);
+        if (type == &meta_type) fail(p, expr->token, "Type is only valid as a compile-time parameter");
+        if (type) {
+            if (!spelling) use_type_layout(p, type);
+            else if (expr->type_argument) *spelling = expr->type_argument->type.name;
+            return type;
+        }
+        RangeTable *table = find_table(p, expr->token);
+        if (table) return &table->key_type;
+    } else if (expr->kind == FIELD) {
+        file = expression_namespace(p, scope, expr->operands.left, false);
+        if (!file) return NULL;
+    } else return NULL;
+    Token name = expr->token;
+    follow_import(&file, &name, expr->kind == FIELD);
+    if (spelling) *spelling = name;
+    TypeAlias *alias = find_alias(file, name);
+    if (alias) return alias->resolved;
+    Structure *s = find_structure(file, name);
+    return s ? &s->type : NULL;
+}
+
 /* Names, postfix @, | and brackets can spell either a type or a value.
    Decide after declarations are indexed, using the operand's lexical scope. */
 static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
@@ -2605,29 +2702,7 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         }
         return variant_type(p, list);
     }
-    SourceFile *file = p->file;
-    if (expr->kind == NAME_REF) {
-        Binding value = find_binding(p, scope, expr->token);
-        if (value.local || value.parameter) return NULL;
-        Type *type = builtin_type(expr->token);
-        if (type) {
-            if (type == &range_type) p->unit->program.uses_range_type = true;
-            if (type == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
-            if (type == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
-            return type;
-        }
-        RangeTable *table = find_table(p, expr->token);
-        if (table) return &table->key_type;
-    } else if (expr->kind == FIELD) {
-        file = expression_namespace(p, scope, expr->operands.left, false);
-        if (!file) return NULL;
-    } else return NULL;
-    Token name = expr->token;
-    follow_import(&file, &name, expr->kind == FIELD);
-    TypeAlias *alias = find_alias(file, name);
-    if (alias) return alias->resolved;
-    Structure *s = find_structure(file, name);
-    return s ? &s->type : NULL;
+    return named_type_operand(p, scope, expr, NULL);
 }
 
 /* A bound can mention another record before its layout is visited. */
@@ -2926,6 +3001,158 @@ static void check_call_contract(Parser *p, Expr *call)
             if (m->panic) fail(p, call->token, "call that can panic requires '!' or '!:'");
     if (errors && !suffix && !call->unevaluated)
         fail(p, call->token, "checked call requires '?' or '?:', or use '!' to allow panics");
+}
+
+static void resolve_type_names(Parser *p)
+{
+    for (TypeNameLiteral *name = p->type_names; name; name = name->next) {
+        p->file = name->file;
+        resolve_type(p, &name->operand, &name->literal->text.spelling);
+        name->literal->text.length = (int64_t)name->literal->text.spelling.length + 1;
+    }
+    p->type_names = NULL;
+}
+
+static void check_fixed_signature(Parser *p, Function *f, TypeRef *type)
+{
+    if (!f->generic) return;
+    for (; type && type->name.text; type = type->next) {
+        Member *m = type->qualifiers ? NULL : find_member(f->parameters, type->name);
+        if (m && m->compile_time)
+            fail(p, type->name, "a Type parameter cannot determine this function's runtime signature");
+    }
+}
+
+static void resolve_signature(Parser *p, Function *f)
+{
+    for (Member *m = f->parameters; m; m = m->next) {
+        if (m->compile_time) continue;
+        check_fixed_signature(p, f, &m->type);
+        resolve_storage_type(p, &m->type);
+        check_writable_type(p, &m->type, m->writable);
+        if (m->writable && m->type.resolved->pointee)
+            fail(p, m->name, "rebinding pointer parameters is not supported yet");
+    }
+    check_fixed_signature(p, f, &f->result);
+    resolve_declared_type(p, &f->result, FUNCTION_RESULT);
+    for (FailureSpec *m = f->errors; m; m = m->next) {
+        check_fixed_signature(p, f, &m->type);
+        resolve_type(p, &m->type, NULL);
+    }
+    check_declared_failures(p, f->errors);
+    if (f->generic) return;
+    for (FailureSpec *m = f->errors; m; m = m->next)
+        queue_failure(p, f, m);
+}
+
+/* Keep type operands out of the runtime argument list, preserving value argument order. */
+static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call, Function *definition)
+{
+    if (call->call.spread.kind)
+        fail(p, call->call.spread, "a structure cannot supply compile-time Type arguments");
+    Member *types = NULL, **tail = &types;
+    Expr **at = &call->call.arguments;
+    for (Member *m = definition->parameters; m; m = m->next) {
+        Expr *arg = *at;
+        if (!arg) fail(p, call->token, "too few arguments");
+        if (m->compile_time) {
+            Token spelling = {.text = ""};
+            Type *type = arg->kind == NAME_REF || arg->kind == FIELD
+                ? named_type_operand(p, scope, arg, &spelling)
+                : memory_operand_type(p, scope, arg);
+            if (!type) fail(p, arg->token, "expected a type for this Type argument");
+            Member *bound = *tail = &allocate(p)->member;
+            bound->name = m->name;
+            bound->compile_time = true;
+            bound->type = (TypeRef){.name = spelling, .resolved = type};
+            tail = &bound->next;
+            *at = arg->next_argument;
+        } else {
+            at = &arg->next_argument;
+        }
+    }
+    if (*at) fail(p, (*at)->token, "too many arguments");
+    return types;
+}
+
+static void append_instance(SourceFile *file, Function *f)
+{
+    *file->function_tail = f;
+    file->function_tail = &f->next;
+}
+
+static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function *definition)
+{
+    Member *types = collect_type_arguments(p, scope, call, definition);
+    GenericBody *body = definition->generic;
+    for (Function *f = body->instances; f; f = f->next_instance) {
+        Member *a = f->type_arguments, *b = types;
+        while (a && a->type.resolved == b->type.resolved && same_name(a->type.name, b->type.name)) {
+            a = a->next;
+            b = b->next;
+        }
+        if (!a) return f;
+    }
+    if (++p->instance_depth > MAX_DEPTH)
+        fail(p, call->token, "Type instantiation is too deeply nested");
+    SourceFile *caller = p->file;
+    p->file = definition->file;
+    Function *f = &allocate(p)->function;
+    f->file = p->file;
+    f->name = definition->name;
+    f->type_arguments = types;
+    f->instance_id = ++p->next_instance_id;
+    f->result = definition->result;
+    f->explicit_throws = definition->explicit_throws;
+    f->infers_failures = definition->infers_failures;
+    f->next_instance = body->instances;
+    body->instances = f; /* Recursive calls reuse this specialization. */
+    append_instance(p->file, f);
+    Member **param = &f->parameters;
+    for (Member *m = definition->parameters; m; m = m->next) {
+        if (m->compile_time) continue;
+        *param = &allocate(p)->member;
+        **param = *m;
+        param = &(*param)->next;
+    }
+    *param = NULL;
+    FailureSpec **error = &f->errors;
+    for (FailureSpec *e = definition->errors; e; e = e->next) {
+        *error = &allocate(p)->failure_spec;
+        (*error)->type = e->type;
+        (*error)->panic = e->panic;
+        queue_failure(p, f, *error);
+        error = &(*error)->next;
+    }
+
+    p->token = body->first;
+    p->lexer = body->lexer;
+    p->parsing_types = types;
+    parse_suite(p, &f->body, body->indent, 1, "expected an indented function body");
+    p->parsing_types = NULL;
+    resolve_type_names(p);
+    while (p->lambdas) {
+        Function *lambda = p->lambdas;
+        p->lambdas = lambda->next;
+        lambda->next = NULL;
+        lambda->instance_id = f->instance_id;
+        resolve_signature(p, lambda);
+        append_instance(p->file, lambda);
+    }
+
+    FailureScope *outer = p->failures;
+    InitDependencies *init = p->init;
+    bool unevaluated = p->unevaluated;
+    p->unevaluated = false;
+    p->init = p->unit->program.initializers ? &f->init : NULL;
+    p->failures = failure_scope(p, f, NULL);
+    resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
+    p->failures = outer;
+    p->init = init;
+    p->unevaluated = unevaluated;
+    p->file = caller;
+    --p->instance_depth;
+    return f;
 }
 
 static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *result)
@@ -3313,6 +3540,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *result;
         Member *parameters;
         if (f) {
+            if (f->generic) f = specialize(p, scope, expr, f);
             expr->call.target = f;
             parameters = f->parameters;
             result = f->result.resolved;
@@ -3801,7 +4029,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         }
         if (s->name.text) {
             if (find_own_local(&scope, s->name) ||
-                (is_function_scope(&scope) && find_member(scope.function->parameters, s->name)))
+                (is_function_scope(&scope) && (find_member(scope.function->parameters, s->name) ||
+                                               find_member(scope.function->type_arguments, s->name))))
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
         }
@@ -4709,11 +4938,7 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next)
         for (TypeAlias *a = file->aliases; a; a = a->next)
             resolve_alias(p, a);
-    for (TypeNameLiteral *name = p->type_names; name; name = name->next) {
-        p->file = name->file;
-        resolve_type(p, &name->operand, &name->literal->text.spelling);
-        name->literal->text.length = (int64_t)name->literal->text.spelling.length + 1;
-    }
+    resolve_type_names(p);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Statement *s = file->bindings.first; s; s = s->next)
@@ -4730,18 +4955,7 @@ static bool check_files(Parser *p) {
             }
         }
         for (Function *f = file->functions; f; f = f->next) {
-            for (Member *m = f->parameters; m; m = m->next) {
-                resolve_storage_type(p, &m->type);
-                check_writable_type(p, &m->type, m->writable);
-                if (m->writable && m->type.resolved->pointee)
-                    fail(p, m->name, "rebinding pointer parameters is not supported yet");
-            }
-            resolve_declared_type(p, &f->result, FUNCTION_RESULT);
-            for (FailureSpec *m = f->errors; m; m = m->next)
-                resolve_type(p, &m->type, NULL);
-            check_declared_failures(p, f->errors);
-            for (FailureSpec *m = f->errors; m; m = m->next)
-                queue_failure(p, f, m);
+            resolve_signature(p, f);
         }
     }
     if (has_initializers) order_initializers(p);
@@ -4757,7 +4971,7 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
-            if (!is_external(f)) {
+            if (!is_external(f) && !f->generic && !f->instance_id) {
                 p->init = has_initializers ? &f->init : NULL;
                 p->failures = failure_scope(p, f, NULL);
                 resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
@@ -4920,7 +5134,7 @@ static bool check_files(Parser *p) {
             }
         }
         for (Function *f = file->functions; f; f = f->next) {
-            if (is_external(f)) continue;
+            if (is_external(f) || f->generic) continue;
             if (f->result.resolved == &void_type && f->errors)
                 fail(p, f->name, "a Void function cannot propagate exceptions");
             Expr *result = body_result(&f->body);

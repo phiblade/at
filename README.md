@@ -567,11 +567,14 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         written == count and closed == 0
 > ```
 
-> **Formatted output and exit status.** On failure, `text.print` takes the format, the arguments, and their count. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The last line supplies the process exit status. [main.at](examples/point-demo/src/main.at#L129-L133)
+> **Formatted output and exit status.** The reporter takes a compile-time `Type` parameter and uses its name to label the readings. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The last line supplies the process exit status. [main.at](examples/point-demo/src/main.at#L129-L136)
 >
 > ```julia
+> function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
+>     text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
+>
 > if status != 0:
->     text.print("%s readings %s, failure %d\n", [nameof(Route), readings, status], 3)
+>     reportFailure(Route, readings, status)
 >     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 >     else: trace.showSavedReadings("route-failure.txt")
 > status

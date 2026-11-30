@@ -17,6 +17,7 @@ static void function_name(FILE *out, const Function *f) {
         fputc(')', out);
         return;
     }
+    if (f->instance_id) fprintf(out, "at_inst_%zu_", f->instance_id);
     if (f->name.kind == '(') {
         fprintf(out, "at_lambda_%zu_%td", f->file->id, f->name.text - f->file->text);
         return;
@@ -1628,7 +1629,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
-            if (is_external(f) || f->unevaluated_lambda) continue;
+            if (is_external(f) || f->generic || f->unevaluated_lambda) continue;
             fprintf(out, "#line %zu\n", f->name.line);
             signature(out, f);
             fputs(";\n", out);
@@ -1637,7 +1638,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
-            if (!is_external(f) && !f->unevaluated_lambda) emit_function(out, f, program->exception_types != NULL);
+            if (!is_external(f) && !f->generic && !f->unevaluated_lambda) emit_function(out, f, program->exception_types != NULL);
     }
 
     source_file(out, program->files->path);
