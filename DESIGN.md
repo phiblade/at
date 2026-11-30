@@ -302,7 +302,7 @@ range Codes:
 
 A call encloses its arguments in parentheses. `f()` supplies zero arguments, and `f(value,)` supplies the same single argument as `f(value)`. In a standalone expression, `(value)` groups the expression.
 
-An argument list is wholly positional or wholly labeled. Positional arguments match parameters in declaration order. Labeled arguments use `name = value` and match parameters by name, independent of order. Labels must be unique and name parameters of the callable.
+Function arguments match parameters in declaration order. An API that wants names at the call site can accept a struct, as in `openWindow({width = 640, height = 480})`. A binding can forward that struct to a positional C function with `..args` when its fields match the native parameters in declaration order.
 
 `foo(..g)` passes the fields of the struct `g` as the entire positional argument list. The struct expression is evaluated once. Each field supplies one argument in field declaration order, using the same arity and type checks as an ordinary positional call.
 
@@ -362,11 +362,10 @@ Returning a fresh value may construct it directly in caller-provided storage, av
 
 Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
 
-Callable type aliases use `(parameter types) => result type`. The planned labeled form exposes parameter names for labeled calls.
+Callable type aliases use `(parameter types) => result type`. Parameter names are local to the function definition.
 
 ```text
 type Operation = (I64, I64) => I64
-type LabeledOperation = (left: I64, right: I64) => I64
 ```
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
@@ -428,7 +427,7 @@ The build option `--exception-slots N` on both `at` and `at-build` sets the slot
 
 ## Default arguments and overloads
 
-Leave an empty slot in a positional call or omit a label in a labeled call to request a parameter's default.
+The proposed default-argument syntax uses an empty slot to request a parameter's default.
 
 ```text
 function foo(a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64):
@@ -436,7 +435,6 @@ function foo(a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64):
 
 foo(,,,5)
 foo(1, 2, 3, 5)
-foo(d = 5)
 ```
 
 An omitted argument requires a default. Positional calls have one slot per parameter. Each empty slot at the end requires an extra comma before the closing parenthesis.
@@ -463,7 +461,7 @@ Return types alone do not distinguish overloads. Omitted slots do not supply arg
 
 An expected callable type can select an overloaded function. Otherwise taking an ambiguous overloaded function value is an error.
 
-An indirect call can use labels exposed by its callable type. The availability of declaration defaults through callable values has not been fully settled.
+The availability of declaration defaults through callable values remains open.
 
 ## Structs and untagged unions
 
@@ -878,7 +876,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
 
-The current design omits early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits named function arguments, early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 
@@ -895,5 +893,4 @@ The point demo exercises the implemented constructs, including read-only and wri
 - [ ] Package the game for one desktop target. Launch the archive on a second machine, load an asset, save progress, and reload it from a different working directory.
 - [ ] Make a bad tile index diagnosable in a development build. Document a sanitizer run and a debugger stop at the original `.at` line.
 - [ ] Load a variable-sized level into a growable buffer, print a fractional frame time, and run a collision test without opening a window. Use that example to settle the buffer, formatting, and test helpers a game needs.
-- [ ] Try labeled arguments on a real game API such as `openWindow(width = 640, height = 480)`. Check unknown and duplicate labels.
 - [ ] Prove a freestanding build separately. Emit a linkable object with a public kernel entry point, supply startup code and a linker script, then boot it in QEMU and print from At over serial.

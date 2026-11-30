@@ -250,7 +250,7 @@ match I64(bytes[0x0]):
         ("x = 2\nx: ~I64 := 4", "1:1", "local used before its declaration"),
         ("x = 2", "1:1", "unknown name"),
         ("1 = 2", "1:3", "expected a writable name"),
-        ("function f(a: I64): a\nx: ~I64 := 1; f(x = 2)", "2:17", "labeled arguments"),
+        ("function f(a: I64): a\nx: ~I64 := 1; f(x = 2)", "2:17", "function arguments are positional"),
         ("a := 1; a := 2", "1:9", "duplicate local name"),
         ("function f(x: I64): x := 1; x", "1:21", "duplicate local name"),
         ("x := 1\nfunction f(): x", "2:15", "unknown name"),

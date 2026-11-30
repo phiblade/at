@@ -452,7 +452,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
             Lexer lookahead = p->lexer;
             if (parent->kind != ARRAY_LITERAL && p->token.kind == TOK_NAME && next_token(&lookahead).kind == '=') {
                 if (parent->kind == CALL)
-                    fail(p, p->token, "labeled arguments are not supported yet");
+                    fail(p, p->token, "function arguments are positional");
                 label = take(p);
                 take(p);
             }
