@@ -1,1 +1,1 @@
-option('package_builder', type: 'feature', value: 'auto', description: 'Build the at-build project driver with LibYAML')
+option('package_builder', type: 'feature', value: 'auto', description: 'Provide the at-build compatibility launcher for ap build')

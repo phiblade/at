@@ -423,7 +423,7 @@ On failure the caller can propagate the same pointer through any number of calls
 
 The first implementation takes all exception nodes from a large, zero-initialized static array (typically in `.bss`). Each slot can hold any exception payload in the compiled program with its required alignment. Reclaiming a node makes its slot available for the next failure. Capacity is measured in simultaneously live failures. Propagating an existing failure consumes no additional slots.
 
-The build option `--exception-slots N` on both `at` and `at-build` sets the slot count for the whole executable, including its dependencies. For example, `at --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
+The build option `--exception-slots N` on both `at` and `ap build` sets the slot count for the whole executable, including its dependencies. For example, `at --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
 
 `--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw or panic that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 
@@ -813,7 +813,7 @@ An initializer may call a function declared later. Every module binding that the
 
 ## Package manifest
 
-`at-build` reads `at.yml` in the working directory. Each package has a required name, an optional source directory (default `src`), and optional local and native dependencies.
+`ap build` reads `ap.yml` in the working directory. Each package has a required name, an optional source directory (default `src`), and optional local, Git, and native dependencies.
 
 ```yaml
 name: example
@@ -832,7 +832,7 @@ An alias must be an At identifier and must be unique within its manifest. A conf
 
 An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
 
-Registry dependencies and package version resolution are planned extensions.
+A scalar dependency such as `flecs: phiblade/flecs-at` names a GitHub repository by owner and name. An HTTPS Git URL is also valid. The mapping form accepts exactly one of `git` and `path`, plus an optional `as`. The root project's `ap.lock` records the exact commit per Git URL for the reachable graph. The package manager restores those commits into `.ap-packages/<commit>`. The package manager passes the resolved graph and native flags as compiler arguments. The compiler reads source files and takes its configuration from its command line. Local dependencies declared by a Git package must resolve within that checkout.
 
 The first target for native dependencies is a game prototype written in At, with Flecs for entities and systems and SDL for the window, input, and rendering.
 
@@ -850,7 +850,7 @@ For fast compilation, the intended front end parses each source file once per bu
 
 For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
 
-For a local package, `at-build` compiles its entry point into `bin/main` under the package directory. The separate executable uses LibYAML and shares the C11 compiler driver with `at`. Whether to combine the two commands remains open.
+For a local package, `ap build` compiles its entry point into `bin/main` under the package directory. The package manager reads YAML and invokes the separate `at` compiler.
 
 Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Both profiles use the same indexing rules and omit lifetime tracking.
 

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,9 +16,13 @@ if not shutil.which(pkg_config) or subprocess.run([pkg_config, '--exists', 'flec
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    (root / 'bindings').symlink_to(repo / 'bindings', target_is_directory=True)
-    project = root / 'examples/flecs-move'
-    shutil.copytree(repo / 'examples/flecs-move', project, ignore=shutil.ignore_patterns('bin'))
+    entry = repo / 'examples/flecs-move/src/main.at'
+    args = [entry, '--package', 'app', entry.parent, '--package', 'binding', repo / 'bindings/flecs/src',
+            '--dep', 'app', 'flecs', 'binding']
+    for query, option in [('--cflags', '--cc-arg'), ('--libs', '--link-arg')]:
+        flags = subprocess.check_output([pkg_config, query, 'flecs'], text=True)
+        for flag in shlex.split(flags):
+            args.extend([option, flag])
     for profile in ('--debug', '--release'):
-        subprocess.run([builder, profile], cwd=project, check=True)
-        subprocess.run([project / 'bin/main'], cwd=project, check=True, timeout=10)
+        subprocess.run([builder, *args, profile], cwd=root, check=True)
+        subprocess.run([root / 'main'], cwd=root, check=True, timeout=10)

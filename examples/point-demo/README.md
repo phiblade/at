@@ -4,11 +4,11 @@ The point starts at `(3, 4)`, walks to `(4, 6)` and `(4, 7)`, then follows the s
 
 ## Run it
 
-From the repository root, run the package builder against the demo's [at.yml](at.yml).
+From the repository root, run the package builder against the demo's [ap.yml](ap.yml).
 
 ```sh
 cd examples/point-demo
-../../build/at-build
+ap build
 ./bin/main
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```

@@ -22,7 +22,7 @@ From the At checkout, run the movement example in either build profile.
 
 ```sh
 cd examples/flecs-move
-../../build/at-build --release
+ap build --release
 ./bin/main
 ```
 

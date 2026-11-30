@@ -1,9 +1,11 @@
 #include "driver.h"
+#include "cli_package.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
+                            "          [--package ID DIR]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       at --help\n";
 
 int main(int argc, char **argv)
@@ -15,6 +17,9 @@ int main(int argc, char **argv)
               "-I DIR adds an At import directory after the bundled library and the importing file's directory. Repeat in search order.\n"
               "--exception-slots N sets the static exception pool capacity (default 1024).\n"
               "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
+              "--package ID DIR declares a package source directory. The first package owns the entry file.\n"
+              "--dep OWNER NAME TARGET imports TARGET as NAME within OWNER. IDs refer to --package entries.\n"
+              "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
     }
@@ -29,6 +34,15 @@ int main(int argc, char **argv)
     }
     int status = EXIT_FAILURE;
     NativeInputs native = {.objects.items = argv + 1}; /* Reuse already consumed argument slots. */
+    PackageArgs graph = {0};
+    graph.packages = calloc((size_t)argc, sizeof *graph.packages);
+    graph.edges = calloc((size_t)argc, sizeof *graph.edges);
+    native.cflags.items = calloc((size_t)argc, sizeof *native.cflags.items);
+    native.libs.items = calloc((size_t)argc, sizeof *native.libs.items);
+    if (!graph.packages || !graph.edges || !native.cflags.items || !native.libs.items) {
+        perror("at");
+        goto done;
+    }
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         OptionResult parsed = parse_build_option(argc, argv, &i, &options);
@@ -40,6 +54,16 @@ int main(int argc, char **argv)
             import_dirs[dir_count++] = argv[++i];
         } else if (strncmp(arg, "-I", 2) == 0 && arg[2]) {
             import_dirs[dir_count++] = arg + 2;
+        } else if (!strcmp(arg, "--package") && argc - i > 2 && *argv[i + 1] && *argv[i + 2]) {
+            graph.packages[graph.count++] = (NamedPackage){argv[i + 1], {.source_dir = argv[i + 2]}};
+            i += 2;
+        } else if (!strcmp(arg, "--dep") && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
+            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3]};
+            i += 3;
+        } else if (!strcmp(arg, "--cc-arg") && i + 1 < argc) {
+            native.cflags.items[native.cflags.count++] = argv[++i];
+        } else if (!strcmp(arg, "--link-arg") && i + 1 < argc) {
+            native.libs.items[native.libs.count++] = argv[++i];
         } else if (strcmp(arg, "--emit-c") == 0) {
             options.emit_c = true;
         } else if (strcmp(arg, "--link-object") == 0 && i + 1 < argc && *argv[i + 1]) {
@@ -58,9 +82,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
         goto done;
     }
-    if (build_program(input, output ? output : "main", options, native, import_dirs, NULL))
+    if (!resolve_packages(&graph)) goto done;
+    if (build_program(input, output ? output : "main", options, native, import_dirs,
+                      graph.count ? &graph.packages[0].package : NULL))
         status = EXIT_SUCCESS;
 done:
+    free_packages(&graph);
+    free(native.cflags.items);
+    free(native.libs.items);
     free(import_dirs);
     return status;
 }

@@ -6,16 +6,14 @@ Syntax highlighting is available for VS Code and Visual Studio. [Editor setup](e
 
 ## Build the compiler
 
-On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3. The package builder, `at-build`, also uses LibYAML. Install `libyaml` and `pkg-config` with Homebrew, or `libyaml-dev` and `pkg-config` on Debian and Ubuntu.
+On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3.
 
 ```sh
-meson setup build -Dpackage_builder=enabled
+meson setup build
 meson compile -C build
 ./build/at --help
 meson test -C build
 ```
-
-Run setup once per checkout. For an existing build, use `meson configure build -Dpackage_builder=enabled`. After editing the compiler, repeat the compile and test commands. Plain `meson setup build` detects LibYAML automatically and builds the standalone compiler on either configuration.
 
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
@@ -50,15 +48,22 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-`at` and `at-build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `at --release -o hello` for a standalone executable or `at-build --release` for a package’s `bin/main`.
+`at` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `at --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
+
+The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the entry file. Each `--dep OWNER NAME TARGET` makes the target package available as `NAME` inside the owner. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
+
+```sh
+at game/src/main.at --package game game/src --package physics physics/src \
+  --dep game physics physics --cc-arg -I/opt/physics/include --link-arg -lphysics
+```
 
 ## Build a local package
 
-Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
+Put `at` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
 
 ```sh
 cd examples/point-demo
-../../build/at-build
+ap build
 ./bin/main
 ```
 
@@ -74,6 +79,15 @@ dependencies:
 
 If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
 
+With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import flecs`. The dependency can also be written directly in `ap.yml`.
+
+```yaml
+dependencies:
+  flecs: phiblade/flecs-at
+```
+
+Commit `ap.yml` and `ap.lock`. Run `ap install` on a fresh checkout to restore each pinned commit into `.ap-packages/`, then run `ap build`. Use `ap build --verbose` to print the compiler command. Set `AT` to choose a particular compiler executable. The builder reads the installed files offline. Older packages with an `at.yml` can be built by `ap`. Rename it to `ap.yml` to edit dependencies with `ap add`. The legacy `at-build` command forwards to `ap build`. Native SDKs still come from your system through pkg-config.
+
 A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
 
 ```yaml
@@ -82,7 +96,7 @@ pkg-config:
   - sdl3
 ```
 
-The binding's `.at` files declare the functions. When a game depends on the binding, `at-build` inherits `sdl3` and uses the compiler and linker flags from the installed `sdl3.pc`. Each list entry is a module name. Set `PKG_CONFIG_PATH` to locate metadata outside the default search paths, or `PKG_CONFIG` to select a different pkg-config executable.
+The binding's `.at` files declare the functions. When a game depends on the binding, `ap build` inherits `sdl3` and uses the compiler and linker flags from the installed `sdl3.pc`. Each list entry is a module name. Set `PKG_CONFIG_PATH` to locate metadata outside the default search paths, or `PKG_CONFIG` to select a different pkg-config executable.
 
 The generated Flecs package uses the same mechanism. Its headless example registers components and a movement system entirely in At. [Flecs binding](bindings/flecs/README.md) · [Movement example](examples/flecs-move/src/main.at)
 
@@ -237,7 +251,7 @@ configured := startPort(70000) !:
 
 A handler supplies the call's recovery value. Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary and its attached cleanup errors and exits with failure.
 
-The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `at-build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
+The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
 
 ## Choose a value with `if`
 
@@ -636,7 +650,7 @@ function read_packet(device: ~Device@, packet: ~Packet@) => CInt
 
 `type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
 
-Use the C header name for an import. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `at.yml`.
+Use the C header name for an import. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `ap.yml`.
 
 | Import | C11 facilities available in At |
 | --- | --- |

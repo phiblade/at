@@ -16,28 +16,25 @@ These days I can ask an agent to write a file reader and tests for its edge case
 
 ## installing at
 
-On macOS or Linux, install Git, a C11 compiler, Python 3, Meson, Ninja, pkg-config, and the LibYAML development files. Then build the compiler and package builder. [Dependency details](manual.md#build-the-compiler)
+On macOS or Linux, install Git, a C11 compiler, Python 3, Meson, and Ninja. Build the compiler and put it on your path.
 
 ```sh
 git clone https://github.com/phiblade/at.git
-meson setup at/build at -Dpackage_builder=enabled
+meson setup at/build at
 meson compile -C at/build
+export PATH="$PWD/at/build:$PATH"
 ```
 
-Create a project beside the checkout. `at-build` reads `at.yml`, compiles `src/main.at`, and writes `bin/main`.
+Create a directory with a `main.at` entry point, compile it, and run it.
 
 ```sh
-mkdir -p hello/src
-cd hello
-echo 'name: hello' > at.yml
-cat > src/main.at <<'AT'
-import stdio
-stdio.puts("Hello from At!")
-0
-AT
-../at/build/at-build
-./bin/main  # prints Hello from At!
+mkdir hello && cd hello
+printf 'import stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
+at
+./main
 ```
+
+For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
 
 ## at, at a glance
 
@@ -638,11 +635,11 @@ At reserves a static pool for exception payloads. Throwing takes one slot, propa
 ./build/at examples/point-demo/src/main.at --exception-slots 4 -o build/route
 ```
 
-If a throw or panic exhausts the pool, the program reports its source location and stops. A program that needs no exception storage gets no pool. Set `--exception-slots 0` to make that a build requirement, including for imported code. `at-build` accepts the same flag.
+If a throw or panic exhausts the pool, the program reports its source location and stops. A program that needs no exception storage gets no pool. Set `--exception-slots 0` to make that a build requirement, including for imported code. `ap build` accepts the same flag.
 
 ### Build for debugging or release
 
-Both `at` and `at-build` default to a debug build (`-O0 -g`) so you can step through your program. Use `--release` for an optimized executable (`-O2 -g0`). From the repository root, build the same line counter both ways.
+Both `at` and `ap build` default to a debug build (`-O0 -g`) so you can step through your program. Use `--release` for an optimized executable (`-O2 -g0`). From the repository root, build the same line counter both ways.
 
 ```sh
 ./build/at --debug examples/count-lines/main.at --emit-c -o build/lines
