@@ -128,6 +128,29 @@ with TemporaryDirectory() as temp:
     ]:
         check(source, error=error)
 
+    (root / "exports").mkdir()
+    (root / "exports" / "motion.at").write_text("structure Velocity: x: I64\ntype Speed = I64\n")
+    (root / "exports" / "index.at").write_text("import motion.Velocity as Movement, motion.Speed as Rate\n")
+    check(r'''
+        import exports as api, exports.Movement as V, stdio, text
+        range Labels:
+            First = nameof(Later)
+        structure Later: label: CChar@
+        function label() => CChar@: nameof(api.Movement)
+        copy: ~U8[] := nameof(V)
+        copy[0] = b"v"
+        item: Later := {nameof(api.Rate)}
+        stdio.puts(label())
+        stdio.puts(item.label)
+        stdio.puts(nameof(CInt))
+        0 if sizeof(copy) == 9 and text.compare(copy, "velocity") == 0 and text.compare($First, "Later") == 0 else 1
+    ''', b"Velocity\nSpeed\nCInt\n")
+    check("nameof()", error="nameof requires a named type")
+    check("nameof(Unknown)", error="unknown type")
+    check("value := 1; nameof(value)", error="unknown type")
+    check("nameof(I64@)", error="expected ')' after the named type")
+    check("function sideEffect(): 1\nnameof(sideEffect())", error="expected ')' after the named type")
+
     (root / "text.at").write_text("function local(): 42\n")
     check('import text\ntext.compare("at", "at")')
     check("import text.local", error="unknown name in import")

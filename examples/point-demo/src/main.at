@@ -127,7 +127,7 @@ for k in Failure:
 		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
 	if failed and status == 0: status = k
 if status != 0:
-	text.print("route readings %s, failure %d\n", [readings, status], 2)
+	text.print("%s readings %s, failure %d\n", [nameof(Route), readings, status], 3)
 	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
 status

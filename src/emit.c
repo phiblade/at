@@ -290,7 +290,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             emit_type(out, expr->type);
             fputc(')', out);
         }
-        emit_text(out, expr->token);
+        emit_text(out, expr->text.spelling);
         fputc(expr->type->element ? '}' : ')', out);
         break;
     case TABLE_REF:

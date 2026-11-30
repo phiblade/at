@@ -177,6 +177,8 @@ if data != 0:
 free(data)
 ```
 
+`nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `type Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.
+
 `alignof(T)` gives the target C11 alignment of a complete type in bytes as an `I64`.
 
 `sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including structure padding, are resolved by the C backend.

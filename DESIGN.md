@@ -862,6 +862,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - C macros, native bit-fields, and projections of native array fields.
+- Consider a `--reflection` compiler option to emit runtime type and field metadata for tools such as inspectors. Compile-time `nameof` works in both build profiles and emits a string literal.
 - Explicit generic structures are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).

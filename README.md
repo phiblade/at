@@ -571,7 +571,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >
 > ```julia
 > if status != 0:
->     text.print("route readings %s, failure %d\n", [readings, status], 2)
+>     text.print("%s readings %s, failure %d\n", [nameof(Route), readings, status], 3)
 >     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 >     else: trace.showSavedReadings("route-failure.txt")
 > status

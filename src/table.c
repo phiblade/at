@@ -5,7 +5,8 @@
 void emit_text(FILE *out, Token text)
 {
     fputs("u8\"", out);
-    for (size_t i = 1; i + 1 < text.length; ++i) {
+    size_t quotes = text.kind == TOK_TEXT ? 1 : 0; /* nameof supplies an identifier. */
+    for (size_t i = quotes; i < text.length - quotes; ++i) {
         unsigned char c = (unsigned char)text.text[i];
         if (c == '\\')
             c = (unsigned char)simple_escape(text.text[++i]);
@@ -58,7 +59,7 @@ void emit_tables(FILE *out, const Program *program)
             fputs("static const uint8_t ", out);
             emit_member_text(out, e);
             fputs("[] = ", out);
-            emit_text(out, e->value->token);
+            emit_text(out, e->value->text.spelling);
             fputs(";\n", out);
         }
         fprintf(out, "static const struct at_value at_items_%zu[] = {\n", t->id);

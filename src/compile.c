@@ -48,6 +48,14 @@ typedef struct PendingInput {
     struct PendingInput *next;
 } PendingInput;
 
+/* Resolve nameof after parsing imports and declarations, including range values. */
+typedef struct TypeNameLiteral {
+    TypeRef operand;
+    SourceFile *file;
+    Expr *literal;
+    struct TypeNameLiteral *next;
+} TypeNameLiteral;
+
 typedef struct UnusedLocal {
     Statement *binding;
     SourceFile *file;
@@ -118,6 +126,7 @@ typedef union {
     ModuleVisit module_visit;
     PackageIndex package_index;
     PendingInput input;
+    TypeNameLiteral type_name_literal;
     PointerOrigin origin;
     UnusedLocal unused;
 } Node;
@@ -146,6 +155,7 @@ typedef struct {
     unsigned next_tag;
     size_t max_type_depth;
     PendingInput *pending_inputs;
+    TypeNameLiteral *type_names;
     InitDependencies *init;
     UnusedLocal *unused_locals;
     FailureScope *failures;
@@ -495,6 +505,23 @@ static TypeRef qualified_type_name(Parser *p, Token first)
     return type;
 }
 
+static Expr *name_of(Parser *p, Token keyword)
+{
+    expect(p, '(', "expected '(' after nameof");
+    newlines(p);
+    Token first = expect(p, TOK_NAME, "nameof requires a named type");
+    TypeNameLiteral *name = &allocate(p)->type_name_literal;
+    name->operand = qualified_type_name(p, first);
+    newlines(p);
+    expect(p, ')', "expected ')' after the named type in nameof");
+    name->literal = node(p, TEXT_LITERAL, keyword);
+    name->literal->type = &text_type;
+    name->file = p->file;
+    name->next = p->type_names;
+    p->type_names = name;
+    return name->literal;
+}
+
 static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned depth)
 {
     Expr *expr = node(p, kind, name);
@@ -536,9 +563,10 @@ static Expr *primary(Parser *p, unsigned depth)
         return character_literal(p);
     if (accept(p, TOK_TEXT)) {
         Expr *expr = node(p, TEXT_LITERAL, t);
-        expr->array.length = 1; /* Include the trailing NUL in an inline copy. */
+        expr->text.spelling = t;
+        expr->text.length = 1; /* Include the trailing NUL in an inline copy. */
         for (size_t i = 1; i + 1 < t.length; ++i) {
-            ++expr->array.length;
+            ++expr->text.length;
             if (t.text[i] == '\\' && simple_escape(t.text[++i]) < 0)
                 fail(p, t, "unknown string escape");
         }
@@ -581,6 +609,7 @@ static Expr *primary(Parser *p, unsigned depth)
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
             if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
+            if (token_is(t, "nameof")) return name_of(p, t);
             if (token_is(t, "alignof")) return memory_expression(p, ALIGN_OF, t, depth);
             if (token_is(t, "sizeof")) return memory_expression(p, SIZE_OF, t, depth);
         }
@@ -1214,7 +1243,9 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
         e->key = key;
         e->slot = t->count++;
         if (accept(p, '=')) {
-            if (p->token.kind == TOK_TEXT || p->token.kind == TOK_TRUE || p->token.kind == TOK_FALSE)
+            if (token_is(p->token, "nameof"))
+                e->value = name_of(p, take(p));
+            else if (p->token.kind == TOK_TEXT || p->token.kind == TOK_TRUE || p->token.kind == TOK_FALSE)
                 e->value = primary(p, 1);
             else {
                 e->value = node(p, LITERAL, p->token);
@@ -2002,12 +2033,15 @@ static void use_table(Parser *p, RangeTable *table)
 }
 
 /* Return an unfinished dependency only during the alias declaration pass. */
-static TypeAlias *resolve_type(Parser *p, TypeRef *type)
+static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
 {
     if (!type->name.text)
         return NULL;
+    if (declared_name) *declared_name = type->name;
     if (!type->qualifiers) {
         type->resolved = builtin_type(type->name);
+        /* Naming a built-in needs only its spelling in the generated C. */
+        if (type->resolved && declared_name) return NULL;
         if (type->resolved == &native_types[N_F32].type) p->unit->program.uses_f32 = true;
         if (type->resolved == &native_types[N_F64].type) p->unit->program.uses_f64 = true;
         if (type->resolved == &range_type)
@@ -2030,6 +2064,7 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type)
     }
     Token name = type->name;
     follow_import(&file, &name, type->qualifiers != NULL);
+    if (declared_name) *declared_name = name;
     TypeAlias *alias = find_alias(file, name);
     if (alias) {
         type->resolved = alias->resolved;
@@ -2363,7 +2398,7 @@ static void finish_storage_type(Parser *p, TypeRef *type, TypeUse use)
 static void resolve_declared_type(Parser *p, TypeRef *type, TypeUse use)
 {
     for (TypeRef *part = type; part; part = part->next)
-        resolve_type(p, part);
+        resolve_type(p, part, NULL);
     finish_storage_type(p, type, use);
 }
 
@@ -2456,7 +2491,7 @@ static void resolve_alias(Parser *p, TypeAlias *root)
         p->file = a->file;
         TypeRef *part = a->pending;
         if (part) {
-            TypeAlias *dependency = resolve_type(p, part);
+            TypeAlias *dependency = resolve_type(p, part, NULL);
             if (dependency) {
                 if (dependency == root || dependency->parent)
                     fail(p, part->name, "cyclic type alias");
@@ -2701,7 +2736,7 @@ static const Scope *save_scope(Parser *p, const Scope *scope)
 static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
 {
     TypeRef *type = &expr->construct.type;
-    resolve_type(p, type);
+    resolve_type(p, type, NULL);
     expr->type = type->name.text ? type->resolved : expr->expected;
     if (!type->name.text && expr->expected && expr->expected->alternatives) {
         expr->type = NULL;
@@ -2960,7 +2995,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expected && expected->element) {
             if (expected->element != &u8_type && expected->element != &native_types[N_CHAR].type)
                 fail(p, expr->token, "a string literal requires U8 or CChar array elements");
-            expr->type = array_type(p, expected->element, expr->array.length, expr->token);
+            expr->type = array_type(p, expected->element, expr->text.length, expr->token);
         } else if (expected && expected->pointee == &native_types[N_CHAR].type) {
             expr->type = pointer_type(p, expected->pointee, READ_POINTER, expr->token);
         }
@@ -4674,6 +4709,11 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next)
         for (TypeAlias *a = file->aliases; a; a = a->next)
             resolve_alias(p, a);
+    for (TypeNameLiteral *name = p->type_names; name; name = name->next) {
+        p->file = name->file;
+        resolve_type(p, &name->operand, &name->literal->text.spelling);
+        name->literal->text.length = (int64_t)name->literal->text.spelling.length + 1;
+    }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Statement *s = file->bindings.first; s; s = s->next)
@@ -4698,7 +4738,7 @@ static bool check_files(Parser *p) {
             }
             resolve_declared_type(p, &f->result, FUNCTION_RESULT);
             for (FailureSpec *m = f->errors; m; m = m->next)
-                resolve_type(p, &m->type);
+                resolve_type(p, &m->type, NULL);
             check_declared_failures(p, f->errors);
             for (FailureSpec *m = f->errors; m; m = m->next)
                 queue_failure(p, f, m);

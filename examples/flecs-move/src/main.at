@@ -20,14 +20,14 @@ function move(it: ~flecs.ecs_iter_t@) => Void:
         positions[i].y += velocities[i].y * dt
 
 world := flecs.ecs_init()
-pName: flecs.ecs_entity_desc_t := {name = "Position", use_low_id = true}
+pName: flecs.ecs_entity_desc_t := {name = nameof(Position), use_low_id = true}
 pDesc: flecs.ecs_component_desc_t := {
     entity = flecs.ecs_entity_init(world, &pName),
     type = {size = I32(sizeof(Position)), alignment = I32(alignof(Position))}
 }
 pId := flecs.ecs_component_init(world, &pDesc)
 
-vName: flecs.ecs_entity_desc_t := {name = "Velocity", use_low_id = true}
+vName: flecs.ecs_entity_desc_t := {name = nameof(Velocity), use_low_id = true}
 vDesc: flecs.ecs_component_desc_t := {
     entity = flecs.ecs_entity_init(world, &vName),
     type = {size = I32(sizeof(Velocity)), alignment = I32(alignof(Velocity))}

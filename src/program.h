@@ -217,6 +217,7 @@ typedef struct Expr {
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
+        struct { Token spelling; int64_t length; } text;
         struct {
             struct Expr *callee;
             Token spread;
