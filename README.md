@@ -10,7 +10,7 @@ These days I can ask an agent to write a file reader and tests for its edge case
 
 At is a statically typed systems language with explicit memory management. It takes its name from `@`, the operator that follows a pointer. Pointer types say who can write through an address, and a `?` on a call passes a checked exception back to the caller. The compiler translates At to C11, so you can build native executables and call the C libraries you already use.
 
-[at at a glance](#at-at-a-glance) · [Language manual](manual.md) · [Build instructions](manual.md#build-the-compiler) · [Editor setup](editors/vscode/README.md)
+[at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Language manual](manual.md) · [Build instructions](manual.md#build-the-compiler) · [Editor setup](editors/vscode/README.md)
 
 ## A first look
 
@@ -45,7 +45,150 @@ meson compile -C build
 
 The program prints `Target in reach`. To inspect the generated C, add `--emit-c` to the compiler command and open `build/reach.c`.
 
-## at at a glance
+## at, at a glance
+
+### Python-like expressions, native arithmetic
+
+> **Read the formula and see its types.** Indentation marks the body, and the last expression gives the result. At checks the signature at compile time and infers `blocks` as a signed 64-bit integer. On x86-64, GCC 14 at `-O2` compiled `manhattan` to the same eight instructions as the equivalent handwritten C.
+>
+> ```julia
+> function magnitude(n: I64) => I64:
+>     -n if n < 0 else n
+>
+> function manhattan(dx: I64, dy: I64) => I64:
+>     magnitude(dx) + magnitude(dy)
+>
+> blocks := manhattan(3, -4)  # 7
+> ```
+
+### Mutability you can see
+
+> **Each `~` grants a specific write.** `first` can only read. In `~I64~@`, the first `~` lets you change the integer, and the second lets you move the pointer. Drop either mark and the compiler rejects the corresponding write.
+>
+> ```julia
+> samples: ~I64[] := [25, 52, 65]
+> first: I64@ := samples
+> cursor: ~I64~@ := samples
+> cursor += 1      # Move to the second sample.
+> cursor@ = 53     # Update that sample. first still points to 25.
+> ```
+
+### Structs and free functions
+
+> **Move a point.** At leaves out classes, inheritance, and virtual methods. A struct holds the coordinates and a free function describes the move. At the call site, `&p` shows exactly whose coordinates can change.
+>
+> ```julia
+> struct Point:
+>     x: ~I64
+>     y: ~I64
+>
+> function translate(p: ~Point@, dx: I64, dy: I64):
+>     @p.x += dx
+>     @p.y += dy
+>
+> p: ~Point := {3, 4}
+> translate(&p, 1, 2)  # p now holds {4, 6}.
+> ```
+
+### Named functions, lambdas, and struct expansion
+
+> **Choose a distance function.** `function` introduces a named declaration. A JavaScript-style arrow builds a lambda inline. Either can fill the same statically checked function pointer. At leaves tuples out of the type system. To unpack a struct into arguments, write `..step` and its fields fill the parameters in declaration order.
+>
+> ```julia
+> struct Offset:
+>     dx: I64
+>     dy: I64
+>
+> type Metric = (I64, I64) => I64
+> function measure(step: Offset, metric: Metric) => I64:
+>     metric(..step)
+>
+> step := Offset{3, 4}
+> distance := measure(step, manhattan)              # 7
+> climb := measure(step, (_: I64, dy: I64) => dy)   # 4
+> ```
+
+### A predictable place for imports
+
+> **Open `main.at` to find the entry point and `index.at` to see what a directory exports.** The point demo’s geometry module gathers names from its files in one place. A caller can use the module name, give it a short alias, or import a single function directly.
+>
+> ```julia
+> # geometry/index.at
+> import point.Point
+> import distance.measure
+>
+> # main.at
+> import geometry as geo, geometry.measure
+> origin: geo.Point := {}
+> ```
+
+### Ranges that double as enumerations
+
+> **Use the same bounds for a loop or a set of names.** Like Python’s `range(0, 6, 2)`, `from 0 to 6 by 2` visits 0, 2, and 4. In a `range` declaration those numbers become ordinal keys. Here `Bridge` is 2 and `$Bridge` is the reading 52.
+>
+> ```julia
+> range Checkpoint from 0 to 6 by 2:
+>     Depot = 25
+>     Bridge = 52
+>     Hill = 65
+>
+> total: ~I64 := 0
+> for k from 0 to 6 by 2:
+>     total += Checkpoint[k]
+> ```
+
+> **Match every checkpoint.** A Rust-like `match` is an expression. Each arm supplies the function’s result. Add a checkpoint and the compiler points out that this match needs another arm.
+>
+> ```julia
+> function label(stop: Checkpoint) => U8@:
+>     match stop:
+>         Depot: "loading bay"
+>         Bridge: "river crossing"
+>         Hill: "hilltop"
+> ```
+
+### Exceptions at the call site
+
+> **Propagate with `?`, recover with `?:`.** Rust’s propagation operator will look familiar. In At it carries a thrown struct up the call chain. Putting the handler on a call takes the place of a `try`/`catch` block. Here one small function checks both ports, and the caller can recover from either failure in one place.
+>
+> ```julia
+> struct InvalidPort: number: I64
+>
+> function port(n: I64) => I64 throws InvalidPort:
+>     if n < 1 or n > 65535: throw InvalidPort{n}
+>     n
+>
+> function nextPort(n: I64) => I64:
+>     current := port(n)?
+>     port(current + 1)?
+>
+> chosen := nextPort(65535) ?:
+>     InvalidPort: 8080
+> ```
+
+> **A panic can be caught.** A bad port in a trusted configuration can signal a broken invariant. Like a Java runtime exception, an At panic can travel up to a handler. The `!` in the contract makes that path visible. Callers use `!` to propagate it or `!:` to recover.
+>
+> ```julia
+> function configuredPort(n: I64) => I64 throws InvalidPort!:
+>     port(n) ?:
+>         InvalidPort: (err: InvalidPort) => panic err
+>
+> fallback := configuredPort(0) !:
+>     InvalidPort: 8080
+> ```
+
+### A small compiler and a short build
+
+> **Build the whole point demo.** The compiler and package builder together occupy under 9,000 lines of C and headers. On x86-64 Linux with GCC 14, the first command took 85 milliseconds with a warm filesystem cache, including C compilation and linking (median of 11 builds).
+>
+> ```sh
+> ./build/at examples/point-demo/src/main.at --emit-c -o build/route
+> cc -std=c11 -O2 build/route.c -lm -o build/route-opt
+> ```
+>
+> At emits one C11 translation unit. The driver defaults to a debug build (`-O0`). In the optimized build above, GCC folds the point demo’s `shift` helper into its caller. You can give a small operation a name and let the C optimizer eliminate the call when it pays off.
+
+## more at
 
 The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it records three squared distances from the origin, packs them into one integer, then decodes them in reverse. [Run the point demo](examples/point-demo/README.md#run-it)
 
