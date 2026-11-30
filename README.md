@@ -2,7 +2,7 @@
 
 *writing C doesn't have to be painful*
 
-At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structs and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
+At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
 **Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
@@ -71,12 +71,12 @@ AT
 > cursor@ = 53     # Update that sample. first still points to 25.
 > ```
 
-### Structs and free functions
+### Structures and free functions
 
-> **Move a point.** At leaves out classes, inheritance, and virtual methods. A struct holds the coordinates and a free function describes the move. At the call site, `&p` shows exactly whose coordinates can change.
+> **Move a point.** At leaves out classes, inheritance, and virtual methods. A structure holds the coordinates and a free function describes the move. At the call site, `&p` shows exactly whose coordinates can change.
 >
 > ```julia
-> struct Point:
+> structure Point:
 >     x: ~I64
 >     y: ~I64
 >
@@ -88,12 +88,12 @@ AT
 > translate(&p, 1, 2)  # p now holds {4, 6}.
 > ```
 
-### Named functions, lambdas, and struct expansion
+### Named functions, lambdas, and structure expansion
 
-> **Choose a distance function.** `function` introduces a named declaration. A JavaScript-style arrow builds a lambda inline. Either can fill the same statically checked function pointer. At leaves tuples out of the type system. To unpack a struct into arguments, write `..step` and its fields fill the parameters in declaration order.
+> **Choose a distance function.** `function` introduces a named declaration. A JavaScript-style arrow builds a lambda inline. Either can fill the same statically checked function pointer. At leaves tuples out of the type system. To unpack a structure into arguments, write `..step` and its fields fill the parameters in declaration order.
 >
 > ```julia
-> struct Offset:
+> structure Offset:
 >     dx: I64
 >     dy: I64
 >
@@ -147,10 +147,10 @@ AT
 
 ### Exceptions at the call site
 
-> **Propagate with `?`, recover with `?:`.** Rust’s propagation operator will look familiar. In At it carries a thrown struct up the call chain. Putting the handler on a call takes the place of a `try`/`catch` block. Here one small function checks both ports, and the caller can recover from either failure in one place.
+> **Propagate with `?`, recover with `?:`.** Rust’s propagation operator will look familiar. In At it carries a thrown structure up the call chain. Putting the handler on a call takes the place of a `try`/`catch` block. Here one small function checks both ports, and the caller can recover from either failure in one place.
 >
 > ```julia
-> struct InvalidPort: number: I64
+> structure InvalidPort: number: I64
 >
 > function port(n: I64) => I64 throws InvalidPort:
 >     if n < 1 or n > 65535: throw InvalidPort{n}
@@ -209,14 +209,14 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > import distance.milesPerBlock, distance.Metric, distance.measure, distance.squaredLength, distance.distanceSquared
 > ```
 
-> **Structs.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
+> **Structures.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
 >
 > ```julia
-> struct Point:
+> structure Point:
 >     x: ~I64
 >     y: ~I64
 >
-> struct Offset: dx: ~I64; dy: ~I64
+> structure Offset: dx: ~I64; dy: ~I64
 > ```
 
 > **Bindings and copies.** `{}` starts the origin at `(0, 0)`. Named fields can appear in either order. `:=` declares a binding, and `~geo.Point` makes `position` writable. `start` keeps a copy at `(3, 4)` as `position` moves. [main.at](examples/point-demo/src/main.at#L27-L31)
@@ -267,10 +267,10 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Arrays, pointers, and loops</summary>
 
-> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inside the struct. [main.at](examples/point-demo/src/main.at#L16-L17)
+> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inside the structure. [main.at](examples/point-demo/src/main.at#L16-L17)
 >
 > ```julia
-> struct Route:
+> structure Route:
 >     legs: geo.Point@[2][2]
 > ```
 
@@ -440,10 +440,10 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Checked exceptions.** A struct carries the failing index. `throw` raises it, and the trailing `?` in `last` propagates it. At infers `last`’s exception contract from that call. `SampleReader` includes the same contract in its function type. [trace.at](examples/point-demo/src/trace.at#L13-L23)
+> **Checked exceptions.** A structure carries the failing index. `throw` raises it, and the trailing `?` in `last` propagates it. At infers `last`’s exception contract from that call. `SampleReader` includes the same contract in its function type. [trace.at](examples/point-demo/src/trace.at#L13-L23)
 >
 > ```julia
-> struct MissingSample:
+> structure MissingSample:
 >     index: I64
 >
 > type SampleReader = (Samples) => I64@ throws MissingSample
@@ -486,7 +486,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Memory, text, and C libraries</summary>
 
-> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the struct that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L60-L67)
+> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L60-L67)
 >
 > ```julia
 > function replay(code: I64, count: U32) => ~Samples@:
@@ -611,7 +611,7 @@ The array check applies when the compiler can work out the index. Runtime indice
 ```julia
 import stdio
 
-struct WriteFailed: byte: U8
+structure WriteFailed: byte: U8
 
 function writeByte(byte: U8) => CInt throws WriteFailed:
     result := stdio.putchar(byte)
@@ -654,5 +654,5 @@ Both `at` and `at-build` default to a debug build (`-O0 -g`) so you can step thr
 ## Explore At
 
 - Build a Unix-style filter that counts lines from standard input. [count-lines source](examples/count-lines/main.at)
-- Follow a route through structs, callbacks, and checked exceptions in the [point demo guide](examples/point-demo/README.md).
+- Follow a route through structures, callbacks, and checked exceptions in the [point demo guide](examples/point-demo/README.md).
 - Explore the decisions behind At’s pointers, ranges, and exception contracts. [Language design](DESIGN.md)

@@ -72,12 +72,12 @@ with TemporaryDirectory() as tmp:
         42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1
     """)
 
-    (root / "geometry.at").write_text("struct Point: x: I64\n")
+    (root / "geometry.at").write_text("structure Point: x: I64\n")
     check("""
         import geometry as geo
-        struct Packet: data: Sample | Bool
-        struct Sample: point: geo.Point
-        struct Arguments: s: Sample; n: Bool
+        structure Packet: data: Sample | Bool
+        structure Sample: point: geo.Point
+        structure Arguments: s: Sample; n: Bool
         function read(v: Sample | Bool | I64) => I64:
             match v:
                 Sample: (s) => s.point.x
@@ -97,7 +97,7 @@ with TemporaryDirectory() as tmp:
 
     check("""
         range Data: Place = 65
-        struct S: v: ~I64 | range | I64@
+        structure S: v: ~I64 | range | I64@
         function score(v: I64@ | I64 | range) => I64:
             match v:
                 I64: (n) => n
@@ -132,7 +132,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        struct Num: n: I64
+        structure Num: n: I64
         function read(x: Num | I64 | Bool) => I64:
             match x:
                 Num: (n) => n.n
@@ -193,7 +193,7 @@ with TemporaryDirectory() as tmp:
         42 if pair and load(v) == 42 and buffer[0] == 42 and classify(0) == 4 and empty(0)
     """)
     check("""
-        struct Box: value: I64
+        structure Box: value: I64
         function get(v: Box | Bool) => I64:
             match v:
                 Box: (b) => b.value
@@ -206,10 +206,10 @@ with TemporaryDirectory() as tmp:
         42 if get({42}) == 42 and n(f(true)) + n(f(false)) == 42
     """)
 
-    (root / "other.at").write_text("struct Point: x: I64\n")
+    (root / "other.at").write_text("structure Point: x: I64\n")
     check("""
         import geometry as a, other as b
-        struct Node: next: Node@ | Bool
+        structure Node: next: Node@ | Bool
         function sum(v: a.Point | b.Point) => I64:
             match v:
                 a.Point: (p) => p.x
@@ -249,7 +249,7 @@ with TemporaryDirectory() as tmp:
     """)
     # All ordinary arms contribute, including guarded arms. Cleanup runs once.
     check("""
-        struct Box: n: I64
+        structure Box: n: I64
         function choose(i: I64, calls: ~I64@):
             match i:
                 0: true
@@ -271,7 +271,7 @@ with TemporaryDirectory() as tmp:
     """)
     # Already-tagged inputs can have different C layouts and overlapping sets.
     check("""
-        struct Box: n: I64
+        structure Box: n: I64
         function choose(i: I64):
             a: Bool | I64 := 10
             b: Box | Bool := Box{22}
@@ -427,7 +427,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        struct Box: n: I64
+        structure Box: n: I64
         function matches(v: ~Box | Bool) => Bool:
             before := v is Box
             v = false
@@ -465,7 +465,7 @@ with TemporaryDirectory() as tmp:
         type Packet = Frame
         type Count = I64
         range Failure: Empty
-        struct Frame: value: Result
+        structure Frame: value: Result
         function encode(ok: Bool): 0 if ok else Empty
     """))
     check("""
@@ -481,8 +481,8 @@ with TemporaryDirectory() as tmp:
         value(packet.value) + value(x)
     """)
     check("""
-        struct Box: n: I64
-        struct Other: n: I64
+        structure Box: n: I64
+        structure Other: n: I64
         type Result = Count | Box
         type Full = Result | Bool
         type Count = I64
@@ -532,7 +532,7 @@ with TemporaryDirectory() as tmp:
     check("""
         type CellPtr = ~Cell@
         type Value = I64 | Bool
-        struct Cell: v: ~Value
+        structure Cell: v: ~Value
         function set(p: CellPtr, n: I64): @p.v = n
         function number(p: Value@) => I64:
             v := @p
@@ -544,7 +544,7 @@ with TemporaryDirectory() as tmp:
     """)
     check("""
         type List = Node
-        struct Node: next: List@; n: I64
+        structure Node: next: List@; n: I64
         first := List{0, 42}
         second := Node{&first, 0}
         @(second.next).n
@@ -586,8 +586,8 @@ with TemporaryDirectory() as tmp:
         ("type A = B@\ntype B = A", "cyclic type alias"),
         ("type Unused = Missing", "unknown type"),
         ("type A = I64\ntype A = Bool", "type alias name already in use"),
-        ("struct A: n: I64\ntype A = I64", "type alias name already in use"),
-        ("type A = I64\nstruct A: n: I64", "struct name already in use"),
+        ("structure A: n: I64\ntype A = I64", "type alias name already in use"),
+        ("type A = I64\nstructure A: n: I64", "structure name already in use"),
         ("type A = Bool\nfunction A(): 1", "function name conflicts"),
         ("type wire = Bool\nimport wire", "import name already in use"),
         ("type I64 = Bool", "type alias name already in use"),
@@ -596,7 +596,7 @@ with TemporaryDirectory() as tmp:
         ("v: Bool | U8 := 256", "outside U8 range"),
         ("type P = I64@\nfunction f(p: ~P): 0", "rebinding pointer parameters"),
         ("function f(v: ~I64~@@ | Bool): match v: Bool: 0", "missing coverage for '~I64~@@'"),
-        ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive struct has no finite"),
+        ("type Loop = Box | I64\nstructure Box: v: Loop", "recursive structure has no finite"),
         ("type AB = I64 | Bool\nfunction f(v: AB | U8): match v: AB: 0", "missing coverage"),
         ("type AB = I64 | Bool\nfunction f(v: U8@): v is AB", "cannot match the subject"),
         ("type AB = I64 | Bool\nfunction f(v: AB | U8): if v is AB: &v", "bind the narrowed variant"),
@@ -629,8 +629,8 @@ with TemporaryDirectory() as tmp:
         ("x: ~Bool | I64 := 1\nx += 2\n0", "compound assignment requires a numeric"),
         ("x: Bool | I64 := 1 if false", "requires an explicit else"),
         ("x := true if true else 2\nmatch x: Bool: 0", "missing coverage for 'I64'"),
-        ("struct S: v: S | I64", "recursive struct has no finite by-value layout"),
-        ("struct S: v: Bool | I64\ns: S := {}", "requires an explicit initializer"),
+        ("structure S: v: S | I64", "recursive structure has no finite by-value layout"),
+        ("structure S: v: Bool | I64\ns: S := {}", "requires an explicit initializer"),
         ("function bad() => I64@ | Bool:\n  n := 1\n  &n", "cannot return the address of a local"),
         ("function bad() => I64@ | Bool:\n  n := 5\n  x: Bool | I64@ := &n\n  x", "cannot return the address of a local"),
     ]:

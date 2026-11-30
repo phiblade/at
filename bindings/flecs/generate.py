@@ -34,7 +34,7 @@ SCALARS = {
     **{f'{sign}int{bits}_t': ('U' if sign else 'I') + str(bits)
        for sign in ('', 'u') for bits in (8, 16, 32, 64)},
 }
-KEYWORDS = set('function throw throws panic struct import if is match else while do for true false and or not as'.split())
+KEYWORDS = set('function throw throws panic structure import if is match else while do for true false and or not as'.split())
 
 
 class Unsupported(Exception):

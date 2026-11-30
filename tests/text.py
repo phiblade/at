@@ -75,7 +75,7 @@ with TemporaryDirectory() as temp:
 
     check(r'''
         type Letter = Rune
-        struct Label: first: ~Letter
+        structure Label: first: ~Letter
         function set(p: ~Rune@, r: Rune): p@ = r
         function tag(x: Rune | U8 | I64):
             match x:

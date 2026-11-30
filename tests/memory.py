@@ -25,7 +25,7 @@ with TemporaryDirectory() as temp:
             run = subprocess.run([root / "main"], cwd=root, timeout=5)
             assert run.returncode == expected, (source, run.returncode)
 
-    (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\ntype Number = I64\n")
+    (root / "geometry.at").write_text("structure Point: x: I64; y: ~I64\ntype Number = I64\n")
     check("""
         import geometry as g
         function make(): alloc(g.Point{x = 40, y = 1})
@@ -75,7 +75,7 @@ with TemporaryDirectory() as temp:
     """)
 
     check("""
-        struct Pair: marker: ~U8; value: ~I64
+        structure Pair: marker: ~U8; value: ~I64
         function grow(p: ~Pair@): realloc(p, 5)
         p: ~Pair@ := 0
         two := realloc(p, 2)
@@ -139,7 +139,7 @@ with TemporaryDirectory() as temp:
 
     check("""
         import geometry
-        struct Padded: marker: U8; value: I64
+        structure Padded: marker: U8; value: I64
         type Callback = (I64) => Bool
         function missing() => U8
         x: ~I64 := 0
@@ -230,6 +230,6 @@ with TemporaryDirectory() as temp:
         ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
         ("function f(): x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
         ("function f(): x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
-        ("struct S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
+        ("structure S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
     ]:
         check(source, error=message)

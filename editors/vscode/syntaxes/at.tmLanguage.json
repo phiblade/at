@@ -42,7 +42,7 @@
       }
     },
     {
-      "match": "\\b(struct)\\b(?:[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*))?",
+      "match": "\\b(structure)\\b(?:[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*))?",
       "captures": {
         "1": { "name": "storage.type.struct.at" },
         "2": { "name": "entity.name.type.struct.at" }

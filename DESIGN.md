@@ -35,7 +35,7 @@ afterward()
 
 Both work() and finish() belong to the inline if body. An inline block consumes the rest of its logical line. An inline lambda body also ends at the closing delimiter of its enclosing construct or at a comma that separates entries in its enclosing list.
 
-Newlines or semicolons separate struct and union member declarations. Struct initializers, arrays, parameter lists, argument lists, and import lists use commas and allow a trailing comma.
+Newlines or semicolons separate structure and union member declarations. Structure initializers, arrays, parameter lists, argument lists, and import lists use commas and allow a trailing comma.
 
 A comma-separated list can continue on the next line after a comma. A delimited list can also break just after its opening delimiter or just before its matching closing delimiter. Multiline arithmetic must be split into intermediate expressions, including inside grouping parentheses.
 
@@ -82,7 +82,7 @@ q is a separate, read-only pointer value to writable integer storage. Changing p
 
 A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
 
-Use library operations to copy into existing structs or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
+Use library operations to copy into existing structures or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
 ## Read permissions and write permissions
 
@@ -99,10 +99,10 @@ Storage is read-only by default. Write the pointee type first and append `@` to 
 
 Assignments and casts can preserve or drop permissions. A writable alias can still modify storage accessed through a read-only alias.
 
-A struct field write requires writable access to both the containing storage and the field.
+A structure field write requires writable access to both the containing storage and the field.
 
 ```text
-struct Point:
+structure Point:
 	x: ~F64
 	y: F64
 
@@ -114,7 +114,7 @@ point.y = 6.0  # Error.
 Read-only containing storage does not remove permissions from pointer targets:
 
 ```text
-struct Box: item: ~I64@
+structure Box: item: ~I64@
 
 number: ~I64 := 5
 box: Box := {&number}
@@ -182,7 +182,7 @@ else:
 	choice = 2
 ```
 
-Read-only struct fields can be initialized this way too. The object remains unreadable until its deferred initialization resolves.
+Read-only structure fields can be initialized this way too. The object remains unreadable until its deferred initialization resolves.
 
 ## Primitive types and literals
 
@@ -256,7 +256,7 @@ String `==` and `!=` compare pointer addresses. `text.compare(a, b)` compares un
 
 ## Arithmetic and evaluation
 
-`sizeof(...)` reports the byte size of a complete object type or expression as an `I64`. The compiler type-checks the operand without evaluating it. `sizeof(Point)` includes target struct padding and `sizeof(point)` uses the expression's own type. Fixed arrays retain their full inline size. The At constant evaluator folds target-independent sizes for array bounds. The C compiler supplies ABI-dependent sizes.
+`sizeof(...)` reports the byte size of a complete object type or expression as an `I64`. The compiler type-checks the operand without evaluating it. `sizeof(Point)` includes target structure padding and `sizeof(point)` uses the expression's own type. Fixed arrays retain their full inline size. The At constant evaluator folds target-independent sizes for array bounds. The C compiler supplies ABI-dependent sizes.
 
 Implicit numeric conversions must be lossless over the source type's range. Known literal values can be checked individually. Explicit numeric casts use `Type(value)` and evaluate the operand once. They accept fixed-width, native, and C ABI numeric types and their aliases. An ordinal supplies its integer value.
 
@@ -302,15 +302,15 @@ range Codes:
 
 A call encloses its arguments in parentheses. `f()` supplies zero arguments, and `f(value,)` supplies the same single argument as `f(value)`. In a standalone expression, `(value)` groups the expression.
 
-Function arguments match parameters in declaration order. An API that wants names at the call site can accept a struct, as in `openWindow({width = 640, height = 480})`. A binding can forward that struct to a positional C function with `..args` when its fields match the native parameters in declaration order.
+Function arguments match parameters in declaration order. An API that wants names at the call site can accept a structure, as in `openWindow({width = 640, height = 480})`. A binding can forward that structure to a positional C function with `..args` when its fields match the native parameters in declaration order.
 
-`foo(..g)` passes the fields of the struct `g` as the entire positional argument list. The struct expression is evaluated once. Each field supplies one argument in field declaration order, using the same arity and type checks as an ordinary positional call.
+`foo(..g)` passes the fields of the structure `g` as the entire positional argument list. The structure expression is evaluated once. Each field supplies one argument in field declaration order, using the same arity and type checks as an ordinary positional call.
 
 ```text
 function foo(a: I64, b: I64):
 	a + b
 
-struct Bar:
+structure Bar:
 	a: I64
 	b: I64
 
@@ -378,9 +378,9 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 Direct calls and calls through function pointers support checked exceptions and panics. Replacement-type handler shorthand is planned.
 
-An exception payload is an ordinary struct. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same struct can travel either way. Plain values as exception payloads are deferred.
+An exception payload is an ordinary structure. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same structure can travel either way. Plain values as exception payloads are deferred.
 
-A named function can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same struct can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
+A named function can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same structure can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
 
 When the clause is omitted, the compiler infers the failures that escape the body, including from call arguments, handlers, and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
@@ -400,7 +400,7 @@ type CachedReader = (I64) => I64 throws ReadError, BrokenCache!
 
 By convention, attach a propagation suffix to the call (`read()?`, `read()!`) and put a space before a handler block (`read() ?:`, `read() !:`).
 
-Handler arms match the payload's struct type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
+Handler arms match the payload's structure type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
 
 ```text
 file := openFile(path)?
@@ -465,17 +465,17 @@ An expected callable type can select an overloaded function. Otherwise taking an
 
 The availability of declaration defaults through callable values remains open.
 
-## Structs and untagged unions
+## Structures and untagged unions
 
-`struct` defines a type with C-compatible field order, alignment, and padding.
+`structure` defines a type with C-compatible field order, alignment, and padding.
 
 ```text
-struct Point:
+structure Point:
 	x: ~F64 = 0.0
 	y: ~F64 = 0.0
 ```
 
-Braces initialize a struct with a type inferred from context or written explicitly as in `Point{...}`. Entries are either all positional or all labeled. Labeled entries use `name = value` and match unique fields by name.
+Braces initialize a structure with a type inferred from context or written explicitly as in `Point{...}`. Entries are either all positional or all labeled. Labeled entries use `name = value` and match unique fields by name.
 
 ```text
 a: Point := {3.0, 4.0}
@@ -485,7 +485,7 @@ c: Point := {x = 3.0}
 
 A positional list supplies one slot per field in declaration order, with an empty slot requesting the field's default. A labeled list can omit fields. Omitted fields use declared defaults, otherwise zero initialization when valid. A type without a valid zero requires an explicit initializer or field default, including a permitted deferred initializer.
 
-Distinct struct declarations create distinct types. Explicit value conversion is allowed between structs with matching field names, regardless of declaration order. Corresponding types must match or permit lossless field conversions.
+Distinct structure declarations create distinct types. Explicit value conversion is allowed between structures with matching field names, regardless of declaration order. Corresponding types must match or permit lossless field conversions.
 
 ```text
 position := Position(velocity)
@@ -493,9 +493,9 @@ position := Position(velocity)
 
 This creates a new value by copying and converting fields. Narrowing must be explicit in individual field expressions.
 
-A pointer field stores an address. Copying the struct copies that address, and an omitted pointer field defaults to null (`0`) unless it has a declared default. Rebinding the field requires writable containing storage and `~` immediately before the pointer’s `@`. Writing through the pointer requires `~T@` and is independent of whether the field can be rebound.
+A pointer field stores an address. Copying the structure copies that address, and an omitted pointer field defaults to null (`0`) unless it has a declared default. Rebinding the field requires writable containing storage and `~` immediately before the pointer’s `@`. Writing through the pointer requires `~T@` and is independent of whether the field can be rebound.
 
-Only by-value fields contribute layout dependencies. A struct can point to itself or to a later or imported struct, including one that embeds it by value.
+Only by-value fields contribute layout dependencies. A structure can point to itself or to a later or imported structure, including one that embeds it by value.
 
 `union` defines an untagged union with C layout.
 
@@ -509,7 +509,7 @@ Members share storage. The programmer tracks which member can be read.
 
 ## Variants and type tests
 
-`A | B` is an anonymous, closed variant. Each value carries one active tag and its payload by value. Local bindings, parameters, function results, and struct fields accept variant annotations. A declaration can list more than two alternatives. Ordering is immaterial and a repeated type is an error.
+`A | B` is an anonymous, closed variant. Each value carries one active tag and its payload by value. Local bindings, parameters, function results, and structure fields accept variant annotations. A declaration can list more than two alternatives. Ordering is immaterial and a repeated type is an error.
 
 ```text
 range Status: Ok; Missing
@@ -531,7 +531,7 @@ In an `is` test or a `match` arm, a variant alias matches any of its alternative
 
 An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed range lookup has the same type as an explicit variant of its value types.
 
-The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a struct stores that struct inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
+The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
 
 A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal.
 
@@ -575,7 +575,7 @@ The compiler accepts signed integer literals in the header and integer, Boolean,
 result := 5 if condition else 10
 ```
 
-An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structs follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
+An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structures follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
 
 `match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, rune, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed range value narrows the input to a one-parameter lambda.
 
@@ -665,13 +665,13 @@ value := grid[1][2]
 
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
-The compiler supports positive-length arrays in locals and struct fields. A local annotation may omit the outer bound. An unannotated rectangular literal infers the whole shape. A field requires an explicit length for every dimension. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A struct copy includes its inline array storage. A call expecting `T@` can borrow a row of `T` directly, including a row in a struct field. By-value array parameters and array returns are deferred.
+The compiler supports positive-length arrays in locals and structure fields. A local annotation may omit the outer bound. An unannotated rectangular literal infers the whole shape. A field requires an explicit length for every dimension. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A structure copy includes its inline array storage. A call expecting `T@` can borrow a row of `T` directly, including a row in a structure field. By-value array parameters and array returns are deferred.
 
 ## Pointers and cursors
 
 In an expression, `@p` and `p@` designate the pointee. Prefix `@` binds before field access, indexing, and calls. Postfix `@` dereferences the result of the expression to its left. Use prefix dereference before a field selector. Thus `@slots[i]` groups as `(@slots)[i]`, and `slots[i]@` groups as `(slots[i])@`. Likewise, `@f(x)` dereferences the callee before the call, and `f(x)@` dereferences the result.
 
-Both forms allow reads through `T@` and updates through `~T@`. For example, `@p = value` and `p@ += amount` update the pointed-to storage and yield the stored value. For a struct pointer, `@p.field` selects a field of the pointee. For a struct with a pointer field, `row.field@` dereferences the address stored in the field.
+Both forms allow reads through `T@` and updates through `~T@`. For example, `@p = value` and `p@ += amount` update the pointed-to storage and yield the stored value. For a structure pointer, `@p.field` selects a field of the pointee. For a structure with a pointer field, `row.field@` dereferences the address stored in the field.
 
 Local annotations support all four combinations of pointer and pointee permissions. A local of type `T~@` or `~T~@` can take a new address with `=`. The assignment yields the pointer with the destination’s pointee permissions. A named array supplies its original storage when initializing or reassigning a pointer local. A computed array supplies read-only storage for the lifetime of its enclosing block.
 
@@ -749,7 +749,7 @@ free(origin)
 
 `alloc(T)` and `alloc(T, count)` take a compile-time type and allocate uninitialized storage. The count is an integer evaluated once. A nonpositive count, byte-size overflow, or allocator failure returns a null pointer. `alloc(value)` evaluates the value once before allocation and initializes one object on success. Bare type names in these operands resolve in lexical scope; a local value can shadow a type name.
 
-The result is a writable pointer to the object, except that ordinals retain read-only access. Constructing a struct initializes its read-only fields. Subsequent field writes follow ordinary field permissions. `free(p)` accepts an object pointer to the base of an allocation or the null pointer. It produces no value. Releasing a struct leaves separately allocated pointees under the caller's control.
+The result is a writable pointer to the object, except that ordinals retain read-only access. Constructing a structure initializes its read-only fields. Subsequent field writes follow ordinary field permissions. `free(p)` accepts an object pointer to the base of an allocation or the null pointer. It produces no value. Releasing a structure leaves separately allocated pointees under the caller's control.
 
 `realloc(p, count)` evaluates the pointer and integer element count once, in that order. The pointer must designate the base of a live allocation or be a typed null pointer. Its pointee must have a known size. The result has the same pointer type and access permissions. On success, the first `min(oldCount, count)` elements retain their contents, newly added storage is uninitialized, and all pointers into the old allocation become invalid even if the address stays the same. A typed null pointer starts a fresh allocation. A nonpositive count, byte-size overflow, or allocator failure returns `0` and preserves the old allocation. Use `free(p)` to release it.
 
@@ -769,7 +769,7 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-A directory's `index.at` defines its module. Its functions, structs, type aliases, and imports are public under their local names. For example, `import point.Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original struct. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
+A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point.Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
@@ -861,7 +861,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - C macros, native bit-fields, and projections of native array fields.
-- Explicit generic structs are deferred.
+- Explicit generic structures are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
@@ -873,7 +873,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
-- Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structs.
+- Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structures.
 - Array-by-value ABI lowering and temporary writable qualifiers need backend rules.
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
@@ -882,7 +882,7 @@ The current design omits named function arguments, early return, `break`, `conti
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structures with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and structure fields support indexing and iteration by value or by reference. Structure literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
 

@@ -90,7 +90,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 An explicit `=> Void` runs the entire body for its effects and can serve as a C callback. Handle any exceptions inside that body. Other functions return their final expression.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -140,7 +140,7 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 `alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
 
 ```text
-struct Point: x: I64; y: I64
+structure Point: x: I64; y: I64
 
 p := alloc(Point{x = 40, y = 2})
 answer := if p == 0: 1
@@ -165,7 +165,7 @@ free(data)
 
 `alignof(T)` gives the target C11 alignment of a complete type in bytes as an `I64`.
 
-`sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including struct padding, are resolved by the C backend.
+`sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including structure padding, are resolved by the C backend.
 
 ## Pass a function
 
@@ -196,10 +196,10 @@ The parameter and result types must match the signature exactly, including point
 
 ## Propagate or handle exceptions and panics
 
-Declare an ordinary struct for the payload. A named function can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
+Declare an ordinary structure for the payload. A named function can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
 
 ```text
-struct InvalidPort: value: I64
+structure InvalidPort: value: I64
 
 function port(n: I64) => I64 throws InvalidPort:
 	if n < 1 or n > 65535: throw InvalidPort{n}
@@ -222,7 +222,7 @@ portNumber := readWith(readPort, 70000) ?:
 	InvalidPort: 8080
 ```
 
-The same struct can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
+The same structure can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 
 ```text
 function configuredPort(n: I64) => I64 throws InvalidPort!:
@@ -388,7 +388,7 @@ This program exits with `42`. The loop visits elements in index order. Each iter
 
 Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
-Fixed-size arrays store their elements inline, including numbers, structs, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
+Fixed-size arrays store their elements inline, including numbers, structures, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
 
 ```text
 grid: ~I64[2][3] := [[1, 2, 3], [4, 5, 6]]
@@ -399,10 +399,10 @@ row[2]  # 42
 
 `I64[2][3]` stores two contiguous rows of three integers each, in C row-major order. Each index selects one dimension. A local annotation can omit the outer bound, as in `I64[][3]`. An unannotated rectangular literal infers all dimensions.
 
-Struct fields require an explicit length for every dimension. Copying a struct copies its array elements. When those elements are pointers, the copies still point to the same objects.
+Structure fields require an explicit length for every dimension. Copying a structure copies its array elements. When those elements are pointers, the copies still point to the same objects.
 
 ```text
-struct Pair:
+structure Pair:
 	values: ~I64[2]
 
 pair: ~Pair := {[20, 21]}
@@ -411,7 +411,7 @@ slots[1]@ += 1
 pair.values[0] + pair.values[1]  # 42
 ```
 
-`~I64@[2]` gives each pointer write access to its integer. To replace a pointer in the array, use `I64~@[2]` for read-only integers or `~I64~@[2]` for writable ones. Updating an inline field's elements also requires a writable struct and field.
+`~I64@[2]` gives each pointer write access to its integer. To replace a pointer in the array, use `I64~@[2]` for read-only integers or `~I64~@[2]` for writable ones. Updating an inline field's elements also requires a writable structure and field.
 
 To work on the elements in place, bind a pointer in the loop header.
 
@@ -422,7 +422,7 @@ for p: ~I64@ in values:
 values[0] + values[1]  # 42
 ```
 
-Each iteration binds `p` to the address of the current element. Use `T@` for read-only access, including to elements of a computed array. Use `~T@` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `@point.x += 1`.
+Each iteration binds `p` to the address of the current element. Use `T@` for read-only access, including to elements of a computed array. Use `~T@` with a writable array to modify elements. A structure field also needs its own `~` for a write such as `@point.x += 1`.
 
 ## Work with text
 
@@ -471,11 +471,11 @@ count  # 42
 
 `~I64@` keeps the pointer fixed and grants write access to its elements. Both `@p` and `p@` designate the first element. Write `@p = value` or `p@ += amount` to update it. A compound update evaluates the target and reads its old value before evaluating the right operand.
 
-`&count` takes the address of the caller's variable. You can also take the address of a value parameter, a struct field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
+`&count` takes the address of the caller's variable. You can also take the address of a value parameter, a structure field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
 
 `&` preserves permissions. If `count` is declared with `count := 41`, its address has type `I64@` and calling `bump(&count)` is a compile error. A reader accepting `I64@` can use either kind of address.
 
-Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. Use `@p.x` to read a field through a struct pointer and `&@p.x` to take the field’s address. If the pointer comes from a call, write `@(getPoint()).x`.
+Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. Use `@p.x` to read a field through a structure pointer and `&@p.x` to take the field’s address. If the pointer comes from a call, write `@(getPoint()).x`.
 
 ## Return a pointer
 
@@ -541,10 +541,10 @@ total  # 42
 
 `p + n`, `n + p`, and `p - n` move by elements and preserve pointee permissions. A reassignable pointer also accepts `+=` and `-=`. Subtracting two pointers to the same element type gives their signed distance as an `I64`. Both pointers must belong to the same array, including its one-past position. That position is valid as a loop boundary. Dereferencing requires a pointer to an element.
 
-## Use a struct by value
+## Use a structure by value
 
 ```text
-struct Size:
+structure Size:
 	width: I64
 	height: I64
 
@@ -559,7 +559,7 @@ area(makeSize(6, 7))
 
 This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields with a valid zero value. An ordinal field whose table excludes zero needs an explicit initializer. A write to an integer field requires `~` on the containing storage and the field.
 
-When a function takes separate parameters, `..` spreads a struct into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
+When a function takes separate parameters, `..` spreads a structure into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
 
 ```text
 function multiply(a: I64, b: I64) => I64: a * b
@@ -568,10 +568,10 @@ multiply(..makeSize(6, 7))
 
 `makeSize` runs once. Its `width` field supplies `a` and its `height` field supplies `b`.
 
-## Keep a pointer in a struct
+## Keep a pointer in a structure
 
 ```text
-struct Buffer:
+structure Buffer:
 	data: ~I64@
 	count: I64
 
@@ -581,7 +581,7 @@ buffer.data[buffer.count - 1] += 20
 values[0] + values[1]  # 42
 ```
 
-`buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable struct.
+`buffer.data` points into `values`. Copying the structure copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable structure.
 
 ## Import a file or directory module
 

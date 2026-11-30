@@ -13,7 +13,7 @@ range Failure from 1 to 3:
 	RouteMismatch
 	TraceMismatch
 
-struct Route:
+structure Route:
 	legs: geo.Point@[2][2]
 
 type ReadingPtr = I64@

@@ -85,8 +85,8 @@ with TemporaryDirectory() as temp:
         ("import geometry, geometry", "import name already in use"),
         ("function geometry(): 1\nimport geometry", "import name already in use"),
         ("import geometry\nfunction geometry(): 1", "function name conflicts with an import"),
-        ("import geometry\ngeometry := 5\ngeometry.x(2)", "field access requires a struct"),
-        ("import geometry as g\nfunction f(g: I64): g.x(2)", "field access requires a struct"),
+        ("import geometry\ngeometry := 5\ngeometry.x(2)", "field access requires a structure"),
+        ("import geometry as g\nfunction f(g: I64): g.x(2)", "field access requires a structure"),
         ("import lib.left\nleft.ten()", "unknown function in imported file"),
         ("import main as m", "cannot import the entry file"),
     ]:
@@ -116,7 +116,7 @@ with TemporaryDirectory() as temp:
     tools.mkdir()
     index = tools / "index.at"
     index.write_text("import shape as shapes, shape.Point as P, ops.answer as solve\n")
-    (tools / "shape.at").write_text("struct Point: x: I64\ntype Byte = U8\n")
+    (tools / "shape.at").write_text("structure Point: x: I64\ntype Byte = U8\n")
     (tools / "ops.at").write_text("import shape.Point\nfunction answer(p: Point): helper(p.x)\n"
                                   "function helper(x: I64): x + 1\n")
     entry.write_text("import tools as t, tools.solve as answer, tools.shapes.Byte as Byte\n"
@@ -271,7 +271,7 @@ with TemporaryDirectory() as temp:
     # has backing storage after its initializer's conditional arm exits.
     (pkg / "left.at").write_text(
         "type Number = I64 | Bool\nreader := () => item\nitem: Number := 40\n"
-        "struct View: data: I64@\n"
+        "structure View: data: I64@\n"
         "view := View{[2]} if true else View{[3]}\n"
         "function add(n: Number):\n  match n:\n    I64: (v) => v + view.data[0]\n    _: 0\n"
         "value := add(reader())\n")
@@ -279,7 +279,7 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([native]).returncode == 42
     (pkg / "left.at").write_text("slot: I64~@ := 0\nfunction escape(n: I64): slot = &n; 0\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
-    (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"
+    (pkg / "left.at").write_text("structure View: data: I64@\nvalue := if true:\n"
                                  "  local := 42\n  View{&local}\nelse:\n  View{0}\n")
     entry.write_text("import startup.left as state\nstate.value.data@\n")
     build(error="cannot store the address of a local or parameter in a module binding")

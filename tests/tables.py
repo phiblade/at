@@ -92,7 +92,7 @@ with TemporaryDirectory() as temp:
     compile_at("""
         range One: A; B
         range Two from 1 to 5: C; D
-        struct Record: key: One
+        structure Record: key: One
         function classify(key: ordinal):
             match key:
                 Two: (k) => Two[k] + 1
@@ -117,7 +117,7 @@ with TemporaryDirectory() as temp:
 
     compile_at("""
         range Named from 2 to 8 by 2: A; B
-        struct Record: key: Named; count: I64
+        structure Record: key: Named; count: I64
         function report(ok: Bool) => Named: A if ok else B
         r := Record{key = report(false)}
         42 if r.key == B and r.count == 0
@@ -151,13 +151,13 @@ with TemporaryDirectory() as temp:
         ("match A:\n  2: 42\n  _: 1", "subject's type"),
         ("match A + 0:\n  A: 42\n  _: 1", "subject's type"),
         ("key: Foo := 2", "expected type 'Foo'"),
-        ("struct S: k: Foo\ns: S := {}", "field 'k' requires an explicit initializer"),
-        ("struct S: k: Foo\nstruct T: s: S; v: I64\nt: T := {v = 1}", "field 's' requires"),
+        ("structure S: k: Foo\ns: S := {}", "field 'k' requires an explicit initializer"),
+        ("structure S: k: Foo\nstructure T: s: S; v: I64\nt: T := {v = 1}", "field 's' requires"),
         ("function f(ok: Bool) => Foo: A if ok", "requires an explicit else"),
         ("range B: Next", "range name already in use"),
         ("range Other: A", "range name already in use"),
         ("function A(): 0", "range name already in use"),
-        ("struct Foo: x: I64", "range name already in use"),
+        ("structure Foo: x: I64", "range name already in use"),
         ("import codes\nrange Other: Retry", "range name already in use"),
         ("$Nope", "unknown range member"),
     ]:

@@ -1,9 +1,9 @@
 import flecs
 
-struct Position:
+structure Position:
     x: ~CFloat
     y: ~CFloat
-struct Velocity:
+structure Velocity:
     x: CFloat
     y: CFloat
 

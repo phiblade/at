@@ -1,9 +1,9 @@
 # A coordinate write requires permission on both the Point and the field.
-struct Point:
+structure Point:
 	x: ~I64
 	y: ~I64
 
-struct Offset: dx: ~I64; dy: ~I64
+structure Offset: dx: ~I64; dy: ~I64
 
 function translate(point: ~Point@, step: Offset):
 	shift(&@point.x, step.dx)

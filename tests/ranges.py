@@ -28,7 +28,7 @@ with TemporaryDirectory() as temp:
             assert error in result.stderr, result.stderr
 
     build("""
-        struct Bounds: from: I64; to: I64; by: I64
+        structure Bounds: from: I64; to: I64; by: I64
         function sum(in: Bounds) => I64:
             total: ~I64 := 0
             for by from in.from to in.to by in.by: total += by
@@ -109,8 +109,8 @@ with TemporaryDirectory() as temp:
         ("for i from i to 3: i", "unknown name"),
         ("for i from 0 to 3: i\ni", "unknown name"),
         ("function f(): for i from 0 to 3: i", "function must end with an expression"),
-        ("struct S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
-        ("struct S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
-        ("struct S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
+        ("structure S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
+        ("structure S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
+        ("structure S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
     ]:
         build(source, error)

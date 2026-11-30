@@ -56,7 +56,7 @@ with TemporaryDirectory() as temp:
         42 if calls == 1 and grid[0][1] == 42 and grid[1][2] == 9
     """)
     check("""
-        struct Board: cells: ~U8[2][3]
+        structure Board: cells: ~U8[2][3]
         board: ~Board := {[[1, 2, 3], [4, 5, 6]]}
         copy := board
         board.cells[1][2] = 255
@@ -90,7 +90,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         type Byte = U8
-        struct Packet: marker: Byte
+        structure Packet: marker: Byte
         function highest() => Byte: 255
         function store(p: ~Byte@, b: Byte) => Byte: p@ = b
         low: Byte := 0
@@ -113,7 +113,7 @@ with TemporaryDirectory() as temp:
             b[0]
         second(true)
     """)
-    (root / "lib.at").write_text("struct Box: n: ~I64\n")
+    (root / "lib.at").write_text("structure Box: n: ~I64\n")
     check("""
         import lib as item
         boxes: ~item.Box[] := [{10}, {20}]
@@ -150,9 +150,9 @@ with TemporaryDirectory() as temp:
         ("a: ~I64[] := [1]; for p: ~I64@ in (a if true else a): 0", "requires writable storage"),
         ("a: ~I64[] := [1]; for p: I64@ in a: p@ = 0", "assignment requires writable storage"),
         ("a: ~I64[] := [1]; for p: ~I64@ in a: p = 0", "assignment requires writable storage"),
-        ("struct S: x: I64\na: ~S[] := [{1}]; for p: ~S@ in a: @p.x = 0", "requires writable storage"),
+        ("structure S: x: I64\na: ~S[] := [{1}]; for p: ~S@ in a: @p.x = 0", "requires writable storage"),
         ("a := [true]; for p: I64@ in a: 0", "expected pointer of type 'I64@'"),
-        ("import lib\nstruct Box: n: ~I64\na := [Box{1}]; for p: lib.Box@ in a: 0", "expected pointer"),
+        ("import lib\nstructure Box: n: ~I64\na := [Box{1}]; for p: lib.Box@ in a: 0", "expected pointer"),
         ("a := [1]; p: I64@ := a; for q: I64@ in p: 0", "reference iteration requires an array"),
         ("for p: I64@ from 0 to 2: 0", "reference iteration requires an array"),
         ("for p: I64~@ in [42]: 0", "binding mutability is not allowed"),
@@ -181,7 +181,7 @@ with TemporaryDirectory() as temp:
         total
     """)
     check("""
-        struct Box: n: ~I64
+        structure Box: n: ~I64
         function sum():
             total: ~I64 := 0
             for box in [makeBox(12), makeBox(30)]: total += box.n
@@ -243,7 +243,7 @@ with TemporaryDirectory() as temp:
         flags := [true]
         forward(flags)
     """)
-    (root / "lib.at").write_text("struct Box: n: ~I64\nfunction read(p: Box@): (@p).n\n")
+    (root / "lib.at").write_text("structure Box: n: ~I64\nfunction read(p: Box@): (@p).n\n")
     check("""
         import lib
         function second(boxes: lib.Box@): boxes[1].n
@@ -366,7 +366,7 @@ with TemporaryDirectory() as temp:
         42 if selected and calls == 1
     """)
     check("""
-        struct Pair: x: I64; y: ~I64
+        structure Pair: x: I64; y: ~I64
         function step(calls: ~I64@): calls[0] += 1; 1
         pairs: ~Pair[] := [{1, 10}, {2, 20}, {3, 12}]
         p: ~Pair~@ := pairs
@@ -407,7 +407,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         import lib
-        struct Outer: box: ~lib.Box
+        structure Outer: box: ~lib.Box
         function bump(p: ~I64@): p[0] += 1
         function update(p: ~Outer@): bump(&(@p).box.n)
         obj: ~Outer := {{41}}
@@ -425,7 +425,7 @@ with TemporaryDirectory() as temp:
     """)
     # A later call can now mutate a named operand or initializer through its address.
     check("""
-        struct Pair: a: I64; b: I64
+        structure Pair: a: I64; b: I64
         function set(p: ~I64@): p@ = 1
         function sum(a: I64, b: I64): a + b
         n: ~I64 := 41
@@ -498,7 +498,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         function relay(slot: I64@@) => I64@: slot@
-        struct Cursor: p: I64~@
+        structure Cursor: p: I64~@
         function redirect(slot: I64~@@, dest: I64@): @slot = dest
         a := 10
         b := 42
@@ -554,11 +554,11 @@ with TemporaryDirectory() as temp:
         fixed[0]@ + fixed[1]@
     """)
     check("""
-        struct Route: legs: ~Leg[1 + 1]
-        struct Leg: points: ~I64[2]; next: Route@[1]
+        structure Route: legs: ~Leg[1 + 1]
+        structure Leg: points: ~I64[2]; next: Route@[1]
         function second(route: ~Route@) => ~I64@: @route.legs[1].points
         function fill(values: ~I64@, n: I64): values[0] += n
-        struct Args: data: ~I64[2]; n: I64
+        structure Args: data: ~I64[2]; n: I64
         args: ~Args := {data = [1, 2], n = 19}
         fill(..args)
         route: ~Route := {}
@@ -569,7 +569,7 @@ with TemporaryDirectory() as temp:
         p[0] + p[1] + before.legs[1].points[0]
     """)
     check("""
-        struct Buffer: data: ~U8[3]
+        structure Buffer: data: ~U8[3]
         function make() => Buffer: {"AB"}
         function set(p: ~U8@, n: U8): p[1] = n
         function get(p: U8@): p[0]
@@ -582,7 +582,7 @@ with TemporaryDirectory() as temp:
     """)
     # Borrow the selected field before the next argument redirects the base.
     check("""
-        struct Row: data: ~I64[1]
+        structure Row: data: ~I64[1]
         function redirect(slot: ~Row~@@, other: ~Row@): slot@ = other; 21
         function put(data: ~I64@, n: I64): data[0] = n
         a: ~Row := {}; b: ~Row := {}
@@ -628,7 +628,7 @@ with TemporaryDirectory() as temp:
         ("n: ~I64 := 1; p := [&n]; q: I64@@ := p", "expected pointer"),
         ("p: I64[4]@ := 0", "pointers to whole arrays"),
         ("p: I64@ := 0; q: Bool@ := 0; p == q", "pointers to the same type"),
-        ("import lib\nstruct Box: n: ~I64\np: Box@ := 0; q: lib.Box@ := 0; p != q", "pointers to the same type"),
+        ("import lib\nstructure Box: n: ~I64\np: Box@ := 0; q: lib.Box@ := 0; p != q", "pointers to the same type"),
         ("p: Bool@ := 0; false == p", "literal 0"),
         ("p: I64@ := 0; p != 1", "literal 0"),
         ("p: I64@ := 0; zero := 0; zero == p", "literal 0"),
@@ -647,11 +647,11 @@ with TemporaryDirectory() as temp:
         ("function f(p: ~I64@): @p\nfunction g(n: I64): f(&n)", "requires writable storage"),
         ("function f(p: ~I64@): @p\na := [0]; f(&a[0])", "requires writable storage"),
         ("function f(p: ~I64@): @p\nfunction g(q: I64@): f(&q[0])", "requires writable storage"),
-        ("struct S: n: ~I64\ns := S{0}; p := &s.n; p@ = 1", "requires writable storage"),
-        ("struct S: n: I64\ns: ~S := {0}; p := &s.n; p@ = 1", "requires writable storage"),
+        ("structure S: n: ~I64\ns := S{0}; p := &s.n; p@ = 1", "requires writable storage"),
+        ("structure S: n: I64\ns: ~S := {0}; p := &s.n; p@ = 1", "requires writable storage"),
         ("a := [1]; p := &a[1]", "array index out of bounds"),
         ("x := 1; p := &(x + 1)", "address of a temporary"),
-        ("struct S: n: I64\nfunction make(): S{1}\np := &make().n", "address of a temporary"),
+        ("structure S: n: I64\nfunction make(): S{1}\np := &make().n", "address of a temporary"),
         ("p := &[1][0]", "address of a temporary"),
         ("a := [1]; p := &a", "pointers to whole arrays"),
         ("function f(p: ~I64@): p@ = 1\na := [0]; f(a)", "requires writable storage"),
@@ -671,10 +671,10 @@ with TemporaryDirectory() as temp:
         ("function f(p: ~Bool@): p[0] += 1", "expected type 'Bool'"),
         ("function f(p: ~I64@): @p\na: ~Bool[] := [true]; f(a)", "expected pointer of type '~I64@'"),
         ("function f(): 5@ = 1", "dereference requires a pointer"),
-        ("struct S: n: I64\nfunction f(p: ~S@): p[0].n = 2", "assignment requires writable storage"),
-        ("struct S: n: ~I64\nfunction f(p: ~S@): p@ = S{0}", "assignment requires a scalar target"),
+        ("structure S: n: I64\nfunction f(p: ~S@): p[0].n = 2", "assignment requires writable storage"),
+        ("structure S: n: ~I64\nfunction f(p: ~S@): p@ = S{0}", "assignment requires a scalar target"),
         ("function f(p: I64@): p[0] = 1", "assignment requires writable storage"),
-        ("struct Box: n: ~I64\nfunction f(p: Box@): p[0].n += 2", "assignment requires writable storage"),
+        ("structure Box: n: ~I64\nfunction f(p: Box@): p[0].n += 2", "assignment requires writable storage"),
         ("function f(p: I64@, q: I64@): p = q", "assignment requires writable storage"),
         ("function f(p: I64@): @p\na := [true]; f(a)", "pointer"),
         ("function f(p: I64@): @p\nf(42)", "pointer"),
@@ -687,12 +687,12 @@ with TemporaryDirectory() as temp:
         ("p: I64@ := 0; p -= 1; 0", "assignment requires writable storage"),
         ("function f(p: I64@): (p + 1)@ = 5", "requires writable storage"),
         ("function f(p: I64@, q: ~I64@): ((p if false else q) + 1)@ = 5", "requires writable storage"),
-        ("struct S: x: I64\nfunction f(p: I64@): p + S{1}", "expected type 'I64'"),
+        ("structure S: x: I64\nfunction f(p: I64@): p + S{1}", "expected type 'I64'"),
         ("function f(p: I64@): -p", "unexpected pointer value"),
         ("function f(): @42", "dereference requires a pointer"),
         ("for x in 5: 0", "'in' iteration requires an array"),
         ("for x in [42]: x = 1", "assignment requires writable storage"),
-        ("struct Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",
+        ("structure Box: n: ~I64\nb: ~Box[] := [{42}]\nfor x in b: x.n += 1",
          "assignment requires writable storage"),
         ("for x in [42]: x := 1", "duplicate local name"),
         ("for x in [42]: x\nx", "unknown name"),
@@ -716,11 +716,11 @@ with TemporaryDirectory() as temp:
         ("a := [[1, 2], [3, 4]]; a[2][0]", "array index out of bounds"),
         ("a := [[1, 2], [3, 4]]; a[1][2]", "array index out of bounds"),
         ("a := [[42]]; a[0][0] = 1", "assignment requires writable storage"),
-        ("struct S: m: I64[2][0]", "array length must be positive"),
-        ("struct S: m: I64[2][]", "array fields require an explicit length"),
+        ("structure S: m: I64[2][0]", "array length must be positive"),
+        ("structure S: m: I64[2][]", "array fields require an explicit length"),
         ("a: I64[2][] := [[1], [2]]", "inner array dimensions require an explicit length"),
         ("n: ~I64 := 2; a: I64[1][n] := [[0, 0]]", "array length must be a compile-time integer"),
-        ("range R from 1 to 2: One\nstruct S: m: R[1][2]\ns := S{}", "requires an explicit initializer"),
+        ("range R from 1 to 2: One\nstructure S: m: R[1][2]\ns := S{}", "requires an explicit initializer"),
         ("a := [[1]]; p: I64@ := a", "expected pointer"),
         ("function f() => I64@: a := [[1]]; a[0]", "local array storage"),
         ("a := [1, false]", "inferred array elements must have the same type"),
@@ -734,20 +734,20 @@ with TemporaryDirectory() as temp:
         ("b: U8 := true", "expected type 'U8'"),
         ("a: I64[] := 1", "expected an array"),
         ("a := 2; a[0]", "indexing requires an array"),
-        ("struct S: n: I64\na := [42]; a[S{0}]", "expected type 'I64'"),
+        ("structure S: n: I64\na := [42]; a[S{0}]", "expected type 'I64'"),
         ("function f(): [42]", "array return types"),
         ("function f(x: I64[1]): 42", "array parameters"),
         ("function f() => I64[1]: [42]", "array return types"),
-        ("struct S: x: I64[]", "array fields require an explicit length"),
-        ("struct S: x: I64[0]", "array length must be positive"),
-        ("function size(): 2\nstruct S: x: I64[size()]", "array length must be a compile-time integer"),
-        ("struct S: x: S[1]", "recursive struct has no finite by-value layout"),
-        ("struct S: x: I64[S{}.x[0]]", "recursive array field length"),
-        ("struct S: x: I64[2]\ns := S{[1]}", "array length does not match"),
-        ("struct S: x: I64[2]\ns: ~S := {}; s.x[0] = 1", "assignment requires writable storage"),
-        ("struct S: x: ~I64[2]\ns := S{}; s.x[0] = 1", "assignment requires writable storage"),
-        ("struct S: x: I64[2]\ns := S{}; s.x[2]", "array index out of bounds"),
-        ("struct S: x: I64[2]\nfunction bad(s: S) => I64@: s.x", "local array storage"),
-        ("range Code from 1 to 2: One\nstruct S: x: Code[1]\ns := S{}", "requires an explicit initializer"),
+        ("structure S: x: I64[]", "array fields require an explicit length"),
+        ("structure S: x: I64[0]", "array length must be positive"),
+        ("function size(): 2\nstructure S: x: I64[size()]", "array length must be a compile-time integer"),
+        ("structure S: x: S[1]", "recursive structure has no finite by-value layout"),
+        ("structure S: x: I64[S{}.x[0]]", "recursive array field length"),
+        ("structure S: x: I64[2]\ns := S{[1]}", "array length does not match"),
+        ("structure S: x: I64[2]\ns: ~S := {}; s.x[0] = 1", "assignment requires writable storage"),
+        ("structure S: x: ~I64[2]\ns := S{}; s.x[0] = 1", "assignment requires writable storage"),
+        ("structure S: x: I64[2]\ns := S{}; s.x[2]", "array index out of bounds"),
+        ("structure S: x: I64[2]\nfunction bad(s: S) => I64@: s.x", "local array storage"),
+        ("range Code from 1 to 2: One\nstructure S: x: Code[1]\ns := S{}", "requires an explicit initializer"),
     ]:
         check(source, error)

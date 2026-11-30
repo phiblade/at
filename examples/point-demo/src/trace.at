@@ -6,11 +6,11 @@ range EncodeError:
 
 type EncodeResult = I64 | EncodeError
 
-struct Samples:
+structure Samples:
 	data: I64@
 	count: U32
 
-struct MissingSample:
+structure MissingSample:
 	index: I64
 
 type SampleReader = (Samples) => I64@ throws MissingSample

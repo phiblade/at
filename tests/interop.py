@@ -269,9 +269,9 @@ with TemporaryDirectory() as tmp:
         ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
         ('function bad(x: Void): 0', 'Void requires a pointer or a function result'),
-        ('struct E: x: I64\nfunction bad() => Void: throw E{}', 'Void function cannot propagate exceptions'),
+        ('structure E: x: I64\nfunction bad() => Void: throw E{}', 'Void function cannot propagate exceptions'),
         ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
-        ('struct E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
+        ('structure E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
         ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
@@ -345,7 +345,7 @@ with TemporaryDirectory() as tmp:
         ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
         ('import cstdio.stdout as out\np := &out', 'address of a C header value'),
         ('import cstdio\nfunction bad(s: cstdio.FILE): 0', 'only be used through pointers'),
-        ('import cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
+        ('import cstdio\ntype S = cstdio.FILE\nstructure Box: s: S', 'only be used through pointers'),
         ('import cstdio\ntype F = () => cstdio.FILE', 'only be used through pointers'),
         ('import cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
         ('import cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
@@ -552,7 +552,7 @@ with TemporaryDirectory() as tmp:
         function maximum(): U64(-1)
         function widen(x: U16) => I32: x
         function consume(x: I32 | Bool) => I32: x + 1 if x is I32 else 0
-        struct Frame: sequence: U32; delta: I16
+        structure Frame: sequence: U32; delta: I16
         seq: ~U32 := 4294967295
         seq += 1
         frame := Frame{seq, -2}

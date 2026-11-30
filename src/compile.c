@@ -1228,23 +1228,23 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
     t->value_type = table_value_type(p, tags);
 }
 
-static Structure *struct_definition(Parser *p, ptrdiff_t top_indent, bool native)
+static Structure *structure_definition(Parser *p, ptrdiff_t top_indent, bool native)
 {
     take(p);
-    Token name = expect(p, TOK_NAME, "expected a struct name");
+    Token name = expect(p, TOK_NAME, "expected a structure name");
     if (builtin_type(name) || file_name_taken(p->file, name))
-        fail(p, name, "struct name already in use");
+        fail(p, name, "structure name already in use");
     Structure *s = &allocate(p)->structure;
     s->type.name = name;
     s->type.record = s;
     s->native = native;
     if (native && !has_header(p->file)) fail(p, name, "a native record requires a C header binding module");
     s->file = p->file;
-    expect(p, ':', "expected ':' after struct name");
+    expect(p, ':', "expected ':' after structure name");
     bool indented = accept(p, TOK_NEWLINE);
     newlines(p);
     if (p->token.kind == TOK_END || (indented && column(p->token) <= top_indent))
-        fail(p, p->token, "expected a struct field");
+        fail(p, p->token, "expected a structure field");
     ptrdiff_t indent = column(p->token);
     Member **tail = &s->fields;
     for (;;) {
@@ -1266,7 +1266,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent, bool native
         if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
             break;
         if (column(p->token) > indent)
-            fail(p, p->token, "unexpected indentation in struct");
+            fail(p, p->token, "unexpected indentation in structure");
     }
     return s;
 }
@@ -1663,7 +1663,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     if (find_import(p->file, name))
         fail(p, name, "function name conflicts with an import");
     if (find_structure(p->file, name))
-        fail(p, name, "function name conflicts with a struct");
+        fail(p, name, "function name conflicts with a structure");
     if (find_alias(p->file, name))
         fail(p, name, "function name conflicts with a type alias");
     if (find_global(p->file, name))
@@ -1905,7 +1905,7 @@ static void parse_file(Parser *p)
         Lexer peek = p->lexer;
         if (token_is(p->token, "type") && next_token(&peek).kind == TOK_NAME) {
             if (next_token(&peek).kind == ':') {
-                Structure *s = struct_definition(p, top_indent, true);
+                Structure *s = structure_definition(p, top_indent, true);
                 s->next = p->file->structures;
                 p->file->structures = s;
                 line_start = true;
@@ -1920,8 +1920,8 @@ static void parse_file(Parser *p)
             *tail = function_definition(p, top_indent);
             tail = &(*tail)->next;
             line_start = end_statement(p);
-        } else if (p->token.kind == TOK_STRUCT) {
-            Structure *s = struct_definition(p, top_indent, false);
+        } else if (p->token.kind == TOK_STRUCTURE) {
+            Structure *s = structure_definition(p, top_indent, false);
             s->next = p->file->structures;
             p->file->structures = s;
             line_start = true;
@@ -2053,7 +2053,7 @@ static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
     if ((!type->record && !type->custom_layout && !type->element) || type->complete)
         return tail;
     if (type->visiting)
-        fail(p, where, "recursive struct has no finite by-value layout");
+        fail(p, where, "recursive structure has no finite by-value layout");
     type->visiting = true;
     if (type->element) {
         tail = resolve_layout(p, type->element, where, tail);
@@ -2402,7 +2402,7 @@ static void check_declared_failures(Parser *p, FailureSpec *errors)
     for (FailureSpec *m = errors; m; m = m->next) {
         finish_storage_type(p, &m->type, STORAGE_TYPE);
         Type *type = m->type.resolved;
-        if (!type->record) fail(p, m->type.name, "throws requires a struct type");
+        if (!type->record) fail(p, m->type.name, "throws requires a structure type");
         for (FailureSpec *prev = errors; prev != m; prev = prev->next)
             if (prev->type.resolved == type && prev->panic == m->panic)
                 fail(p, m->type.name, "duplicate exception type");
@@ -2698,34 +2698,34 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
         for (Alternative *a = expr->expected->alternatives; a; a = a->next) {
             if (!a->type->record) continue;
             if (expr->type)
-                fail(p, expr->token, "name the struct when several variant alternatives are structs");
+                fail(p, expr->token, "name the structure when several variant alternatives are structures");
             expr->type = a->type;
         }
     }
     if (!expr->type || !expr->type->record)
-        fail(p, expr->token, "initializer needs a struct type");
+        fail(p, expr->token, "initializer needs a structure type");
     Expr *first = expr->construct.items;
     if (first && expr->type->record->native && !first->label.text)
         fail(p, first->token, "use field labels to initialize a native record");
     Member *field = expr->type->record->fields;
     for (Expr *item = first; item; item = item->next_argument) {
         if ((item->label.text != NULL) != (first->label.text != NULL))
-            fail(p, item->token, "cannot mix positional and labeled struct fields");
+            fail(p, item->token, "cannot mix positional and labeled structure fields");
         if (item->label.text) {
             for (Expr *prev = first; prev != item; prev = prev->next_argument)
                 if (same_name(prev->label, item->label))
                     fail(p, item->label, "duplicate field initializer");
             field = find_member(expr->type->record->fields, item->label);
             if (!field)
-                fail(p, item->label, "unknown struct field");
+                fail(p, item->label, "unknown structure field");
         }
         if (!field)
-            fail(p, item->token, "too many struct initializers");
+            fail(p, item->token, "too many structure initializers");
         resolve(p, scope, item, field_type(p, expr->type->record, field));
         field = field->next;
     }
     if (first && !first->label.text && field)
-        fail(p, expr->token, "too few struct initializers");
+        fail(p, expr->token, "too few structure initializers");
 }
 
 /* Required fields are known once all by-value layouts have been checked. */
@@ -2890,11 +2890,11 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
         Expr *label = arm->labels;
         arm->outer_local_id = p->next_local_id;
         if (arm->guard || (label && (label->kind != TYPE_PATTERN || label->next_argument)))
-            fail(p, arm->token, "expected one exception struct type or '_' per handler");
+            fail(p, arm->token, "expected one exception structure type or '_' per handler");
         if (label) {
             resolve_storage_type(p, &label->pattern);
             arm->input_type = label->pattern.resolved;
-            if (!arm->input_type->record) fail(p, arm->token, "exception handlers require a struct type");
+            if (!arm->input_type->record) fail(p, arm->token, "exception handlers require a structure type");
             for (MatchArm *old = handlers->arms; old != arm; old = old->next)
                 if (old->input_type == arm->input_type) fail(p, arm->token, "duplicate exception handler");
         }
@@ -3078,7 +3078,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expected && !element && !expected->alternatives) {
             element = expected->pointee;
             if (!element)
-                fail(p, expr->token, "expected a scalar or struct value, got an array literal");
+                fail(p, expr->token, "expected a scalar or structure value, got an array literal");
             if (element == &void_type) element = NULL; /* Infer the array before erasing its element type. */
         }
         for (Expr *item = first; item; item = item->next_argument)
@@ -3552,10 +3552,10 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = type->element;
     } else if (expr->kind == FIELD) {
         if (!type->record)
-            fail(p, expr->token, "field access requires a struct");
+            fail(p, expr->token, "field access requires a structure");
         Member *field = find_member(type->record->fields, expr->token);
         if (!field)
-            fail(p, expr->token, "unknown struct field");
+            fail(p, expr->token, "unknown structure field");
         expr->writable = expr->operands.left->writable && field->writable;
         type = field_type(p, type->record, field);
     }
@@ -3891,7 +3891,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         return;
     }
     if (found->element)
-        fail(p, where, "expected a scalar or struct value, got an array");
+        fail(p, where, "expected a scalar or structure value, got an array");
     if (found->call_result && wanted->call_result) {
         if (found->call_result == wanted->call_result && same_parameters(found->parameters, wanted->parameters))
             fail(p, where, "incompatible function signature (throws contracts differ)");
@@ -3900,7 +3900,7 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     Token actual = found->name;
     Token expected = wanted->name;
     if (same_name(actual, expected))
-        fail(p, where, "expected type and actual type come from different struct declarations");
+        fail(p, where, "expected type and actual type come from different structure declarations");
     char message[256];
     snprintf(message, sizeof message, "expected type '%.*s', got '%.*s'",
              (int)(expected.length < 100 ? expected.length : 100), expected.text,
@@ -4078,13 +4078,13 @@ static void check_spread(Parser *p, Expr *call)
     Token where = call->call.spread;
     Expr *source = call->call.arguments;
     if (!source->type->record)
-        fail(p, where, "argument spread requires a struct");
+        fail(p, where, "argument spread requires a structure");
     call->call.spread_source = source;
     Expr **tail = &call->call.arguments;
     Member *param = call_parameters(call);
     for (Member *field = source->type->record->fields; field; field = field->next) {
         if (!param)
-            fail(p, where, "too many arguments from struct spread");
+            fail(p, where, "too many arguments from structure spread");
         Expr *arg = *tail = node(p, FIELD, where);
         arg->operands.left = source;
         arg->type = field->type.resolved;
@@ -4096,7 +4096,7 @@ static void check_spread(Parser *p, Expr *call)
         param = param->next;
     }
     if (param)
-        fail(p, where, "too few arguments from struct spread");
+        fail(p, where, "too few arguments from structure spread");
 }
 
 static bool carries_pointer(const Type *type)
@@ -4577,7 +4577,7 @@ static bool observe_failure_site(Parser *p, Expr *expr)
     if (source->pending_type_test) return false;
     if (raised) {
         Type *error = source->type;
-        if (!error->record) fail(p, expr->token, "exception requires a struct payload");
+        if (!error->record) fail(p, expr->token, "exception requires a structure payload");
         if (!expr->unevaluated) {
             record_failure(p, expr->raised.scope, error, expr->token.kind == TOK_PANIC, expr->token);
             register_exception(p, error);

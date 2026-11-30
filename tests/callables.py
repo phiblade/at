@@ -24,7 +24,7 @@ with TemporaryDirectory() as tmp:
         assert subprocess.run([root / 'run'], timeout=5).returncode == 42, source
 
     (root / 'ops.at').write_text(dedent("""
-        struct Offset: dx: I64; dy: I64
+        structure Offset: dx: I64; dy: I64
         type Step = (I64) => I64
         function increment(x: I64): x + 1
         function twice(f: Step, x: I64): f(f(x))
@@ -146,11 +146,11 @@ with TemporaryDirectory() as tmp:
         make()(40)
     """)
 
-    # A forward-inferred callee supplies the type of a bare struct literal.
+    # A forward-inferred callee supplies the type of a bare structure literal.
     check("""
         type Factory = () => Reader
         type Reader = (Point) => I64
-        struct Point: x: I64
+        structure Point: x: I64
         function use():
             f := choose()
             f({40})
@@ -182,9 +182,9 @@ with TemporaryDirectory() as tmp:
     """)
 
     # A computed callee runs once, before either argument. Its forwarded
-    # callback accepts an unnamed struct initializer and a scalar in order.
+    # callback accepts an unnamed structure initializer and a scalar in order.
     check("""
-        struct Box: n: I64
+        structure Box: n: I64
         function bump(p: ~I64@): p[0] += 1
         function select(p: ~I64@):
             bump(p)
@@ -196,11 +196,11 @@ with TemporaryDirectory() as tmp:
     """)
 
     # The indirect exception ABI adds the result pointer after all spread
-    # fields. A handler supplies the same struct result on failure.
+    # fields. A handler supplies the same structure result on failure.
     check("""
         type Combine = (I64, I64) => Pair throws Empty
-        struct Empty: count: I64
-        struct Pair: x: I64; y: I64
+        structure Empty: count: I64
+        structure Pair: x: I64; y: I64
         function combine(x: I64, y: I64) => Pair:
             if x == 0: throw Empty{y}
             {x, y}
@@ -212,10 +212,10 @@ with TemporaryDirectory() as tmp:
         a.x + b.y
     """)
 
-    # A callback signature can mention the struct that stores it by value.
+    # A callback signature can mention the structure that stores it by value.
     check("""
         type Visit = (Item) => I64
-        struct Item: n: I64; visitor: Visit
+        structure Item: n: I64; visitor: Visit
         function read(item: Item): item.n
         item := Item{42, read}
         item.visitor(item)
@@ -225,7 +225,7 @@ with TemporaryDirectory() as tmp:
         type Fold = (Result, I64) => Result
         type Result = I64 | Bool
         type Higher = (Fold) => Fold
-        struct Args: result: Result; extra: I64
+        structure Args: result: Result; extra: I64
         function identity(op: Fold): op
         function add(v: Result, n: I64) => Result: v + n if v is I64 else false
         select: Higher := identity
