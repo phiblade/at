@@ -181,7 +181,7 @@ AT
 >
 > ```sh
 > ./build/at examples/point-demo/src/main.at --emit-c -o build/route
-> cc -std=c11 -O2 build/route.c -lm -o build/route-opt
+> ./build/at --release examples/point-demo/src/main.at -o build/route-opt
 > ```
 >
 > At emits one C11 translation unit. The driver defaults to a debug build (`-O0`). In the optimized build above, GCC folds the point demo’s `shift` helper into its caller. You can give a small operation a name and let the C optimizer eliminate the call when it pays off.
@@ -640,17 +640,16 @@ At reserves a static pool for exception payloads. Throwing takes one slot, propa
 
 If a throw or panic exhausts the pool, the program reports its source location and stops. A program that needs no exception storage gets no pool. Set `--exception-slots 0` to make that a build requirement, including for imported code. `at-build` accepts the same flag.
 
-### Choose a debug, speed, or size build
+### Build for debugging or release
 
-The At driver builds with `-O0 -g` by default. For an optimized binary, use `--emit-c` and pass the optimization level to your C compiler. From the repository root, these commands build the same line counter three ways.
+Both `at` and `at-build` default to a debug build (`-O0 -g`) so you can step through your program. Use `--release` for an optimized executable (`-O2 -g0`). From the repository root, build the same line counter both ways.
 
 ```sh
-./build/at examples/count-lines/main.at --emit-c -o build/lines
-cc -std=c11 -O2 build/lines.c -o build/lines-fast
-cc -std=c11 -Os build/lines.c -o build/lines-small
+./build/at --debug examples/count-lines/main.at --emit-c -o build/lines
+./build/at --release examples/count-lines/main.at -o build/lines-fast
 ```
 
-`build/lines.c` is yours to inspect. Its `#line` directives carry the original At filenames and line numbers into C compiler diagnostics. Set `CC=clang` to select Clang for the At driver, or pass `--link-object path/to/library.a` to link an existing native library. If an At build fails, the last successful executable stays in place.
+`--emit-c` works with either profile. Open `build/lines.c` to inspect the code or compile it with `cc -std=c11 -Os build/lines.c -o build/lines-small` to optimize for size. Its `#line` directives carry the original At filenames and line numbers into C compiler diagnostics. Set `CC=clang` to select Clang for the At driver, or pass `--link-object path/to/library.a` to link an existing native library. If an At build fails, the last successful executable stays in place.
 
 ## Explore At
 

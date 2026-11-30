@@ -13,6 +13,8 @@ endif
 
 test('driver help', at, args: ['--help'])
 python = find_program('python3')
+profiles = files('tests/profiles.py')
+test('standalone build profiles', python, args: [profiles, at, 'main'])
 test('standalone compilation', python,
      args: [files('tests/standalone.py'), at])
 test('direct file imports', python, args: [files('tests/imports.py'), at])
@@ -35,6 +37,7 @@ test('count lines', python,
      args: [files('tests/count_lines.py'), at, files('examples/count-lines/main.at')])
 
 if yaml.found()
+    test('package build profiles', python, args: [profiles, at_build, 'bin/main'])
     test('local package builds', python,
          args: [files('tests/packages.py'), at_build, meson.current_source_dir() / 'examples/point-demo'])
 endif

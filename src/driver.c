@@ -65,20 +65,32 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool run_cc(const char *source, const char *output, NativeInputs native, bool libm)
+static bool run_cc(const char *source, const char *output, NativeInputs native, BuildProfile profile, bool libm)
 {
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
-    char *base[] = {(char *)cc, "-std=c11", "-O0", "-g"};
+    char *base[] = {(char *)cc, "-std=c11"};
+    char *profile_flags[] = {profile == PROFILE_RELEASE ? "-O2" : "-O0",
+                             profile == PROFILE_RELEASE ? "-g0" : "-g"};
     size_t n = sizeof base / sizeof base[0];
-    char **args = calloc(n + native.cflags.count + 3 + native.objects.count + native.libs.count + libm + 1,
+    size_t flag_count = sizeof profile_flags / sizeof profile_flags[0];
+    char **args = calloc(n + flag_count + native.cflags.count + 3 + native.objects.count + native.libs.count + libm + 1,
                          sizeof *args);
     if (!args) {
         perror("at: allocating C compiler arguments");
         return false;
     }
     memcpy(args, base, sizeof base);
+    /* Keep the original pkg-config precedence unless the caller selects a profile. */
+    if (profile == PROFILE_DEFAULT) {
+        memcpy(args + n, profile_flags, sizeof profile_flags);
+        n += flag_count;
+    }
     for (size_t i = 0; i < native.cflags.count; ++i) args[n++] = native.cflags.items[i];
+    if (profile != PROFILE_DEFAULT) {
+        memcpy(args + n, profile_flags, sizeof profile_flags);
+        n += flag_count;
+    }
     args[n++] = "-o";
     args[n++] = (char *)output;
     args[n++] = (char *)source;
@@ -130,7 +142,7 @@ static bool publish(const char *from, const char *to)
     return false;
 }
 
-bool parse_exception_slots(const char *arg, size_t *slots)
+static bool parse_exception_slots(const char *arg, size_t *slots)
 {
     size_t value = 0;
     if (!*arg) return false;
@@ -144,16 +156,39 @@ bool parse_exception_slots(const char *arg, size_t *slots)
     return true;
 }
 
-bool build_program(const char *input, const char *output, bool emit_c, NativeInputs native,
-                   const char *const *import_dirs, const AtPackage *package, size_t exception_slots)
+OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions *options)
 {
-    Compilation *unit = at_compile(input, import_dirs, package, exception_slots);
+    const char *arg = argv[*index];
+    if (strcmp(arg, "--exception-slots") == 0) {
+        (*index)++;
+        if (*index >= argc || !parse_exception_slots(argv[*index], &options->exception_slots)) {
+            fputs("--exception-slots requires a nonnegative integer\n", stderr);
+            return OPTION_INVALID;
+        }
+        return OPTION_PARSED;
+    }
+    BuildProfile profile;
+    if (strcmp(arg, "--debug") == 0) profile = PROFILE_DEBUG;
+    else if (strcmp(arg, "--release") == 0) profile = PROFILE_RELEASE;
+    else return OPTION_UNKNOWN;
+    if (options->profile != PROFILE_DEFAULT && options->profile != profile) {
+        fputs("--debug and --release cannot be used together\n", stderr);
+        return OPTION_INVALID;
+    }
+    options->profile = profile;
+    return OPTION_PARSED;
+}
+
+bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
+                   const char *const *import_dirs, const AtPackage *package)
+{
+    Compilation *unit = at_compile(input, import_dirs, package, options.exception_slots);
     if (!unit)
         return false;
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
-    char *saved_c = emit_c ? with_suffix(output, ".c") : NULL;
-    if (!output_allowed(output, unit, native.objects) || (emit_c && !output_allowed(saved_c, unit, native.objects)))
+    char *saved_c = options.emit_c ? with_suffix(output, ".c") : NULL;
+    if (!output_allowed(output, unit, native.objects) || (saved_c && !output_allowed(saved_c, unit, native.objects)))
         goto done;
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
@@ -184,9 +219,9 @@ bool build_program(const char *input, const char *output, bool emit_c, NativeInp
         perror(c_file);
         goto done;
     }
-    if (!translated || !run_cc(c_file, binary, native, libm))
+    if (!translated || !run_cc(c_file, binary, native, options.profile, libm))
         goto done;
-    if (emit_c && !publish(c_file, saved_c))
+    if (saved_c && !publish(c_file, saved_c))
         goto done;
     success = publish(binary, output);
 done:

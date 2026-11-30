@@ -852,9 +852,9 @@ For a standalone program, `at` compiles `./main.at` into the executable `./main`
 
 For a local package, `at-build` compiles its entry point into `bin/main` under the package directory. The separate executable uses LibYAML and shares the C11 compiler driver with `at`. Whether to combine the two commands remains open.
 
-Debug builds enable debug symbols and disable optimization. Release builds enable optimization. Both profiles use the same indexing rules and omit lifetime tracking.
+Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Both profiles use the same indexing rules and omit lifetime tracking.
 
-`assert(condition)` runs in debug builds. Release builds omit the assertion and evaluation of its condition.
+The proposed `assert(condition)` would run in debug builds. Release builds would omit the assertion and evaluation of its condition.
 
 Unused locals and imports produce warnings, not build failures by default. Ordinary unused function results are allowed. Explicit _ := expression discard syntax is tentative.
 
@@ -885,3 +885,15 @@ The current design omits early return, `break`, `continue`, `defer`, increment a
 The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structs with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and struct fields support indexing and iteration by value or by reference. Struct literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
+
+### Shipping tasks
+
+- [x] Build and run the same At program in debug and release profiles through both drivers, including a package with an exception-slot budget.
+- [ ] Select static SDL3 linkage in a package build and link the SDK’s required platform dependencies. Run a headless window test and verify the executable has no SDL3 shared-library dependency.
+- [ ] Ship an SDL3 starter that opens a window, moves a sprite with the keyboard, and quits cleanly. Exercise an At-defined C `void` callback with Flecs.
+- [ ] Package a relocatable compiler and its bundled libraries. Choose a version and license, then build a program importing `stdio` on a clean machine after moving the installation.
+- [ ] Package the game for one desktop target. Launch the archive on a second machine, load an asset, save progress, and reload it from a different working directory.
+- [ ] Make a bad tile index diagnosable in a development build. Document a sanitizer run and a debugger stop at the original `.at` line.
+- [ ] Load a variable-sized level into a growable buffer, print a fractional frame time, and run a collision test without opening a window. Use that example to settle the buffer, formatting, and test helpers a game needs.
+- [ ] Try labeled arguments on a real game API such as `openWindow(width = 640, height = 480)`. Check unknown and duplicate labels.
+- [ ] Prove a freestanding build separately. Emit a linkable object with a public kernel entry point, supply startup code and a linker script, then boot it in QEMU and print from At over serial.

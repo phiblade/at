@@ -294,12 +294,21 @@ static PackageFlags query_flags(char **command, char *mode)
 
 int main(int argc, char **argv)
 {
-    size_t exception_slots = DEFAULT_EXCEPTION_SLOTS;
-    if (argc != 1 && !(argc == 3 && strcmp(argv[1], "--exception-slots") == 0 &&
-                       parse_exception_slots(argv[2], &exception_slots))) {
-        bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
-        fputs("Usage: at-build [--exception-slots N]\nBuild the local at.yml project into bin/main.\n", help ? stdout : stderr);
-        return help ? EXIT_SUCCESS : EXIT_FAILURE;
+    static const char usage[] = "Usage: at-build [--debug | --release] [--exception-slots N]\n"
+                                "Build the local at.yml project into bin/main.\n"
+                                "--debug builds with -O0 -g (default). --release builds with -O2 -g0.\n";
+    if (argc == 2 && strcmp(argv[1], "--help") == 0) {
+        fputs(usage, stdout);
+        return EXIT_SUCCESS;
+    }
+    BuildOptions options = {.exception_slots = DEFAULT_EXCEPTION_SLOTS};
+    for (int i = 1; i < argc; ++i) {
+        OptionResult parsed = parse_build_option(argc, argv, &i, &options);
+        if (parsed == OPTION_INVALID) return EXIT_FAILURE;
+        if (parsed == OPTION_UNKNOWN) {
+            fputs(usage, stderr);
+            return EXIT_FAILURE;
+        }
     }
     Projects projects = {.tail = &projects.first};
     Project *app = project_at(&projects, directory_path("at.yml", ".", "."));
@@ -314,7 +323,7 @@ int main(int argc, char **argv)
     char *entry = join(app->source, "main.at");
     if (mkdir("bin", 0777) < 0 && errno != EEXIST) error("bin", 0, "%s", strerror(errno));
     NativeInputs native = {.cflags = cflags.args, .libs = libs.args};
-    bool ok = build_program(entry, "bin/main", false, native, (const char *[]){NULL}, &app->package, exception_slots);
+    bool ok = build_program(entry, "bin/main", options, native, (const char *[]){NULL}, &app->package);
     free(cflags.args.items);
     free(cflags.text);
     free(libs.args.items);

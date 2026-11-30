@@ -50,6 +50,8 @@ echo $?    # 25
 
 `at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
+`at` and `at-build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `at --release -o hello` for a standalone executable or `at-build --release` for a package’s `bin/main`.
+
 ## Build a local package
 
 Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use

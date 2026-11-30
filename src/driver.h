@@ -16,8 +16,17 @@ typedef struct {
 bool run_tool(char *const args[], FILE *output);
 
 enum { DEFAULT_EXCEPTION_SLOTS = 1024 };
-bool parse_exception_slots(const char *arg, size_t *slots);
-bool build_program(const char *input, const char *output, bool emit_c, NativeInputs native,
-                   const char *const *import_dirs, const AtPackage *package, size_t exception_slots);
+
+typedef enum { PROFILE_DEFAULT, PROFILE_DEBUG, PROFILE_RELEASE } BuildProfile;
+typedef struct {
+    BuildProfile profile;
+    size_t exception_slots;
+    bool emit_c;
+} BuildOptions;
+
+typedef enum { OPTION_UNKNOWN, OPTION_PARSED, OPTION_INVALID } OptionResult;
+OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions *options);
+bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
+                   const char *const *import_dirs, const AtPackage *package);
 
 #endif
