@@ -578,40 +578,73 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 
 ## compiler
 
-**Call a helper before its definition.** This `main.at` exits with `12`. The compiler infers both return types and evaluates the arguments to `pair` once each, from left to right. The first call to `next` returns 1 and the second returns 2. The generated C preserves that order.
+### See what broke when you change a type
 
-```julia
-sequence: ~I64 := 0
-pair(next(&sequence), next(&sequence))
-
-function pair(a: I64, b: I64): 10 * a + b
-function next(n: ~I64@): @n += 1
-```
-
-**Catch an off-by-one before running.** At follows a read-only binding and folds its arithmetic when checking a fixed array index. Here the diagnostic points to the use of `last` and gives both the computed index and the array length. An index supplied at runtime follows C’s unchecked indexing rules.
-
-```julia
-samples := [25, 52, 65]
-last := 1 + 2
-samples[last]
-```
+Say you add `Paused` to a range that used to contain only `Ready` and `Done`. A C `switch` can legally omit the new case. When an At `match` lists the original two, the compiler names the missing case and points to the expression you need to update.
 
 ```text
-main.at:3:9: error: array index out of bounds (index 3, length 3)
-samples[last]
-        ^
+main.at:7:5: error: match does not cover 'Paused'
+    match state:
+    ^
 ```
 
-**Keep the last working executable.** The driver builds in a temporary directory beside the output. If type checking, C compilation, or linking fails, the previous executable is still there to run.
+An ordinary At build also catches these mistakes. C compilers can warn about them, but C11 doesn’t require them to stop the build.
 
-**Inspect what ships.** From the repository root, build the line counter and keep its generated C. The `--exception-slots 0` flag makes the build fail if the program needs storage for a throw or panic.
+| What you wrote | What At reports |
+| --- | --- |
+| `volume: U8 := 256` | `integer literal outside U8 range (0 to 255)` |
+| `samples[last]` for a three-element array with `last := 1 + 2` | `array index out of bounds (index 3, length 3)` |
+| `&reading` as a function’s result when `reading` is a local | `cannot return the address of a local` |
+
+The array check applies when the compiler can work out the index. Runtime indices still use C’s unchecked indexing rules.
+
+### Make a C failure visible to every caller
+
+`stdio.putchar` reports failure with C’s `EOF` sentinel. Check it once in an At wrapper and every caller gets a checked exception carrying the byte that failed. The Rust-style `?` shows exactly where that failure can escape.
+
+```julia
+import stdio
+
+struct WriteFailed: byte: U8
+
+function writeByte(byte: U8) => CInt throws WriteFailed:
+    result := stdio.putchar(byte)
+    if result == stdio.EOF: throw WriteFailed{byte}
+    result
+
+writeByte(b"A")?
+0
+```
+
+Drop the `?` and the diagnostic points to the call. Use `?:` there if the caller can recover.
+
+```text
+main.at:10:1: error: checked call requires '?' or '?:', or use '!' to allow panics
+writeByte(b"A")
+^
+```
+
+### Put a memory budget on exceptions
+
+At reserves a static pool for exception payloads. Throwing takes one slot, propagating through ten calls still uses that same slot, and handling the failure releases it. The default is 1,024 slots. For a small target, you can give the whole program four.
 
 ```sh
-./build/at examples/count-lines/main.at --emit-c --exception-slots 0 -o build/count-lines
-printf 'one\ntwo\n' | ./build/count-lines  # prints 2
+./build/at examples/point-demo/src/main.at --exception-slots 4 -o build/route
 ```
 
-Open `build/count-lines.c` to see how the loop translates. Its `#line` directives map C compiler diagnostics back to the original `.at` files, and static assertions check the bundled `stdio` bindings against the platform’s C header.
+If a throw or panic exhausts the pool, the program reports its source location and stops. A program that needs no exception storage gets no pool. Set `--exception-slots 0` to make that a build requirement, including for imported code. `at-build` accepts the same flag.
+
+### Choose a debug, speed, or size build
+
+The At driver builds with `-O0 -g` by default. For an optimized binary, use `--emit-c` and pass the optimization level to your C compiler. From the repository root, these commands build the same line counter three ways.
+
+```sh
+./build/at examples/count-lines/main.at --emit-c -o build/lines
+cc -std=c11 -O2 build/lines.c -o build/lines-fast
+cc -std=c11 -Os build/lines.c -o build/lines-small
+```
+
+`build/lines.c` is yours to inspect. Its `#line` directives carry the original At filenames and line numbers into C compiler diagnostics. Set `CC=clang` to select Clang for the At driver, or pass `--link-object path/to/library.a` to link an existing native library. If an At build fails, the last successful executable stays in place.
 
 ## Explore At
 
