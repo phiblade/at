@@ -10,7 +10,7 @@ These days I can ask an agent to write a file reader and tests for its edge case
 
 At is a statically typed systems language with explicit memory management. It takes its name from `@`, the operator that follows a pointer. Pointer types say who can write through an address, and a `?` on a call passes a checked exception back to the caller. The compiler translates At to C11, so you can build native executables and call the C libraries you already use.
 
-[Installing At](#installing-at) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[Installing At](#installing-at) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
 ## installing at
 
@@ -575,6 +575,43 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > ```
 
 </details>
+
+## compiler
+
+**Call a helper before its definition.** This `main.at` exits with `12`. The compiler infers both return types and evaluates the arguments to `pair` once each, from left to right. The first call to `next` returns 1 and the second returns 2. The generated C preserves that order.
+
+```julia
+sequence: ~I64 := 0
+pair(next(&sequence), next(&sequence))
+
+function pair(a: I64, b: I64): 10 * a + b
+function next(n: ~I64@): @n += 1
+```
+
+**Catch an off-by-one before running.** At follows a read-only binding and folds its arithmetic when checking a fixed array index. Here the diagnostic points to the use of `last` and gives both the computed index and the array length. An index supplied at runtime follows C’s unchecked indexing rules.
+
+```julia
+samples := [25, 52, 65]
+last := 1 + 2
+samples[last]
+```
+
+```text
+main.at:3:9: error: array index out of bounds (index 3, length 3)
+samples[last]
+        ^
+```
+
+**Keep the last working executable.** The driver builds in a temporary directory beside the output. If type checking, C compilation, or linking fails, the previous executable is still there to run.
+
+**Inspect what ships.** From the repository root, build the line counter and keep its generated C. The `--exception-slots 0` flag makes the build fail if the program needs storage for a throw or panic.
+
+```sh
+./build/at examples/count-lines/main.at --emit-c --exception-slots 0 -o build/count-lines
+printf 'one\ntwo\n' | ./build/count-lines  # prints 2
+```
+
+Open `build/count-lines.c` to see how the loop translates. Its `#line` directives map C compiler diagnostics back to the original `.at` files, and static assertions check the bundled `stdio` bindings against the platform’s C header.
 
 ## Explore At
 
