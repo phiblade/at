@@ -159,6 +159,7 @@ struct Structure {
     Type type;
     SourceFile *file;
     Member *fields;
+    bool native; /* The C header supplies the layout and field names. */
     bool needs_initializer;
     Structure *next;
 };
@@ -166,7 +167,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, HEADER_VALUE } ExprKind;
+               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -412,6 +413,7 @@ struct SourceFile {
     ino_t directory_inode;
     size_t id;
     CHeader c_header;
+    Token native_header;
     bool barrel;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Structure *structures;
@@ -426,6 +428,11 @@ struct SourceFile {
     bool initializes; /* This module or a dependency runs startup code. */
     SourceFile *next;
 };
+
+static inline bool has_header(const SourceFile *file)
+{
+    return file->c_header || file->native_header.text;
+}
 
 typedef struct {
     SourceFile *files; /* The entry file is first. */

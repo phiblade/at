@@ -86,6 +86,8 @@ The binding's `.at` files declare the functions. When a game depends on the bind
 
 ## Function and expression basics
 
+An explicit `=> Void` runs the entire body for its effects and can serve as a C callback. Handle any exceptions inside that body. Other functions return their final expression.
+
 The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
@@ -158,6 +160,8 @@ if data != 0:
 		data[1] = data[0] + 1
 free(data)
 ```
+
+`alignof(T)` gives the target C11 alignment of a complete type in bytes as an `I64`.
 
 `sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including struct padding, are resolved by the C backend.
 
@@ -617,6 +621,18 @@ function abs(value: CInt) => CInt
 ```
 
 A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio.fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+
+A third-party binding can start its `.at` file with a header declaration. The build finds the header through the native compiler's include paths, including flags supplied by the package's `pkg-config` dependency.
+
+```text
+header "device/device.h"
+type Device
+type Packet:
+    reading: ~CInt
+function read_packet(device: ~Device@, packet: ~Packet@) => CInt
+```
+
+`type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
 
 Use the C header name for an import. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `at.yml`.
 

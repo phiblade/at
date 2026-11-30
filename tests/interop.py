@@ -26,6 +26,57 @@ with TemporaryDirectory() as tmp:
         result = subprocess.run([root / 'main'], cwd=root, input=stdin, capture_output=True, timeout=5)
         assert (result.returncode, result.stdout, result.stderr) == (expected, stdout, stderr), result
 
+    # Bind a native record whose first field is intentionally hidden.
+    (root / 'sdk').mkdir()
+    (root / 'sdk/device.h').write_text("""
+        #include <stddef.h>
+        typedef struct Device Device;
+        typedef struct { double hidden; int reading; } Packet;
+        typedef void (*Visit)(Packet *);
+        static inline void dispatch(Visit visit, Packet *packet) { visit(packet); }
+        static inline size_t packet_alignment(void) { return _Alignof(Packet); }
+        static inline size_t packet_size(void) { return sizeof(Packet); }
+        static inline int cleared(const Packet *packet) { return packet->hidden == 0; }
+    """)
+    (root / 'device.at').write_text(dedent("""
+        header "sdk/device.h"
+        type Device
+        type Packet:
+            reading: ~CInt
+        type Visit = (~Packet@) => Void
+        function dispatch(visit: Visit, packet: ~Packet@) => Void
+        function packet_alignment() => CSize
+        function packet_size() => CSize
+        function cleared(packet: Packet@) => CInt
+    """).lstrip())
+    old_include = os.environ.get('CPATH')
+    os.environ['CPATH'] = str(root) + (os.pathsep + old_include if old_include else '')
+    try:
+        build("""
+            import device
+            function increment(p: ~device.Packet@) => Void:
+                for i from 0 to 2: @p.reading += 1
+            packet: ~device.Packet := {reading = 39}
+            device.dispatch(increment, &packet)
+            device.dispatch((p: ~device.Packet@): Void => @p.reading += 1, &packet)
+            ok := device.packet_alignment() == CSize(alignof(device.Packet)) and device.packet_size() == CSize(sizeof(device.Packet))
+            packet.reading if ok and device.cleared(&packet)
+        """)
+        run()
+        build('import device\np: device.Packet := {3}\n0', error='use field labels')
+        build('import device\nalignof(device.Device)', error='complete object type')
+        build('x := 3\nalignof(x)', error='alignof requires a type')
+        build('header "broken>name.h"\n0', error='expected a native header name')
+        (root / 'wrong.at').write_text('header "sdk/device.h"\ntype Packet: reading: CFloat\n')
+        build('import wrong\n0', error='incompatible native field reading')
+        (root / 'wrong.at').write_text('header "sdk/device.h"\nfunction packet_size() => CDouble\n')
+        build('import wrong\n0', error='incompatible C binding for packet_size')
+    finally:
+        if old_include is None:
+            del os.environ['CPATH']
+        else:
+            os.environ['CPATH'] = old_include
+
     build("""
         import cstdlib
         type Unary = (Int) => Int
@@ -217,9 +268,9 @@ with TemporaryDirectory() as tmp:
         ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
-        ('function bad(x: Void): 0', 'Void requires a pointer or a C function result'),
-        ('function bad() => Void: 0', 'Void requires a pointer or a C function result'),
-        ('function bad() => Void | I64', 'Void requires a pointer or a C function result'),
+        ('function bad(x: Void): 0', 'Void requires a pointer or a function result'),
+        ('struct E: x: I64\nfunction bad() => Void: throw E{}', 'Void function cannot propagate exceptions'),
+        ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
         ('struct E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
         ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),

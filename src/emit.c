@@ -48,7 +48,7 @@ static void emit_type(FILE *out, const Type *type)
     } else if (type->element) {
         fprintf(out, "struct at_array_%zu", type->array_id);
     } else if (type->record) {
-        fprintf(out, "struct at_s%zu_", type->record->file->id);
+        if (!type->record->native) fprintf(out, "struct at_s%zu_", type->record->file->id);
         name(out, "", type->name);
     } else if (is_table(type)) {
         fputs("struct at_table", out);
@@ -246,8 +246,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         return;
     }
     switch (expr->kind) {
-    case SIZE_OF:
-        fputs("((int64_t)sizeof(", out);
+    case SIZE_OF: case ALIGN_OF:
+        fputs(expr->kind == ALIGN_OF ? "((int64_t)_Alignof(" : "((int64_t)sizeof(", out);
         emit_type(out, size_operand(expr));
         fputs("))", out);
         break;
@@ -367,7 +367,7 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case FIELD:
         emit_expr(out, expr->operands.left);
-        name(out, ".at_field_", expr->token);
+        name(out, expr->operands.left->type->record->native ? "." : ".at_field_", expr->token);
         break;
     case ITER_ELEMENT:
     case INDEX:
@@ -418,7 +418,7 @@ static void emit_expr(FILE *out, const Expr *expr)
             fputc('0', out);
         for (Expr *item = expr->construct.items; item; item = item->next_argument) {
             if (item->label.text) {
-                name(out, ".at_field_", item->label);
+                name(out, expr->type->record->native ? "." : ".at_field_", item->label);
                 fputs(" = ", out);
             }
             emit_value(out, item);
@@ -1238,6 +1238,11 @@ static void emit_function(FILE *out, Function *f, bool exceptions) {
     signature(out, f);
     fputs("\n{\n", out);
     Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions};
+    if (f->result.resolved == &void_type) {
+        emit_statements(&w, &f->body, false);
+        fputs("}\n", out);
+        return;
+    }
     Expr *result = emit_statements(&w, &f->body, true);
     emit_inputs(&w, result);
     if (result->kind != RAISE) {
@@ -1302,6 +1307,7 @@ static void emit_callable_types(FILE *out, const Program *program)
     /* A signature may mention an incomplete aggregate, including a struct
        that stores this very callback. Its tag must have file scope in C. */
     for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
+        if (layout->record && layout->record->native) continue;
         emit_type(out, layout);
         fputs(";\n", out);
     }
@@ -1481,6 +1487,10 @@ void emit_program(FILE *out, Program *program) {
         program->c_headers[C_STDLIB] = true;
     if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
         program->c_headers[C_STDIO] = program->c_headers[C_STDLIB] = true;
+    for (SourceFile *file = program->files; file; file = file->next) {
+        Token h = file->native_header;
+        if (h.text) fprintf(out, "#include <%.*s>\n", (int)(h.length - 2), h.text + 1);
+    }
     for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
         if (program->c_headers[i]) fprintf(out, "#include <%s>\n", c_bindings[i].header);
     if (program->uses_alloc || program->uses_realloc)
@@ -1536,6 +1546,24 @@ void emit_program(FILE *out, Program *program) {
         Structure *s = layout->record;
         source_file(out, s->file->path);
         fprintf(out, "#line %zu\n", s->type.name.line);
+        if (s->native) {
+            for (Member *m = s->fields; m; m = m->next) {
+                fprintf(out, "#line %zu\n_Static_assert(_Generic(&((", m->name.line);
+                emit_type(out, &s->type);
+                name(out, " *)0)->", m->name);
+                fputs(", ", out);
+                emit_type(out, m->type.resolved);
+                fputs(" *: 1", out);
+                if (!m->writable) {
+                    fputs(", ", out);
+                    emit_type(out, m->type.resolved);
+                    fputs(" const *: 1", out);
+                }
+                name(out, ", default: 0), \"incompatible native field ", m->name);
+                fputs("\");\n", out);
+            }
+            continue;
+        }
         emit_type(out, &s->type);
         fputs(" {\n", out);
         for (Member *m = s->fields; m; m = m->next) {
@@ -1560,7 +1588,7 @@ void emit_program(FILE *out, Program *program) {
     /* Check header declarations before an At prototype can introduce the name. */
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
-        if (file->c_header) {
+        if (has_header(file)) {
             for (Statement *s = file->header_values.first; s; s = s->next) {
                 fprintf(out, "#line %zu\n_Static_assert(_Generic((", s->name.line);
                 name(out, "", s->name);
@@ -1588,7 +1616,7 @@ void emit_program(FILE *out, Program *program) {
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
-        if (file->c_header) continue;
+        if (has_header(file)) continue;
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
             if (!is_external(f)) continue;

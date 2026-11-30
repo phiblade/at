@@ -247,7 +247,7 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
 static void include_child(Parser *p, Expr *parent, const Expr *child)
 {
     /* A lambda's body contributes nesting, but its effects occur only on a call. */
-    if (parent->kind != FUNCTION_REF && parent->kind != SIZE_OF) {
+    if (parent->kind != FUNCTION_REF && parent->kind != SIZE_OF && parent->kind != ALIGN_OF) {
         parent->contains_assignment |= child->contains_assignment;
         parent->contains_call |= child->contains_call;
     }
@@ -490,7 +490,7 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
     take(p); /* '(' */
     newlines(p);
     bool outer = p->type_operand;
-    p->type_operand = kind == ALLOCATE || kind == SIZE_OF;
+    p->type_operand = kind == ALLOCATE || kind == SIZE_OF || kind == ALIGN_OF;
     expr->memory.operand = parse_context_expression(p, depth + 1, false);
     p->type_operand = outer;
     include_child(p, expr, expr->memory.operand);
@@ -570,6 +570,7 @@ static Expr *primary(Parser *p, unsigned depth)
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
             if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
+            if (token_is(t, "alignof")) return memory_expression(p, ALIGN_OF, t, depth);
             if (token_is(t, "sizeof")) return memory_expression(p, SIZE_OF, t, depth);
         }
         Lexer peek = p->lexer;
@@ -990,7 +991,7 @@ static void parse_binding(Parser *p, Body *body, unsigned depth)
     if (accept(p, ':')) {
         s->type = parse_storage_type(p, &s->writable);
         s->dimensions = parse_dimensions(p, depth, false);
-        if (body == &p->file->bindings && p->file->c_header && ends_declaration(p->token)) {
+        if (body == &p->file->bindings && has_header(p->file) && ends_declaration(p->token)) {
             if (s->writable || s->dimensions)
                 fail(p, s->name, "a C header value requires a read-only binding of non-array type");
             s->header_value = true;
@@ -1227,7 +1228,7 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
     t->value_type = table_value_type(p, tags);
 }
 
-static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
+static Structure *struct_definition(Parser *p, ptrdiff_t top_indent, bool native)
 {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a struct name");
@@ -1236,6 +1237,8 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
     Structure *s = &allocate(p)->structure;
     s->type.name = name;
     s->type.record = s;
+    s->native = native;
+    if (native && !has_header(p->file)) fail(p, name, "a native record requires a C header binding module");
     s->file = p->file;
     expect(p, ':', "expected ':' after struct name");
     bool indented = accept(p, TOK_NEWLINE);
@@ -1253,6 +1256,7 @@ static Structure *struct_definition(Parser *p, ptrdiff_t top_indent)
         m->name = field;
         m->type = parse_storage_type(p, &m->writable);
         m->dimensions = parse_dimensions(p, 0, true);
+        if (native && m->dimensions) fail(p, field, "native array fields cannot be bound by value");
         if (p->token.kind == '=')
             fail(p, p->token, "declared field defaults are not supported yet");
         *tail = m;
@@ -1847,7 +1851,7 @@ static void alias_definition(Parser *p)
     alias->next = p->file->aliases;
     p->file->aliases = alias;
     if (ends_declaration(p->token)) {
-        if (!p->file->c_header)
+        if (!has_header(p->file))
             fail(p, name, "an opaque native type requires a C header binding module");
         alias->resolved = &allocate(p)->type;
         alias->resolved->name = name;
@@ -1882,14 +1886,33 @@ static void parse_file(Parser *p)
     newlines(p);
     ptrdiff_t top_indent = column(p->token);
     bool line_start = true;
+    Lexer first = p->lexer;
+    if (token_is(p->token, "header") && next_token(&first).kind == TOK_TEXT) {
+        take(p);
+        Token header = take(p);
+        /* Restrict the spelling to a literal include name in the generated C. */
+        const char *allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./+-";
+        if (p->file->c_header || header.length <= 2 ||
+            strspn(header.text + 1, allowed) != header.length - 2)
+            fail(p, header, "expected a native header name such as 'SDL3/SDL.h'");
+        p->file->native_header = header;
+        line_start = end_statement(p);
+    }
     Function **tail = &p->file->functions;
     while (p->token.kind != TOK_END) {
         if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
         Lexer peek = p->lexer;
         if (token_is(p->token, "type") && next_token(&peek).kind == TOK_NAME) {
-            alias_definition(p);
-            line_start = end_statement(p);
+            if (next_token(&peek).kind == ':') {
+                Structure *s = struct_definition(p, top_indent, true);
+                s->next = p->file->structures;
+                p->file->structures = s;
+                line_start = true;
+            } else {
+                alias_definition(p);
+                line_start = end_statement(p);
+            }
         } else if (token_is(p->token, "range") && next_token(&peek).kind == TOK_NAME) {
             range_definition(p, top_indent);
             line_start = true;
@@ -1898,7 +1921,7 @@ static void parse_file(Parser *p)
             tail = &(*tail)->next;
             line_start = end_statement(p);
         } else if (p->token.kind == TOK_STRUCT) {
-            Structure *s = struct_definition(p, top_indent);
+            Structure *s = struct_definition(p, top_indent, false);
             s->next = p->file->structures;
             p->file->structures = s;
             line_start = true;
@@ -2299,7 +2322,7 @@ static void add_declared_alternative(Parser *p, Alternative **list, Type *type, 
     add_alternative(p, list, type);
 }
 
-typedef enum { STORAGE_TYPE, PLAIN_ALIAS, C_RESULT } TypeUse;
+typedef enum { STORAGE_TYPE, PLAIN_ALIAS, FUNCTION_RESULT } TypeUse;
 
 static void finish_storage_type(Parser *p, TypeRef *type, TypeUse use)
 {
@@ -2312,8 +2335,8 @@ static void finish_storage_type(Parser *p, TypeRef *type, TypeUse use)
         if (opaque_type(part->resolved) && (use != PLAIN_ALIAS || type->next)) {
             if (part->resolved != &void_type)
                 fail(p, part->name, "opaque types can only be used through pointers");
-            if (use != C_RESULT || type->next)
-                fail(p, part->name, "Void requires a pointer or a C function result");
+            if (use != FUNCTION_RESULT || type->next)
+                fail(p, part->name, "Void requires a pointer or a function result");
         }
         if (!type->next) continue;
         if (part->resolved->alternatives) {
@@ -2440,7 +2463,7 @@ static void resolve_alias(Parser *p, TypeAlias *root)
                 }
             }
         } else {
-            TypeUse use = a->callable ? C_RESULT : PLAIN_ALIAS;
+            TypeUse use = a->callable ? FUNCTION_RESULT : PLAIN_ALIAS;
             finish_storage_type(p, &a->target, use);
             if (a->target.resolved == &void_type && a->errors)
                 fail(p, a->target.name, "a Void C callable cannot declare throws");
@@ -2682,6 +2705,8 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
     if (!expr->type || !expr->type->record)
         fail(p, expr->token, "initializer needs a struct type");
     Expr *first = expr->construct.items;
+    if (first && expr->type->record->native && !first->label.text)
+        fail(p, first->token, "use field labels to initialize a native record");
     Member *field = expr->type->record->fields;
     for (Expr *item = first; item; item = item->next_argument) {
         if ((item->label.text != NULL) != (first->label.text != NULL))
@@ -2947,15 +2972,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         p->init = p->unit->program.initializers ? &f->init : NULL;
         FailureScope *outer_failures = p->failures;
         p->failures = failure_scope(p, f, NULL);
-        resolve_body(p, &f->body, lambda, f->result.resolved, true);
+        resolve_body(p, &f->body, lambda, f->result.resolved, f->result.resolved != &void_type);
         p->init = outer;
         p->failures = outer_failures;
         function_reference(p, expr, f);
         break;
     }
-    case SIZE_OF: case ALLOCATE: case REALLOCATE: {
+    case ALIGN_OF: case SIZE_OF: case ALLOCATE: case REALLOCATE: {
         Expr *operand = expr->memory.operand;
         Type *object = expr->kind == REALLOCATE ? NULL : memory_operand_type(p, scope, operand);
+        if (expr->kind == ALIGN_OF && !object) fail(p, operand->token, "alignof requires a type");
         expr->memory.object = object;
         expr->memory.typed = object != NULL;
         if (opaque_type(object)) fail(p, operand->token, "expected a complete object type");
@@ -2971,7 +2997,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             Expr *count = expr->memory.count;
             resolve(p, scope, count, count->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL);
         }
-        if (expr->kind == SIZE_OF) {
+        if (expr->kind == SIZE_OF || expr->kind == ALIGN_OF) {
             expr->type = &i64_type;
             constant = true;
         } else if (expr->kind == REALLOCATE) {
@@ -4660,7 +4686,7 @@ static bool check_files(Parser *p) {
                 if (m->writable && m->type.resolved->pointee)
                     fail(p, m->name, "rebinding pointer parameters is not supported yet");
             }
-            resolve_declared_type(p, &f->result, is_external(f) ? C_RESULT : STORAGE_TYPE);
+            resolve_declared_type(p, &f->result, FUNCTION_RESULT);
             for (FailureSpec *m = f->errors; m; m = m->next)
                 resolve_type(p, &m->type);
             check_declared_failures(p, f->errors);
@@ -4684,7 +4710,7 @@ static bool check_files(Parser *p) {
             if (!is_external(f)) {
                 p->init = has_initializers ? &f->init : NULL;
                 p->failures = failure_scope(p, f, NULL);
-                resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, true);
+                resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
                 p->failures = NULL;
             }
         p->init = NULL;
@@ -4845,6 +4871,8 @@ static bool check_files(Parser *p) {
         }
         for (Function *f = file->functions; f; f = f->next) {
             if (is_external(f)) continue;
+            if (f->result.resolved == &void_type && f->errors)
+                fail(p, f->name, "a Void function cannot propagate exceptions");
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;

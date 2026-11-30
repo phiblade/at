@@ -335,6 +335,8 @@ The binding module determines the native header. The bundled modules `stdio`, `s
 
 The goal is generated At bindings for the public C runtime. The portable baseline is the C11 standard library, with platform extensions derived from the target SDK. Imports read ordinary At declarations. The repeated C11 function families in `cctype.at` and `cmath.at` are generated ahead of builds with `python3 tools/generate-libc.py`. The other four modules are maintained directly in At. The shared compiler driver adds `-lm` when the import graph includes `math`. Coverage of variadic functions and target-specific typedefs passed by value is still open. A function-like macro with no linker symbol may need a generated C wrapper.
 
+A binding may select a third-party C header with a leading `header "path/header.h"`. A `type Name:` field list exposes selected members of the C typedef with their native layout. `alignof(T)` supplies a complete type’s C11 alignment in bytes.
+
 A bodyless `type FILE` in `stdio.at` names the typedef supplied by its C header. Such declarations are available in header binding modules and use the exact native name. An opaque type can be aliased and used behind pointers at any depth. Values, dereference, indexing, and pointer arithmetic on the opaque object require its layout and are rejected. The bundled stream functions take `~FILE@` and return libc’s ordinary status codes.
 
 A file-scope declaration such as `stdout: ~FILE@` in a C header binding module exposes a read-only header value. Each use reads the C expression of that name, which may be an object-like macro. The target C compiler checks its type against the At declaration. These bindings allocate no At storage and require no module initializer. `stdio` exposes `stdin`, `stdout`, and `stderr` this way.
@@ -349,7 +351,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-The final statement of a named function or lambda must produce a value, whether its result type is explicit or inferred. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
+An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects and can serve as a C callback. Its contract must have no escaping failures. A value-returning function or lambda must end in a value. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
 Reference parameters are explicit:
 
@@ -858,7 +860,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 
 ## Open design questions
 
-- C macros, additional native headers, and type bindings beyond the first opaque typedefs.
+- C macros, native bit-fields, and projections of native array fields.
 - Explicit generic structs are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
