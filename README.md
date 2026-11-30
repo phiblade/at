@@ -2,15 +2,17 @@
 
 *writing C doesn't have to be painful*
 
+At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structs and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
+
+**0.01 pre-alpha** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
+
 ## Why?
 
 Programmers make mistakes. We’ve spent decades designing languages around that fact, and I think we’ve gotten stuck arguing about which decisions a programmer can be trusted to make. Garbage collection is a good example. Forgetting to free a buffer is an easy mistake. I still want to decide how long that buffer lives.
 
 These days I can ask an agent to write a file reader and tests for its edge cases. Then I sit down with the diff. If a read fails halfway through, can I follow that path and see who frees the buffer? Would I make the same call? I created At because I want C’s control over the machine, and I want those decisions to be easy to spot and question when I read the code.
 
-At is a statically typed systems language with explicit memory management. It takes its name from `@`, the operator that follows a pointer. Pointer types say who can write through an address, and a `?` on a call passes a checked exception back to the caller. The compiler translates At to C11, so you can build native executables and call the C libraries you already use.
-
-[Installing At](#installing-at) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
 ## installing at
 
@@ -41,7 +43,7 @@ AT
 
 ### Python-like expressions, native arithmetic
 
-> **Read the formula and see its types.** Indentation marks the body, and the last expression gives the result. At checks the signature at compile time and infers `blocks` as a signed 64-bit integer. On x86-64, GCC 14 at `-O2` compiled `manhattan` to the same eight instructions as the equivalent handwritten C.
+> **Can the player reach the treasure this turn?** On an open grid, each move takes you one tile horizontally or vertically. The treasure is three tiles east and four south. With six moves left, you’ll end up one tile short.
 >
 > ```julia
 > function magnitude(n: I64) => I64:
@@ -50,12 +52,16 @@ AT
 > function manhattan(dx: I64, dy: I64) => I64:
 >     magnitude(dx) + magnitude(dy)
 >
-> blocks := manhattan(3, -4)  # 7
+> movesLeft := 6
+> blocks := manhattan(3, -4)       # 7
+> canReach := blocks <= movesLeft  # false
 > ```
+>
+> The last expression in each function gives its result. The `I64` in the signature tells At to use 64-bit integers. It infers the types of `blocks` and `canReach` from their values. On x86-64, GCC 14 at `-O2` compiled `manhattan` to the same eight instructions as the equivalent handwritten C.
 
 ### Mutability you can see
 
-> **Each `~` grants a specific write.** `first` can only read. In `~I64~@`, the first `~` lets you change the integer, and the second lets you move the pointer. Drop either mark and the compiler rejects the corresponding write.
+> **Each `~` grants a specific write.** At takes its name from `@`, the operator that follows a pointer. `first` can only read. In `~I64~@`, the first `~` lets you change the integer, and the second lets you move the pointer. Drop either mark and the compiler rejects the corresponding write.
 >
 > ```julia
 > samples: ~I64[] := [25, 52, 65]
