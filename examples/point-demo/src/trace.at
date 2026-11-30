@@ -74,7 +74,7 @@ function takeNewest(code: ~I64@) => I64:
 
 # Last digit of the sum of the decimal digits.
 function checkDigit(code: I64) => I64:
-	higher := checkDigit(code / 10) if code >= 10
+	higher := checkDigit(code / 10) unless code < 10
 	(code % 10 + higher) % 10
 
 # Preserve the first failing trace for inspection.

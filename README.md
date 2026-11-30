@@ -346,12 +346,12 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     written
 > ```
 
-> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit the condition is false, so `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L75-L78)
+> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L75-L78)
 >
 > ```julia
 > # Last digit of the sum of the decimal digits.
 > function checkDigit(code: I64) => I64:
->     higher := checkDigit(code / 10) if code >= 10
+>     higher := checkDigit(code / 10) unless code < 10
 >     (code % 10 + higher) % 10
 > ```
 

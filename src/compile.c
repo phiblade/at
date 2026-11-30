@@ -419,6 +419,17 @@ static Expr *conditional(Parser *p, Token header)
     return expr;
 }
 
+/* Both 'not' and 'unless' negate their complete parsed operand. */
+static Expr *logical_condition(Parser *p, Token keyword, Expr *operand)
+{
+    if (keyword.kind == TOK_IF)
+        return operand;
+    Expr *expr = node(p, LOGICAL_NOT, keyword);
+    expr->operands.right = operand;
+    include_child(p, expr, operand);
+    return expr;
+}
+
 static void link_statement(Body *body, Statement *s)
 {
     if (body->last)
@@ -544,7 +555,7 @@ static Expr *primary(Parser *p, unsigned depth)
         expr->type = &bool_type;
         return expr;
     }
-    if (accept(p, TOK_IF))
+    if (accept(p, TOK_IF) || accept(p, TOK_UNLESS))
         return block_if(p, t, depth);
     if (accept(p, TOK_MATCH))
         return block_match(p, t, depth);
@@ -606,12 +617,8 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
     Token t = p->token;
     if (depth > MAX_DEPTH)
         fail(p, t, "expression is too deeply nested");
-    if (minimum <= PREC_NOT && accept(p, TOK_NOT)) {
-        Expr *expr = node(p, LOGICAL_NOT, t);
-        expr->operands.right = expression(p, PREC_NOT, depth + 1);
-        include_child(p, expr, expr->operands.right);
-        return expr;
-    }
+    if (minimum <= PREC_NOT && accept(p, TOK_NOT))
+        return logical_condition(p, t, expression(p, PREC_NOT, depth + 1));
     if (accept(p, '+') || accept(p, '-') || accept(p, '&') || accept(p, '!')) {
         ExprKind kind = ARITHMETIC;
         if (t.kind == '&')
@@ -680,7 +687,7 @@ static int precedence(int op)
 {
     switch (op) {
     case '=': case TOK_COMPOUND_ASSIGN: return PREC_ASSIGN;
-    case TOK_IF: return PREC_IF;
+    case TOK_IF: case TOK_UNLESS: return PREC_IF;
     case TOK_OR: return PREC_OR;
     case TOK_AND: return PREC_AND;
     case '|': return PREC_BIT_OR;
@@ -710,11 +717,11 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
         if (level < minimum)
             return left;
         Token op = take(p);
-        if (op.kind == TOK_IF) {
+        if (level == PREC_IF) {
             Expr *expr = conditional(p, op);
             append_statement(p, &expr->branch->yes)->expr = left;
             include_child(p, expr, left);
-            expr->branch->condition = expression(p, level + 1, depth + 1);
+            expr->branch->condition = logical_condition(p, op, expression(p, level + 1, depth + 1));
             include_child(p, expr, expr->branch->condition);
             if (accept(p, TOK_ELSE)) {
                 Expr *no = expression(p, level, depth + 1);
@@ -1404,11 +1411,13 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = conditional(p, header);
     Conditional *branch = expr->branch;
-    branch->condition = parse_context_expression(p, depth + 1, true);
+    branch->condition = logical_condition(p, header, parse_context_expression(p, depth + 1, true));
     include_child(p, expr, branch->condition);
-    expect(p, ':', "expected ':' after if condition");
+    bool unless = header.kind == TOK_UNLESS;
+    expect(p, ':', unless ? "expected ':' after unless condition" : "expected ':' after if condition");
     ptrdiff_t indent = (ptrdiff_t)strspn(header.line_start, " \t");
-    parse_suite(p, &branch->yes, indent, depth + 1, "expected an indented if body");
+    parse_suite(p, &branch->yes, indent, depth + 1,
+                unless ? "expected an indented unless body" : "expected an indented if body");
     Token next = after_newlines(p);
     if (next.kind == TOK_ELSE && column(next) == indent) {
         newlines(p);
@@ -1546,8 +1555,9 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                     newlines(p);
                 }
             }
-            if (accept(p, TOK_IF)) {
-                arm->guard = parse_context_expression(p, depth + 1, true);
+            Token guard = p->token;
+            if (accept(p, TOK_IF) || accept(p, TOK_UNLESS)) {
+                arm->guard = logical_condition(p, guard, parse_context_expression(p, depth + 1, true));
                 include_child(p, expr, arm->guard);
             }
             fallback = !arm->labels && !arm->guard;

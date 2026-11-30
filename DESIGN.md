@@ -569,10 +569,11 @@ The compiler accepts signed integer literals in the header and integer, Boolean,
 
 ## Conditions and matching
 
-`if` can be used as an expression or a statement. The conditional expression also has a Python-style form.
+`if` and `unless` can be used as expressions or statements. In both block and postfix forms, `unless condition` means `if not (condition)`. Both evaluate the condition once and use the same branch scopes, type narrowing, and rules for an omitted `else`.
 
 ```text
-result := 5 if condition else 10
+active := 5 if enabled else 0
+fallback := 10 unless enabled
 ```
 
 An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structures follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
@@ -586,7 +587,7 @@ digit := match @number:
 	*: number[0] /= 10
 ```
 
-The current compiler also accepts `(n) =>` in a match arm because it knows the input type from the subject and the pattern. Multiple comma-separated labels can share an arm. An optional `if` guard runs only after a label matches. The wildcard `_` matches any subject. Guarded arms do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
+The current compiler also accepts `(n) =>` in a match arm because it knows the input type from the subject and the pattern. Multiple comma-separated labels can share an arm. An optional `if` or `unless` guard runs only after a label matches. The wildcard `_` matches any subject. Guarded arms do not establish exhaustive coverage by themselves. Type arms narrow the value in their bodies.
 
 Every possible case must be covered or a fallback supplied. The optional final `*:` is cleanup. The arm's result is saved first, then cleanup runs once and its value is discarded. Cleanup can use enclosing locals. With exception handling, its protection starts before subject evaluation and follows the same failure rules as call-site cleanup.
 

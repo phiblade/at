@@ -103,8 +103,8 @@
       }
     },
     { "include": "#range-loop" },
-    { "name": "keyword.control.at", "match": "\\b(?:if|else|while|do|for|match|throw|throws|panic)\\b" },
-    { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:if\\b|:(?!=)))" },
+    { "name": "keyword.control.at", "match": "\\b(?:if|unless|else|while|do|for|match|throw|throws|panic)\\b" },
+    { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:(?:if|unless)\\b|:(?!=)))" },
     { "name": "keyword.operator.exception.at", "match": "\\?|(?<=\\))[ \\t]*\\K!(?!=)|!(?=[ \\t]*(?:[:,#]|$))" },
     { "name": "keyword.operator.type.at", "match": "\\bis\\b" },
     { "name": "keyword.operator.logical.at", "match": "\\b(?:and|or|not)\\b" },
@@ -183,7 +183,7 @@
       "end": "(?=[:#]|$)",
       "patterns": [
         {
-          "match": "(?<=[a-zA-Z_0-9)\\]}])(?<!\\band)(?<!\\bor)(?<!\\bnot)(?<!\\bif)(?<!\\belse)[ \\t]*(\\b(?:to|by)\\b)[ \\t]*",
+          "match": "(?<=[a-zA-Z_0-9)\\]}])(?<!\\band)(?<!\\bor)(?<!\\bnot)(?<!\\bif)(?<!\\bunless)(?<!\\belse)[ \\t]*(\\b(?:to|by)\\b)[ \\t]*",
           "captures": { "1": { "name": "keyword.control.loop.at" } }
         },
         { "include": "$self" }

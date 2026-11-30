@@ -122,6 +122,33 @@ with TemporaryDirectory() as temp:
                 port
         portOrDefault(0) - 8080 + portOrDefault(42)
     """)
+    check("""
+        function tick(count: ~I64@): count@ += 1
+        calls: ~I64 := 0
+        unless tick(&calls) == 1 or tick(&calls) > 0:
+            calls += 100
+        else:
+            calls += 10
+        taken := tick(&calls) unless false
+        skipped := tick(&calls) unless true
+        nested := 1 unless calls == 12 else 42 if taken == 12 else 3
+        42 if calls == 12 and skipped == 0 and nested == 42
+    """)
+    check("""
+        function number(value: U8@ | I64) => I64:
+            unless value is I64: value[0]
+            else: value + 1
+        function select(value: I64, locked: Bool):
+            match value:
+                0 unless locked: 1
+                _ unless locked: value
+                _: 42
+        42 if number("*") == 42 and number(41) == 42 and select(0, false) == 1 and select(7, false) == 7 and select(7, true) == 42
+    """)
+    check("unless 1: 42", expected=0)
+    check("unless false\n  42", error="expected ':' after unless condition")
+    check("unless false:\n42", error="expected an indented unless body")
+    check("structure S: x: I64\n42 unless S{1}", error="expected type 'I64', got 'S'")
     check(r'''
         function classify(value: U8 | I64):
             match value:

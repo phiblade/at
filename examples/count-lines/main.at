@@ -11,5 +11,5 @@ if stdio.ferror(stdio.stdin) != 0:
 	1
 else:
 	ok := text.print("%d\n", [lines], 1) and stdio.fflush(stdio.stdout) == 0
-	if not ok: stdio.fputs("count-lines: write error\n", stdio.stderr)
+	unless ok: stdio.fputs("count-lines: write error\n", stdio.stderr)
 	0 if ok else 1

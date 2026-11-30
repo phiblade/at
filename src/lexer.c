@@ -145,6 +145,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_IMPORT;
         else if (token_is(token, "if"))
             token.kind = TOK_IF;
+        else if (token_is(token, "unless"))
+            token.kind = TOK_UNLESS;
         else if (token_is(token, "is"))
             token.kind = TOK_IS;
         else if (token_is(token, "match"))

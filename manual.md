@@ -253,7 +253,7 @@ A handler supplies the call's recovery value. Use `_:` for remaining eligible fa
 
 The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
 
-## Choose a value with `if`
+## Choose a value with `if` or `unless`
 
 ```text
 function portOrDefault(port: I64) => I64:
@@ -267,6 +267,8 @@ portOrDefault(42)
 
 Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.
 
+`unless` runs its first branch when the whole condition is false. Both `unless hidden or paused: draw()` and `draw() unless hidden or paused` mean `if not (hidden or paused): draw()`. An optional `else` runs when the condition is true. For example, `port unless port < 1 else 8080` returns the configured port or its fallback.
+
 The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
 
 ```text
@@ -278,7 +280,7 @@ function divides(n: I64, d: I64) => Bool:
 
 ## Choose a value with `match`
 
-`match` evaluates its subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
+`match` evaluates its subject once and takes the first matching arm whose optional guard succeeds. An `if` guard requires a true condition and an `unless` guard requires a false one. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
 
 ```text
 function popDigit(number: ~I64@) => I64:
