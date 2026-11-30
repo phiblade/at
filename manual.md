@@ -84,6 +84,8 @@ pkg-config:
 
 The binding's `.at` files declare the functions. When a game depends on the binding, `at-build` inherits `sdl3` and uses the compiler and linker flags from the installed `sdl3.pc`. Each list entry is a module name. Set `PKG_CONFIG_PATH` to locate metadata outside the default search paths, or `PKG_CONFIG` to select a different pkg-config executable.
 
+The generated Flecs package uses the same mechanism. Its headless example registers components and a movement system entirely in At. [Flecs binding](bindings/flecs/README.md) · [Movement example](examples/flecs-move/src/main.at)
+
 ## Function and expression basics
 
 An explicit `=> Void` runs the entire body for its effects and can serve as a C callback. Handle any exceptions inside that body. Other functions return their final expression.

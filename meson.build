@@ -38,6 +38,8 @@ test('count lines', python,
 
 if yaml.found()
     test('package build profiles', python, args: [profiles, at_build, 'bin/main'])
+    test('raw Flecs movement system', python,
+         args: [files('tests/flecs.py'), at_build, meson.current_source_dir()])
     test('local package builds', python,
          args: [files('tests/packages.py'), at_build, meson.current_source_dir() / 'examples/point-demo'])
 endif

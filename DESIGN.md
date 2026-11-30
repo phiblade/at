@@ -889,8 +889,9 @@ The point demo exercises the implemented constructs, including read-only and wri
 ### Shipping tasks
 
 - [x] Build and run the same At program in debug and release profiles through both drivers, including a package with an exception-slot budget.
+- [x] Generate the direct Flecs core, system, pipeline and frame bindings. Register an At-defined movement system and verify its callback in both build profiles. [Movement example](examples/flecs-move/src/main.at)
 - [ ] Select static SDL3 linkage in a package build and link the SDK’s required platform dependencies. Run a headless window test and verify the executable has no SDL3 shared-library dependency.
-- [ ] Ship an SDL3 starter that opens a window, moves a sprite with the keyboard, and quits cleanly. Exercise an At-defined C `void` callback with Flecs.
+- [ ] Ship an SDL3 starter that opens a window, moves a sprite with the keyboard, and quits cleanly.
 - [ ] Package a relocatable compiler and its bundled libraries. Choose a version and license, then build a program importing `stdio` on a clean machine after moving the installation.
 - [ ] Package the game for one desktop target. Launch the archive on a second machine, load an asset, save progress, and reload it from a different working directory.
 - [ ] Make a bad tile index diagnosable in a development build. Document a sanitizer run and a debugger stop at the original `.at` line.

@@ -1,0 +1,62 @@
+import flecs
+
+struct Position:
+    x: ~CFloat
+    y: ~CFloat
+struct Velocity:
+    x: CFloat
+    y: CFloat
+
+type Positions = ~Position@
+type Velocities = Velocity@
+type ReadPosition = Position@
+
+function move(it: ~flecs.ecs_iter_t@) => Void:
+    positions := Positions(flecs.ecs_field_w_size(it, CSize(sizeof(Position)), 0))
+    velocities := Velocities(flecs.ecs_field_w_size(it, CSize(sizeof(Velocity)), 1))
+    dt := @it.delta_time
+    for i from 0 to @it.count:
+        positions[i].x += velocities[i].x * dt
+        positions[i].y += velocities[i].y * dt
+
+world := flecs.ecs_init()
+pName: flecs.ecs_entity_desc_t := {name = "Position", use_low_id = true}
+pDesc: flecs.ecs_component_desc_t := {
+    entity = flecs.ecs_entity_init(world, &pName),
+    type = {size = I32(sizeof(Position)), alignment = I32(alignof(Position))}
+}
+pId := flecs.ecs_component_init(world, &pDesc)
+
+vName: flecs.ecs_entity_desc_t := {name = "Velocity", use_low_id = true}
+vDesc: flecs.ecs_component_desc_t := {
+    entity = flecs.ecs_entity_init(world, &vName),
+    type = {size = I32(sizeof(Velocity)), alignment = I32(alignof(Velocity))}
+}
+vId := flecs.ecs_component_init(world, &vDesc)
+
+system: flecs.ecs_system_desc_t := {
+    query = {expr = "[inout] Position(self), [in] Velocity(self)"},
+    phase = flecs.EcsOnUpdate,
+    callback = move
+}
+flecs.ecs_system_init(world, &system)
+
+a := flecs.ecs_new(world)
+b := flecs.ecs_new(world)
+stationary := flecs.ecs_new(world)
+origin: Position := {10, 20}
+speedA: Velocity := {4, -2}
+speedB: Velocity := {-2, 6}
+flecs.ecs_set_id(world, a, pId, CSize(sizeof(Position)), &origin)
+flecs.ecs_set_id(world, b, pId, CSize(sizeof(Position)), &origin)
+flecs.ecs_set_id(world, stationary, pId, CSize(sizeof(Position)), &origin)
+flecs.ecs_set_id(world, a, vId, CSize(sizeof(Velocity)), &speedA)
+flecs.ecs_set_id(world, b, vId, CSize(sizeof(Velocity)), &speedB)
+flecs.ecs_progress(world, 0.5)
+
+pa := ReadPosition(flecs.ecs_get_id(world, a, pId))
+pb := ReadPosition(flecs.ecs_get_id(world, b, pId))
+pc := ReadPosition(flecs.ecs_get_id(world, stationary, pId))
+ok := @pa.x == 12 and @pa.y == 19 and @pb.x == 9 and @pb.y == 23 and @pc.x == 10 and @pc.y == 20
+status := flecs.ecs_fini(world)
+0 if ok and status == 0 else 1

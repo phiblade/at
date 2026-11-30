@@ -1,0 +1,4 @@
+name: flecs-move
+dependencies:
+  flecs:
+    path: ../../bindings/flecs
