@@ -10,40 +10,32 @@ These days I can ask an agent to write a file reader and tests for its edge case
 
 At is a statically typed systems language with explicit memory management. It takes its name from `@`, the operator that follows a pointer. Pointer types say who can write through an address, and a `?` on a call passes a checked exception back to the caller. The compiler translates At to C11, so you can build native executables and call the C libraries you already use.
 
-[at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Language manual](manual.md) · [Build instructions](manual.md#build-the-compiler) · [Editor setup](editors/vscode/README.md)
+[Installing At](#installing-at) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
-## A first look
+## installing at
 
-Save this as `main.at`. The program checks whether a target is within five units of the origin.
-
-```julia
-import math, stdio
-
-struct Point:
-    x: Double
-    y: Double
-
-function inReach(target: Point@, radius: Double) => Bool:
-    math.hypot(@target.x, @target.y) <= radius
-
-target := Point{3.0, 4.0}
-if inReach(&target, 5.0):
-    stdio.puts("Target in reach")
-0
-```
-
-`&target` passes the point’s address. The `Point@` parameter gives `inReach` read access to its coordinates. Both `hypot` and `puts` come from the C standard library.
-
-From the repository root on a POSIX system with Meson, Ninja, Python 3, and a C11 compiler installed, run
+On macOS or Linux, install Git, a C11 compiler, Python 3, Meson, Ninja, pkg-config, and the LibYAML development files. Then build the compiler and package builder. [Dependency details](manual.md#build-the-compiler)
 
 ```sh
-meson setup build
-meson compile -C build
-./build/at main.at -o build/reach
-./build/reach
+git clone https://github.com/phiblade/at.git
+meson setup at/build at -Dpackage_builder=enabled
+meson compile -C at/build
 ```
 
-The program prints `Target in reach`. To inspect the generated C, add `--emit-c` to the compiler command and open `build/reach.c`.
+Create a project beside the checkout. `at-build` reads `at.yml`, compiles `src/main.at`, and writes `bin/main`.
+
+```sh
+mkdir -p hello/src
+cd hello
+echo 'name: hello' > at.yml
+cat > src/main.at <<'AT'
+import stdio
+stdio.puts("Hello from At!")
+0
+AT
+../at/build/at-build
+./bin/main  # prints Hello from At!
+```
 
 ## at, at a glance
 
