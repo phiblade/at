@@ -4,7 +4,7 @@
 
 At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structs and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
-**0.01 pre-alpha** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
+**Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
 ## Why?
 
