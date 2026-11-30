@@ -174,7 +174,6 @@ typedef struct {
     FailureScope *failures;
     FailureSpec *pending_failures;
     bool header_expression;
-    bool type_operand;
     bool unevaluated;
     bool has_pending_contracts, contracts_settled;
     jmp_buf failed;
@@ -490,10 +489,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
                 label = take(p);
                 take(p);
             }
-            bool outer_type_operand = p->type_operand;
-            if (parent->kind == CALL) p->type_operand = true;
             Expr *item = parse_context_expression(p, depth + 1, false);
-            p->type_operand = outer_type_operand;
             item->label = label;
             include_child(p, parent, item);
             if (parent->kind == ARRAY_LITERAL)
@@ -546,10 +542,7 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
     Expr *expr = node(p, kind, name);
     take(p); /* '(' */
     newlines(p);
-    bool outer = p->type_operand;
-    p->type_operand = kind == ALLOCATE || kind == SIZE_OF || kind == ALIGN_OF;
     expr->memory.operand = parse_context_expression(p, depth + 1, false);
-    p->type_operand = outer;
     include_child(p, expr, expr->memory.operand);
     newlines(p);
     if ((kind == ALLOCATE || kind == REALLOCATE) && accept(p, ',')) {
@@ -567,17 +560,6 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
-    if (p->type_operand && (t.kind == '~' || t.kind == TOK_NAME)) {
-        /* A tilde in the named pointer layers is unambiguously type syntax. */
-        Lexer scan = p->lexer;
-        Token end = t;
-        while (end.kind == TOK_NAME || end.kind == '.' || end.kind == '@') end = next_token(&scan);
-        if (end.kind == '~') {
-            Expr *type = node(p, TYPE_PATTERN, t);
-            type->pattern = parse_single_type(p, NULL);
-            return type;
-        }
-    }
     if (t.kind == TOK_BYTE || t.kind == TOK_RUNE)
         return character_literal(p);
     if (accept(p, TOK_TEXT)) {
@@ -622,7 +604,19 @@ static Expr *primary(Parser *p, unsigned depth)
         return inner;
     }
     TypeRef type = {0};
-    if (t.kind == TOK_NAME) {
+    if (t.kind == TOK_NAME || t.kind == '~') {
+        Lexer peek = p->lexer;
+        Token next = t.kind == TOK_NAME ? next_token(&peek) : t;
+        while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
+            next = next_token(&peek);
+        /* A tilde in any pointer layer unambiguously denotes a type. */
+        Token layer = next;
+        while (layer.kind == '@') layer = next_token(&peek);
+        if (layer.kind == '~') {
+            Expr *target = node(p, TYPE_PATTERN, t);
+            target->pattern = parse_single_type(p, NULL);
+            return target;
+        }
         take(p);
         if (p->token.kind == '(') {
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
@@ -632,10 +626,6 @@ static Expr *primary(Parser *p, unsigned depth)
             if (token_is(t, "alignof")) return memory_expression(p, ALIGN_OF, t, depth);
             if (token_is(t, "sizeof")) return memory_expression(p, SIZE_OF, t, depth);
         }
-        Lexer peek = p->lexer;
-        Token next = p->token;
-        while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
-            next = next_token(&peek);
         if (next.kind != '{') {
             Expr *ref = node(p, NAME_REF, t);
             ref->type_argument = find_member(p->parsing_types, t);
@@ -2662,6 +2652,11 @@ static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token
     return s ? &s->type : NULL;
 }
 
+static bool postfix_dereference(const Expr *expr)
+{
+    return expr->kind == DEREFERENCE && expr->token.text > expr->operands.right->token.text;
+}
+
 /* Names, postfix @, | and brackets can spell either a type or a value.
    Decide after declarations are indexed, using the operand's lexical scope. */
 static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
@@ -2682,7 +2677,7 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         Type *element = memory_operand_type(p, scope, base);
         return element ? resolve_dimensions(p, scope, element, dims, base->token) : NULL;
     }
-    if (expr->kind == DEREFERENCE && expr->token.text > expr->operands.right->token.text) {
+    if (postfix_dereference(expr)) {
         Type *base = memory_operand_type(p, scope, expr->operands.right);
         return base ? pointer_type(p, base, READ_POINTER, expr->token) : NULL;
     }
@@ -2703,6 +2698,18 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         return variant_type(p, list);
     }
     return named_type_operand(p, scope, expr, NULL);
+}
+
+/* T@(arg) casts when T names a type. A value such as callback@(arg)
+   still dereferences and calls the stored function. */
+static Type *pointer_cast_target(Parser *p, const Scope *scope, Expr *callee)
+{
+    if (callee->kind != TYPE_PATTERN) {
+        Expr *base = callee;
+        while (postfix_dereference(base)) base = base->operands.right;
+        if (base == callee || (base->kind != NAME_REF && base->kind != FIELD)) return NULL;
+    }
+    return memory_operand_type(p, scope, callee);
 }
 
 /* A bound can mention another record before its layout is visited. */
@@ -3504,8 +3511,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case CALL: {
         Expr *callee = expr->call.callee;
-        Type *cast_type = NULL;
-        Function *f = named_function(p, scope, callee, &cast_type, NULL);
+        Type *cast_type = pointer_cast_target(p, scope, callee);
+        Function *f = cast_type ? NULL : named_function(p, scope, callee, &cast_type, NULL);
         if (cast_type) {
             if (expr->call.failure_suffix) fail(p, expr->token, "exception suffix requires a fallible function");
             Expr *arg = expr->call.arguments;

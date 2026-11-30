@@ -690,11 +690,10 @@ p[2] = 42
 
 Null is written `0` when a pointer type is expected. Pointer `==` and `!=` compare addresses and produce a `Bool`. Both pointers must have the same pointee type, and their write permissions may differ. Either operand can be the integer literal `0` for a null check.
 
-Explicit conversions to and from void pointers use type-conversion syntax and preserve the address. A type alias names the destination pointer type.
+Explicit conversions to and from void pointers preserve the address. Write the destination pointer type or its alias before the parentheses.
 
 ```text
-type PointPtr = ~Point@
-typed := PointPtr(raw)
+typed := ~Point@(raw)
 ```
 
 Recovering a writable pointer requires `~Void@`. Either void pointer can yield a read-only pointer. The caller must recover a type compatible with the original object, including nested pointer qualifications, and respect its alignment and lifetime. A null address stays null.

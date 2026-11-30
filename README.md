@@ -536,14 +536,12 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 > ```
 
-> **C callbacks.** C’s sort routine passes two `Void@` addresses. The `ReadingPtr` alias lets the comparator cast them back to read-only sample pointers, then postfix `@` reads the integers. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L19-L25)
+> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L19-L25)
 >
 > ```julia
-> type ReadingPtr = I64@
->
 > function compareReadings(left: Void@, right: Void@) => CInt:
->     a := ReadingPtr(left)@
->     b := ReadingPtr(right)@
+>     a := I64@(left)@
+>     b := I64@(right)@
 >     if a < b: -1
 >     else: 1 if a > b
 > ```

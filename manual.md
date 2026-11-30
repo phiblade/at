@@ -715,16 +715,14 @@ at --link-object checksum.o
 
 Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.
 
-A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. Give the destination pointer type an alias to recover the element.
+A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. The comparator casts each address to `I64@` and reads the sample with a postfix `@`.
 
 ```text
 import stdlib
 
-type IntPtr = I64@
-
 function compare(left: Void@, right: Void@) => CInt:
-    a := IntPtr(left)@
-    b := IntPtr(right)@
+    a := I64@(left)@
+    b := I64@(right)@
     if a < b: -1
     else: 1 if a > b
 

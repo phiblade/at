@@ -199,6 +199,23 @@ with TemporaryDirectory() as tmp:
     # Call C through a Void signature, then recover typed access to native buffers.
     (root / 'bridge.at').write_text('type Bytes = ~U8@\ntype Read = I64@\n')
     build("""
+        import bridge
+        type Step = (I64) => I64
+        function invoke(Step: Step@): Step@(40)
+        function recover(T: Type, raw: Void@): T@(raw)@
+        step: Step := (x: I64) => x + 2
+        value: ~I64 := 0
+        raw: ~Void@ := &value
+        ~I64@(raw)@ = invoke(&step)
+        ptr: I64@ := &value
+        slot: ~I64~@ := &value
+        nested := ~I64~@@(~Void@(&slot))
+        indirect := bridge.Read@(Void@(&ptr))
+        42 if recover(I64, raw) == 42 and nested@@ == 42 and indirect@@ == 42 and I64@(0) == 0
+    """)
+    run()
+
+    build("""
         import bridge, stdlib, string, stdio
         type Seed = (CUInt) => Void
         type Clear = (~stdio.FILE@) => Void
@@ -273,6 +290,10 @@ with TemporaryDirectory() as tmp:
         ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
         ('structure E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
         ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
+        ('function bad(p: Void@): ~I64@(p)', 'requires writable storage'),
+        ('function bad(p: I64@): U8@(p)', 'void pointer or a pointer to the same object type'),
+        ('function bad(p: ~Void@): v: ~I64@ := p; v', "expected pointer of type '~I64@'"),
+        ('I64@(0, 0)', 'pointer cast requires one positional operand'),
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),

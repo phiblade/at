@@ -16,11 +16,11 @@ range Failure from 1 to 3:
 structure Route:
 	legs: geo.Point@[2][2]
 
-type ReadingPtr = I64@
-
+# qsort supplies the address of each sample as a read-only void pointer.
+# Each cast recovers the sample pointer before the final @ reads its value.
 function compareReadings(left: Void@, right: Void@) => CInt:
-	a := ReadingPtr(left)@
-	b := ReadingPtr(right)@
+	a := I64@(left)@
+	b := I64@(right)@
 	if a < b: -1
 	else: 1 if a > b
 
