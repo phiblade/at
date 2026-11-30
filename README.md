@@ -1,4 +1,4 @@
-# at
+# the @ (at) programming language
 
 `at` is a statically typed language with explicit memory management. Its compiler is written in C and translates `.at` source to C11. See the [language design](DESIGN.md).
 
