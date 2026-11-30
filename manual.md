@@ -1,0 +1,721 @@
+# At programming manual
+
+`at` is a statically typed language with explicit memory management. Its compiler is written in C and translates `.at` source to C11. See the [language design](DESIGN.md).
+
+Syntax highlighting is available for VS Code and Visual Studio. [Editor setup](editors/vscode/README.md)
+
+## Build the compiler
+
+On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration tests use Python 3. The package builder, `at-build`, also uses LibYAML. Install `libyaml` and `pkg-config` with Homebrew, or `libyaml-dev` and `pkg-config` on Debian and Ubuntu.
+
+```sh
+meson setup build -Dpackage_builder=enabled
+meson compile -C build
+./build/at --help
+meson test -C build
+```
+
+Run setup once per checkout. For an existing build, use `meson configure build -Dpackage_builder=enabled`. After editing the compiler, repeat the compile and test commands. Plain `meson setup build` detects LibYAML automatically and builds the standalone compiler on either configuration.
+
+The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
+
+The count-lines example counts newline bytes on standard input, like `wc -l`. It writes the count to standard output and reports read or write errors on standard error. [Example source](examples/count-lines/main.at)
+
+```sh
+./build/at examples/count-lines/main.at -o build/count-lines
+printf 'one\ntwo\nthree' | ./build/count-lines  # prints 2
+```
+
+## Compile a program
+
+Save this program as `main.at`.
+
+```text
+function distanceSquared(x: I64, y: I64) => I64:
+	xx := x * x
+	yy := y * y
+	xx + yy
+
+answer := distanceSquared(3, 4)
+answer
+```
+
+From that directory, run the compiler built above (shown here as `at` on your path).
+
+```sh
+at
+./main
+echo $?    # 25
+```
+
+`at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
+
+## Build a local package
+
+Run `at-build` in the directory containing `at.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
+
+```sh
+cd examples/point-demo
+../../build/at-build
+./bin/main
+```
+
+A package can depend on another local package by naming the directory containing its manifest. Paths are relative to the manifest that declares them. The source directory defaults to `src`.
+
+```yaml
+name: calculator
+dependencies:
+  arithmetic:
+    path: ../arithmetic
+    as: arith
+```
+
+If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
+
+A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
+
+```yaml
+name: at-sdl
+pkg-config:
+  - sdl3
+```
+
+The binding's `.at` files declare the functions. When a game depends on the binding, `at-build` inherits `sdl3` and uses the compiler and linker flags from the installed `sdl3.pc`. Each list entry is a module name. Set `PKG_CONFIG_PATH` to locate metadata outside the default search paths, or `PKG_CONFIG` to select a different pkg-config executable.
+
+## Function and expression basics
+
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named struct by value. Calls can appear before function declarations.
+
+Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
+
+Expressions support integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
+
+Write integers in decimal, hexadecimal (`0x2A`), binary (`0b101010`), or octal (`0o52`). All three examples equal `42`. A leading zero alone keeps the number decimal, so `052` equals `52`.
+
+Integer masks use `&` (AND), `|` (OR), `^` (XOR), and prefix `!` (complement). Complement keeps the operand's width, so `!U8(0)` gives `255`. Bitwise operators follow C precedence. Parenthesize a mask test as in `(flags & mask) == mask`.
+
+```text
+flags: ~U8 := 0
+flags |= 3          # Set bits 0 and 1.
+flags ^= 1          # Toggle bit 0 off.
+flags &= !U8(2)     # Clear bit 1.
+```
+
+Shifts keep the left operand's width. `U8(1) << 7` gives `U8(128)`, and `-3 << 1` gives `-6`. The count must be nonnegative and smaller than the width. The compiler checks counts it can determine at compile time. Use `<<=` and `>>=` to shift a writable value in place.
+
+Where a `U8` is expected, integer literals from 0 through 255 are accepted. For example, `buffer: ~U8[] := [0, 65, 0xff]` stores three bytes, and `buffer[0] = 10` updates the first. An unannotated `n := 65` infers `I64`. A byte can widen to `I64`.
+
+At supports signed and unsigned integers of 8, 16, 32, and 64 bits. A declaration such as `n: U64 := 18446744073709551615` accepts the full unsigned 64-bit range. In a C binding, `U32` maps to `uint32_t` and `CUInt` maps to `unsigned int`. These have distinct At type identities, even on targets where their widths agree.
+
+Use `Type(value)` to convert between integer and floating-point types, including native types, C ABI types, and aliases. For example, `Double(blocks) * 0.5` converts an integer block count to miles. An ordinal supplies its integer value.
+
+Float-to-integer casts truncate toward zero, so `U8(255.9)` gives `255`. The compiler rejects known NaN, infinity, and values outside the integer range after truncation, including `U8(-1.0)`. Dynamic casts use C11's unchecked conversion. Integer-to-integer casts retain C's unsigned wrapping, so `U8(-1)` gives `255`.
+
+Write `c"猫"` or `c"\u{732B}"` for a `Rune`. Both spellings denote the same Unicode scalar and match the same pattern. `U32(c"猫")` gives its code point, `0x732B`.
+
+Byte literals have type `U8` on their own. Write `b"A"` for ASCII 65, `b"\n"` for a line feed, and `b"\xFF"` for 255. Each literal must decode to exactly one byte.
+
+```text
+input := [b"A", b"\n", b"B", b"\n"]
+lines: ~I64 := 0
+for byte in input:
+	lines += match byte:
+		b"\n": 1
+		_: 0
+lines  # 2
+```
+
+A function's final statement must produce its result. A `:=` declaration has no value. Assignment to a writable name or field yields the stored value and can end a function. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
+
+In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+
+## Allocate, resize, and release storage
+
+`alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
+
+```text
+struct Point: x: I64; y: I64
+
+p := alloc(Point{x = 40, y = 2})
+answer := if p == 0: 1
+else: @p.x + @p.y
+free(p)
+answer
+```
+
+`alloc(value)` evaluates the initializer once, then copies it into the new object on success. This initializes read-only fields as part of construction. The pointer normally grants write access, and field permissions still apply. An ordinal retains its read-only permission. Use `free(p)` once on the base pointer when the allocation is no longer needed. Copies of that pointer share its lifetime. `free(0)` is a no-op.
+
+`realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
+
+```text
+data: ~I64~@ := alloc(42)
+if data != 0:
+	grown := realloc(data, 2)
+	if grown != 0:
+		data = grown
+		data[1] = data[0] + 1
+free(data)
+```
+
+`sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including struct padding, are resolved by the C backend.
+
+## Pass a function
+
+A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.
+
+```text
+type Transform = (I64) => I64
+
+function twice(f: Transform, x: I64) => I64: f(f(x))
+function increment(x: I64): x + 1
+
+step := increment
+twice(step, 40)  # 42
+```
+
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The compiler infers the result type from the final expression. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
+
+```text
+twice((x: I64) => x + 1, 40)  # 42
+
+advance: Transform := (x: I64) =>
+	doubled := x * 2
+	doubled + 1
+advance(20)  # 41
+```
+
+The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
+
+## Propagate or handle exceptions and panics
+
+Declare an ordinary struct for the payload. A named function can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
+
+```text
+struct InvalidPort: value: I64
+
+function port(n: I64) => I64 throws InvalidPort:
+	if n < 1 or n > 65535: throw InvalidPort{n}
+	n
+
+function readPort(n: I64) => I64: port(n)?
+
+chosen := readPort(70000) ?:
+	InvalidPort: (err: InvalidPort) => 8080 if err.value > 65535 else 80
+```
+
+`readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Failures that escape from a handler or its cleanup also contribute. Writing an explicit clause makes the compiler report any escaping failure outside that list.
+
+A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its inferred contract.
+
+```text
+type Reader = (I64) => I64 throws InvalidPort
+function readWith(read: Reader, n: I64): read(n)?
+portNumber := readWith(readPort, 70000) ?:
+	InvalidPort: 8080
+```
+
+The same struct can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
+
+```text
+function configuredPort(n: I64) => I64 throws InvalidPort!:
+	port(n) ?:
+		InvalidPort: (err: InvalidPort) => panic err
+
+function startPort(n: I64) => I64: configuredPort(n)!
+
+configured := startPort(70000) !:
+	InvalidPort: 8080
+```
+
+A handler supplies the call's recovery value. Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary and its attached cleanup errors and exits with failure.
+
+The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `at-build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
+
+## Choose a value with `if`
+
+```text
+function portOrDefault(port: I64) => I64:
+	if port < 1:
+		8080
+	else:
+		port
+
+portOrDefault(42)
+```
+
+Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.
+
+The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
+
+```text
+function divides(n: I64, d: I64) => Bool:
+	d != 0 and n % d == 0
+```
+
+`divides(42, 0)` returns `false` before reaching the remainder operation. Both `and` and `or` evaluate the left operand once and return the selected operand, so `0 or 42` yields `42`. Comparisons bind more tightly than `not`, followed by `and` and then `or`. The expression `not n < 0` means `not (n < 0)` and produces a `Bool`.
+
+## Choose a value with `match`
+
+`match` evaluates its subject once and takes the first matching arm whose optional `if` guard succeeds. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
+
+```text
+function popDigit(number: ~I64@) => I64:
+	match @number:
+		0: 0
+		_: (n: I64) => n % 10
+		*: number[0] /= 10
+```
+
+For a number holding `42`, this returns `2` and leaves `4` in the caller’s storage. The optional final `*:` runs after the selected arm’s result has been saved. It can use enclosing locals. Ordinary arms must cover all values, including when the result is discarded.
+
+## Declare a variant
+
+A `|` annotation lists the types a value can hold. It works on locals, function parameters, and results. A `match` checks the active type before comparing a value pattern.
+
+```text
+range Foo from 0 to 10 by 2: Bar; Baz
+
+type KeyOrNumber = ordinal | I64
+
+function isBaz(value: KeyOrNumber) => Bool:
+	match value:
+		Baz: true
+		_: false
+
+function keyOrNumber(asKey: Bool):
+	Baz if asKey else Baz + 0
+
+v: KeyOrNumber := keyOrNumber(true)
+42 if isBaz(v) and not isBaz(keyOrNumber(false))
+```
+
+`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. The file-level alias `KeyOrNumber` names the annotation `ordinal | I64`. In another file, qualify an alias with its import name, as in `trace.EncodeResult`. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
+
+Use `is` to test one alternative. On a matching path the compiler lets you read a local or parameter of that type directly when its binding is read-only.
+
+```text
+function numberOr(value: Foo | I64, fallback: I64) => I64:
+    value if value is I64 else fallback
+```
+
+## Repeat with `while` and `do`
+
+```text
+function gcd(a: ~I64, b: ~I64) => I64:
+	while b != 0:
+		remainder := a % b
+		a = b
+		b = remainder
+	a
+
+gcd(126, 84)
+```
+
+This program exits with `42`. Calling `gcd(42, 0)` also returns `42`. The loop tests its condition before each iteration, so that call skips the remainder operation entirely. A binding inside the loop is local to that iteration.
+
+Use `do` when the body should run at least once. Its trailing `while` can read bindings from the body of the current iteration.
+
+```text
+function digits(n: ~I64) => I64:
+	count: ~I64 := 0
+	do:
+		count = count + 1
+		n = n / 10
+		more := n != 0
+	while more
+	count
+```
+
+`digits(0)` returns `1` and `digits(420)` returns `3`. The binding `more` goes out of scope after each test.
+
+## Iterate over an integer range
+
+```text
+total: ~I64 := 0
+for n from 2 to 14 by 2:
+	total += n
+total
+```
+
+This sums the even numbers from `2` through `12` and returns `42`. The stopping bound is exclusive. The step defaults to `1`, and a negative step counts down. The start, stop, and step evaluate once, in that order. A known zero step is a compile error. A zero discovered at runtime reports the source location and exits before the first iteration.
+
+The loop variable is a read-only `I64` scoped to the body. The header words `from`, `to`, `by`, and `in` remain available as ordinary names, so a bound can be written as `bounds.to`.
+
+## Iterate over a range table
+
+```text
+range Foo from 0 to 10 by 2:
+	Bar = "Hello"
+	Baz = 5
+
+total: ~I64 := 0
+for k, v in Foo:
+	total += k
+	total += match v:
+		U8@: (text: U8@) => text[0]
+		I64: (number: I64) => number
+total  # 79
+```
+
+| Loop header | Bindings on successive iterations |
+| --- | --- |
+| `for k in Foo:` | `0`, `2` |
+| `for k, v in Foo:` | `(0, "Hello")`, `(2, 5)` |
+| `for _, v in Foo:` | `"Hello"`, `5` |
+
+The loop evaluates its source once and visits each declared entry in order. The read-only ordinals `Bar` and `Baz` can be used in arithmetic. `$Bar` and `$Baz` give their associated values. `Foo[2]` gives `5`. Indexing at `1` or `4` reports a bounds error. For a function parameter declared `k: Foo`, a `match k` with arms for `Bar` and `Baz` is exhaustive.
+
+## Index and iterate over a local array
+
+```text
+values: ~I64[3] := [10, 20, 10]
+values[1] += 2
+total: ~I64 := 0
+for value in values:
+	total += value
+total
+```
+
+This program exits with `42`. The loop visits elements in index order. Each iteration binds `value` to a read-only copy of the current element. A write to an upcoming element of `values` is visible when the loop reaches it. A computed array such as `[first(), second()]` is evaluated once before the loop starts.
+
+Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
+
+Fixed-size arrays store their elements inline, including numbers, structs, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
+
+```text
+grid: ~I64[2][3] := [[1, 2, 3], [4, 5, 6]]
+grid[1][2] = 42
+row: I64@ := grid[1]
+row[2]  # 42
+```
+
+`I64[2][3]` stores two contiguous rows of three integers each, in C row-major order. Each index selects one dimension. A local annotation can omit the outer bound, as in `I64[][3]`. An unannotated rectangular literal infers all dimensions.
+
+Struct fields require an explicit length for every dimension. Copying a struct copies its array elements. When those elements are pointers, the copies still point to the same objects.
+
+```text
+struct Pair:
+	values: ~I64[2]
+
+pair: ~Pair := {[20, 21]}
+slots: ~I64@[2] := [&pair.values[0], &pair.values[1]]
+slots[1]@ += 1
+pair.values[0] + pair.values[1]  # 42
+```
+
+`~I64@[2]` gives each pointer write access to its integer. To replace a pointer in the array, use `I64~@[2]` for read-only integers or `~I64~@[2]` for writable ones. Updating an inline field's elements also requires a writable struct and field.
+
+To work on the elements in place, bind a pointer in the loop header.
+
+```text
+values: ~I64[] := [19, 21]
+for p: ~I64@ in values:
+	p@ += 1
+values[0] + values[1]  # 42
+```
+
+Each iteration binds `p` to the address of the current element. Use `T@` for read-only access, including to elements of a computed array. Use `~T@` with a writable array to modify elements. A struct field also needs its own `~` for a write such as `@point.x += 1`.
+
+## Work with text
+
+A string literal normally supplies a read-only `U8@` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
+
+```text
+import text
+
+label: ~U8[] := "port"
+label[0] = b"P"
+ok := text.compare(label, "Port") == 0
+0 if ok and text.print("%s %d\n", [label, 8080], 2) else 1
+```
+
+This prints `Port 8080`. Pointer `==` compares addresses. `text.compare(a, b)` compares unsigned bytes through the first NUL and returns a negative, zero, or positive integer. An embedded `\0` ends the text seen by the library. The array still contains any bytes that follow it.
+
+`text.write(s)` writes plain text to stdout. `text.print(format, args, count)` accepts `%s` for text, `%d` for an `I64`, and `%%` for one percent sign. Each argument has type `text.Arg` (`U8@ | I64`). Supply the number of available arguments, or pass `0, 0` for an empty list. Both output functions return a `Bool`. A format, argument, or output error returns `false` and may leave a prefix on stdout.
+
+## Pass an array through a read-only pointer
+
+```text
+function sum(values: I64@, count: I64) => I64:
+	total: ~I64 := 0
+	for i from 0 to count:
+		total += values[i]
+	total
+
+numbers: ~I64[3] := [10, 20, 12]
+sum(numbers, 3)
+```
+
+This returns `42`. Passing a named array to a `T@` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
+
+`@values` reads the first element. The function can forward the pointer to another `I64@` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+
+## Write through a pointer
+
+```text
+function bump(p: ~I64@):
+	@p += 1
+
+count: ~I64 := 41
+bump(&count)
+count  # 42
+```
+
+`~I64@` keeps the pointer fixed and grants write access to its elements. Both `@p` and `p@` designate the first element. Write `@p = value` or `p@ += amount` to update it. A compound update evaluates the target and reads its old value before evaluating the right operand.
+
+`&count` takes the address of the caller's variable. You can also take the address of a value parameter, a struct field (`&point.x`), or an indexed element (`&values[i]`). The index evaluates once. An address is valid for the lifetime of the underlying storage.
+
+`&` preserves permissions. If `count` is declared with `count := 41`, its address has type `I64@` and calling `bump(&count)` is a compile error. A reader accepting `I64@` can use either kind of address.
+
+Placement determines which value you follow. `@slots[i]` dereferences `slots` and then indexes the result. `slots[i]@` indexes first and follows the pointer stored there. Use `@p.x` to read a field through a struct pointer and `&@p.x` to take the field’s address. If the pointer comes from a call, write `@(getPoint()).x`.
+
+## Return a pointer
+
+```text
+function last(values: I64@, count: I64) => I64@:
+	&values[count - 1] if values != 0 and count > 0 else 0
+
+numbers := [10, 42]
+p := last(numbers, 2)
+@p if p != 0  # 42
+```
+
+The result points into `numbers`, which must stay alive while `p` is used. An explicit `T@` result gives callers read-only access even when the function receives writable storage. Use `~T@` to preserve write access, or omit the annotation to infer the result type. The compiler rejects direct returns such as `&local` and `&valueParameter`.
+
+## Reassign a pointer local
+
+```text
+a: ~I64 := 20
+b: ~I64 := 0
+p: ~I64~@ := &a
+original: I64@ := p
+p = &b
+p@ = 22
+@original + b  # 42
+```
+
+The `~` before `@` lets `p = &b` change the address held in `p`. The `~` before `I64` lets `p@ = 22` write through that address. The fixed, read-only pointer `original` still points to `a`. A pointer local can also take the literal `0` or a compatible array. A named array supplies the address of its first element.
+
+`==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
+
+```text
+function readOr(p: I64@, fallback: I64) => I64:
+	fallback if p == 0 else @p
+```
+
+## Redirect a caller’s pointer
+
+```text
+function redirect(slot: I64~@@, target: I64@):
+	@slot = target
+
+first := 10
+second := 42
+p: I64~@ := &first
+redirect(&p, &second)
+@p  # 42
+```
+
+The middle `~` makes the pointer stored in the caller’s slot writable. `slot@@` reads the integer through both pointers. Use `~I64@@` to let a function write the integer through a fixed slot, or `~I64~@@` to grant both permissions.
+
+## Walk an array with a pointer
+
+```text
+values := [10, 20, 12]
+p: I64~@ := values
+end := p + 3
+total: ~I64 := 0
+while p != end:
+	total += @p
+	p += 1
+total  # 42
+```
+
+`p + n`, `n + p`, and `p - n` move by elements and preserve pointee permissions. A reassignable pointer also accepts `+=` and `-=`. Subtracting two pointers to the same element type gives their signed distance as an `I64`. Both pointers must belong to the same array, including its one-past position. That position is valid as a loop boundary. Dereferencing requires a pointer to an element.
+
+## Use a struct by value
+
+```text
+struct Size:
+	width: I64
+	height: I64
+
+function makeSize(width: I64, height: I64) => Size:
+	{width, height}
+
+function area(size: Size) => I64:
+	size.width * size.height
+
+area(makeSize(6, 7))
+```
+
+This program exits with `42`. The return annotation supplies the type of the positional literal. An explicit constructor also works, as in `Size{height = 7, width = 6}`. Positional entries follow field declaration order. Labeled entries can omit fields with a valid zero value. An ordinal field whose table excludes zero needs an explicit initializer. A write to an integer field requires `~` on the containing storage and the field.
+
+When a function takes separate parameters, `..` spreads a struct into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
+
+```text
+function multiply(a: I64, b: I64) => I64: a * b
+multiply(..makeSize(6, 7))
+```
+
+`makeSize` runs once. Its `width` field supplies `a` and its `height` field supplies `b`.
+
+## Keep a pointer in a struct
+
+```text
+struct Buffer:
+	data: ~I64@
+	count: I64
+
+values: ~I64[] := [20, 2]
+buffer := Buffer{values, 2}
+buffer.data[buffer.count - 1] += 20
+values[0] + values[1]  # 42
+```
+
+`buffer.data` points into `values`. Copying the struct copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable struct.
+
+## Import a file or directory module
+
+Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.
+
+```text
+import geometry
+geometry.distanceSquared(3, 4)
+```
+
+The same build command produces an executable that exits with `25`. At searches the bundled `lib/` first, the importing file’s directory second, and any `-I` directories in command-line order. For example, `at src/main.at -I shared -I vendor` also lets `import shapes.geometry as geo` find `shared/shapes/geometry.at`. Relative `-I` paths start at the compiler’s working directory. All imported sources compile into one C11 translation unit.
+
+To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
+
+```text
+import geometry as geo, geometry.measure
+origin: geo.Point := {}
+point := geo.Point{3, 4}
+measure(&origin, &point, geo.squaredLength)  # 25
+```
+
+Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. Once a module is selected, any remaining names must be exported by that module.
+
+An imported file can own a binding such as `count: ~I64 := initialCount()`. Its functions and importers share that storage. Initializers run once before `main.at`. Dependencies run first, independent imports run left to right, and bindings within a file initialize from top to bottom. Importing a module just for its startup effects is valid.
+
+For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/index.at`. The entry file reads it as `geo.milesPerBlock`.
+
+## Call C from At
+
+```text
+import stdlib
+stdlib.abs(-42)  # Exits with 42.
+```
+
+`lib/stdlib.at` declares the C signature in At.
+
+```text
+function abs(value: CInt) => CInt
+```
+
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio.fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+
+Use the C header name for an import. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `at.yml`.
+
+| Import | C11 facilities available in At |
+| --- | --- |
+| `stdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
+| `stdlib` | Integer absolute value, string-to-number conversion, sorting, random numbers, `system`, exit status constants |
+| `string` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
+| `ctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `stdio.EOF`. |
+| `errno` | Read the current `errno` after a failing call and the C11 constants `EDOM`, `EILSEQ`, and `ERANGE` |
+| `math` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
+
+```text
+import math, string
+
+radius := math.hypot(3.0, 4.0)
+42 if radius == 5.0 and string.strlen("猫") == 3
+```
+
+Both At drivers link the math library when an import reaches `math`. When compiling emitted C yourself on Unix, put `-lm` after the source or objects. C string functions operate on bytes up to the first NUL. For binary data, pass an explicit byte count to `memcmp`, `memcpy`, or `memmove`. Use `memmove` when the buffers overlap.
+
+Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `stdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
+
+```text
+shortest: Short := -12
+limit: ULongLong := 18446744073709551615
+scale: Float := 0.5
+weight: Double := 1.25
+```
+
+`CInt` means the target's signed C `int`. It accepts in-range integer literals, `U8`, and `Bool`, and widens to `I64`. For example, `stdio.getchar()` returns a `CInt` so the caller can distinguish every input byte from the negative end-of-file indicator.
+
+To call your own C function, declare it in any At source file and supply the object that defines it. For example, this entry file expects the C signature `int64_t checksum(const uint8_t *data, int64_t count)`.
+
+```text
+function checksum(data: U8@, count: I64) => I64
+bytes: U8[] := [19, 23]
+checksum(bytes, 2)
+```
+
+```sh
+cc -std=c11 -c checksum.c -o checksum.o
+at --link-object checksum.o
+```
+
+Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.
+
+A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. Give the destination pointer type an alias to recover the element.
+
+```text
+import stdlib
+
+type IntPtr = I64@
+
+function compare(left: Void@, right: Void@) => CInt:
+    a := IntPtr(left)@
+    b := IntPtr(right)@
+    if a < b: -1
+    else: 1 if a > b
+
+numbers: ~I64[] := [42, 99, 1]
+stdlib.qsort(numbers, 3, CSize(sizeof(I64)), compare)
+numbers[1]  # 42
+```
+
+A cast from `~Void@` can recover a writable or read-only pointer. A cast from `Void@` grants read access only. The caller supplies the original object type and keeps its storage alive.
+
+## Open a file with libc
+
+```text
+import stdio
+
+function readFirst(path: CChar@) => CInt:
+	file := stdio.fopen(path, "rb")
+	if file == 0: -1
+	else:
+		byte := stdio.fgetc(file)
+		closed := stdio.fclose(file)
+		byte if closed == 0 else -1
+
+first := readFirst("input.bin")
+0 if first >= 0 else 1
+```
+
+The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its definition. A stream has type `~stdio.FILE@` because libc updates its position and buffers even during reads. At lets you compare a handle with `0`, store it, pass it, and return it. Close each successfully opened stream once. After `fgetc` returns a negative result, `feof` and `ferror` distinguish end of file from a read error while the stream is still open.
+
+`stdio.stdin`, `stdio.stdout`, and `stdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~stdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
+
+```text
+import stdio as io
+
+byte := io.fgetc(io.stdin)
+if byte != io.EOF:
+	0 if io.fputc(byte, io.stdout) >= 0 and io.fflush(io.stdout) == 0 else 1
+else:
+	if io.ferror(io.stdin) == 0: 0
+	else:
+		io.fputs("read error\n", io.stderr)
+		1
+```
+
+`fopen` accepts a NUL-terminated `CChar@` path and mode. A quoted literal in that context supplies the C string directly. Use `path: CChar@ := "input.bin"` to keep one for later, or `path: ~CChar[] := "input.bin"` for a writable copy. An unannotated string still has type `U8@`.
+
+For binary I/O, `stdio.fread(buffer, 1, count, file)` borrows writable storage through `~Void@`. `stdio.fwrite(buffer, 1, count, file)` borrows readable storage through `Void@`. Both return the number of complete elements transferred as a `CSize`. With element size 1, this is a byte count. The caller supplies a count that fits the buffer.
