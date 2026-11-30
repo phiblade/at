@@ -322,11 +322,11 @@ static void emit_expr(FILE *out, const Expr *expr)
     case CONDITIONAL:
     case MATCH:
         abort(); /* Its branch result must already be in a temporary. */
-    case NUMERIC_CAST:
+    case POINTER_CAST: case NUMERIC_CAST:
         fputs("((", out);
         emit_type(out, expr->type);
         fputs(")", out);
-        emit_expr(out, expr->operands.right);
+        emit_value(out, expr->operands.right);
         fputc(')', out);
         break;
     case ADDRESS_OF:
@@ -735,9 +735,11 @@ static void reserve_array_backing(Writer *w, Expr *expr)
 static void reserve_branch_arrays(Writer *w, Expr *expr)
 {
     if (!expr) return;
-    if (expr->type->element && expr->injection) {
+    if (array_decays(expr)) {
         reserve_array_backing(w, expr);
-    } else if (expr->type->alternatives) {
+    } else if (expr->kind == POINTER_CAST) {
+        reserve_branch_arrays(w, expr->operands.right);
+    } else if (expr->type->alternatives || expr->type->pointee) {
         if (expr->kind == CONDITIONAL) {
             reserve_branch_arrays(w, body_result(&expr->branch->yes));
             reserve_branch_arrays(w, body_result(&expr->branch->no));
@@ -1032,7 +1034,7 @@ static void emit_inputs(Writer *w, Expr *expr) {
         if (expr->operands.left)
             emit_temporary(w, expr->operands.left, may_write(expr->operands.right));
         emit_temporary(w, expr->operands.right, false);
-    } else if (expr->kind == NUMERIC_CAST) {
+    } else if (expr->kind == NUMERIC_CAST || expr->kind == POINTER_CAST) {
         emit_inputs(w, expr->operands.right);
     } else if (expr->kind == ADDRESS_OF) {
         /* Prepare indices in place so the address refers to the original object. */

@@ -2299,7 +2299,9 @@ static void add_declared_alternative(Parser *p, Alternative **list, Type *type, 
     add_alternative(p, list, type);
 }
 
-static void finish_storage_type(Parser *p, TypeRef *type, bool plain_alias)
+typedef enum { STORAGE_TYPE, PLAIN_ALIAS, C_RESULT } TypeUse;
+
+static void finish_storage_type(Parser *p, TypeRef *type, TypeUse use)
 {
     Alternative *list = NULL;
     for (TypeRef *part = type; part; part = part->next) {
@@ -2307,8 +2309,12 @@ static void finish_storage_type(Parser *p, TypeRef *type, bool plain_alias)
             check_writable_type(p, part, layer->access == WRITE_POINTER);
             part->resolved = pointer_type(p, part->resolved, layer->access, part->name);
         }
-        if (opaque_type(part->resolved) && (!plain_alias || type->next))
-            fail(p, part->name, "opaque types can only be used through pointers");
+        if (opaque_type(part->resolved) && (use != PLAIN_ALIAS || type->next)) {
+            if (part->resolved != &void_type)
+                fail(p, part->name, "opaque types can only be used through pointers");
+            if (use != C_RESULT || type->next)
+                fail(p, part->name, "Void requires a pointer or a C function result");
+        }
         if (!type->next) continue;
         if (part->resolved->alternatives) {
             for (Alternative *a = part->resolved->alternatives; a; a = a->next)
@@ -2321,11 +2327,16 @@ static void finish_storage_type(Parser *p, TypeRef *type, bool plain_alias)
         type->resolved = variant_type(p, list);
 }
 
-static void resolve_storage_type(Parser *p, TypeRef *type)
+static void resolve_declared_type(Parser *p, TypeRef *type, TypeUse use)
 {
     for (TypeRef *part = type; part; part = part->next)
         resolve_type(p, part);
-    finish_storage_type(p, type, false);
+    finish_storage_type(p, type, use);
+}
+
+static void resolve_storage_type(Parser *p, TypeRef *type)
+{
+    resolve_declared_type(p, type, STORAGE_TYPE);
 }
 
 static bool has_failure(FailureSpec *errors, Type *type, bool panic)
@@ -2366,7 +2377,7 @@ static void register_exception(Parser *p, Type *error)
 static void check_declared_failures(Parser *p, FailureSpec *errors)
 {
     for (FailureSpec *m = errors; m; m = m->next) {
-        finish_storage_type(p, &m->type, false);
+        finish_storage_type(p, &m->type, STORAGE_TYPE);
         Type *type = m->type.resolved;
         if (!type->record) fail(p, m->type.name, "throws requires a struct type");
         for (FailureSpec *prev = errors; prev != m; prev = prev->next)
@@ -2429,11 +2440,14 @@ static void resolve_alias(Parser *p, TypeAlias *root)
                 }
             }
         } else {
-            finish_storage_type(p, &a->target, !a->callable);
+            TypeUse use = a->callable ? C_RESULT : PLAIN_ALIAS;
+            finish_storage_type(p, &a->target, use);
+            if (a->target.resolved == &void_type && a->errors)
+                fail(p, a->target.name, "a Void C callable cannot declare throws");
             a->resolved = a->target.resolved;
             if (a->callable) {
                 for (Member *m = a->parameters; m; m = m->next)
-                    finish_storage_type(p, &m->type, false);
+                    finish_storage_type(p, &m->type, STORAGE_TYPE);
                 check_declared_failures(p, a->errors);
                 a->resolved = callable_type(p, a->parameters, a->resolved, a->errors, NULL);
             }
@@ -2979,7 +2993,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
-    case TABLE_REF: case NUMERIC_CAST: case HEADER_VALUE:
+    case TABLE_REF: case NUMERIC_CAST: case POINTER_CAST: case HEADER_VALUE:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
         if (is_float(expected))
@@ -3197,14 +3211,24 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (cast_type) {
             if (expr->call.failure_suffix) fail(p, expr->token, "exception suffix requires a fallible function");
             Expr *arg = expr->call.arguments;
-            if (!integer_type(cast_type) && !is_float(cast_type))
-                fail(p, callee->token, "cast destination must be an integer or floating-point type");
+            bool pointer = cast_type->pointee != NULL;
+            if (!pointer && !integer_type(cast_type) && !is_float(cast_type))
+                fail(p, callee->token, "cast destination must be an integer, floating-point, or object pointer type");
             if (!arg || arg->next_argument || expr->call.spread.kind)
-                fail(p, callee->token, "numeric cast requires one positional operand");
-            expr->kind = NUMERIC_CAST;
+                fail(p, callee->token, pointer ? "pointer cast requires one positional operand" :
+                                                 "numeric cast requires one positional operand");
+            expr->kind = pointer ? POINTER_CAST : NUMERIC_CAST;
             expr->type = cast_type;
             expr->operands.left = NULL;
             expr->operands.right = arg;
+            if (pointer) {
+                /* Erasure uses the ordinary array borrow and null conversions.
+                   Recovery needs the original pointer type to check permissions. */
+                Type *context = cast_type->pointee == &void_type || is_zero_literal(arg) ? cast_type : NULL;
+                resolve(p, scope, arg, context);
+                expr->contains_call = arg->contains_call;
+                break;
+            }
             /* Keep the source value intact until the target C cast, even for UINT64_MAX. */
             Type *source = arg->kind == WIDE_INTEGER ? &native_types[N_U64].type : NULL;
             constant = resolve(p, scope, arg, source) || arg->kind == WIDE_INTEGER;
@@ -3221,6 +3245,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->call.target = f;
             parameters = f->parameters;
             result = f->result.resolved;
+            if (result == &void_type && !expr->discarded)
+                fail(p, expr->token, "a Void call does not produce a value");
             if (result) expr->type = result;
             else expr->type_source = body_result(&f->body);
         } else {
@@ -3425,6 +3451,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
                 add_branch_type(p, &results, a->type->call_result, expr->token);
             type = joined_type(p, &results);
         } else type = signature->call_result;
+        if (type == &void_type && !expr->discarded)
+            fail(p, expr->token, "a Void call does not produce a value");
     } else if (expr->kind == NAME_REF && expr->tested) {
         expr->pending_type_test |= type->pending_contract;
         type = refined_type(p, expr, type);
@@ -4133,6 +4161,8 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
                                                  "cannot return the address of a value parameter");
             /* The address designates storage reached through a pointer. */
             queue_pointer_source(p, &pending, base->kind == DEREFERENCE ? base->operands.right : base->operands.left, 0);
+        } else if (e->kind == POINTER_CAST) {
+            queue_pointer_source(p, &pending, e->operands.right, loads);
         } else if (e->kind == DEREFERENCE) {
             queue_pointer_source(p, &pending, e->operands.right, loads + 1);
         } else if (e->kind == ALLOCATE && !e->memory.typed && loads) {
@@ -4630,7 +4660,7 @@ static bool check_files(Parser *p) {
                 if (m->writable && m->type.resolved->pointee)
                     fail(p, m->name, "rebinding pointer parameters is not supported yet");
             }
-            resolve_storage_type(p, &f->result);
+            resolve_declared_type(p, &f->result, is_external(f) ? C_RESULT : STORAGE_TYPE);
             for (FailureSpec *m = f->errors; m; m = m->next)
                 resolve_type(p, &m->type);
             check_declared_failures(p, f->errors);
@@ -4702,6 +4732,13 @@ static bool check_files(Parser *p) {
                 TypeSources sources = type_sources(e);
                 for (Expr *source; (source = next_source(&sources)); )
                     check_value_type(p, source, e->type);
+            }
+            if (e->kind == POINTER_CAST && e->type->pointee != &void_type) {
+                Expr *arg = e->operands.right;
+                if (!arg->type->pointee || (arg->type->pointee != &void_type && arg->type->pointee != e->type->pointee))
+                    fail(p, arg->token, "pointer cast requires a void pointer or a pointer to the same object type");
+                if (e->type->pointer_access == WRITE_POINTER && arg->type->pointer_access != WRITE_POINTER)
+                    fail(p, arg->token, "writable pointer requires writable storage");
             }
             if (e->expected && !(e->truth_test && (native_info(e->type) || e->type == &rune_type)))
                 check_value_type(p, e, e->expected);

@@ -11,5 +11,9 @@ function atol(s: CChar@) => CLong
 function atoll(s: CChar@) => CLongLong
 function atof(s: CChar@) => CDouble
 
+type Compare = (Void@, Void@) => CInt
+function qsort(data: ~Void@, count: CSize, size: CSize, compare: Compare) => Void
+
+function srand(seed: CUInt) => Void
 function rand() => CInt
 function system(command: CChar@) => CInt

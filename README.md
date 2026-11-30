@@ -621,7 +621,7 @@ Use the C header name for an import. The original `c`-prefixed spelling also wor
 | Import | C11 facilities available in At |
 | --- | --- |
 | `stdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
-| `stdlib` | Integer absolute value, string-to-number conversion, `rand`, `system`, exit status constants |
+| `stdlib` | Integer absolute value, string-to-number conversion, sorting, random numbers, `system`, exit status constants |
 | `string` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
 | `ctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `stdio.EOF`. |
 | `errno` | Read the current `errno` after a failing call and the C11 constants `EDOM`, `EILSEQ`, and `ERANGE` |
@@ -661,6 +661,26 @@ at --link-object checksum.o
 ```
 
 Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.
+
+A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. Give the destination pointer type an alias to recover the element.
+
+```text
+import stdlib
+
+type IntPtr = I64@
+
+function compare(left: Void@, right: Void@) => CInt:
+    a := IntPtr(left)@
+    b := IntPtr(right)@
+    if a < b: -1
+    else: 1 if a > b
+
+numbers: ~I64[] := [42, 99, 1]
+stdlib.qsort(numbers, 3, CSize(sizeof(I64)), compare)
+numbers[1]  # 42
+```
+
+A cast from `~Void@` can recover a writable or read-only pointer. A cast from `Void@` grants read access only. The caller supplies the original object type and keeps its storage alive.
 
 ## Open a file with libc
 

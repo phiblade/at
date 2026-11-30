@@ -36,5 +36,7 @@ function fwrite(data: Void@, size: CSize, count: CSize, stream: ~FILE@) => CSize
 
 function fseek(stream: ~FILE@, offset: CLong, origin: CInt) => CInt
 function ftell(stream: ~FILE@) => CLong
+function rewind(stream: ~FILE@) => Void
+function clearerr(stream: ~FILE@) => Void
 function feof(stream: ~FILE@) => CInt
 function ferror(stream: ~FILE@) => CInt

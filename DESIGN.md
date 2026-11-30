@@ -329,9 +329,11 @@ function add(a: I64, b: I64) => I64:
 
 A file-scope declaration may end at its explicit result type. For example, `function abs(value: CInt) => CInt` declares an external function whose linker name is `abs`. A colon commits the declaration to an At body. External functions use the same call and function-pointer syntax as functions defined in At.
 
+A bodyless C declaration can return `Void`, as in `function srand(seed: CUInt) => Void`. A callable type such as `(CUInt) => Void` can hold that function. Direct and indirect calls run as statements. A context that needs a value, including a function’s final result, rejects a `Void` call.
+
 The binding module determines the native header. The bundled modules `stdio`, `stdlib`, `string`, `ctype`, `errno`, and `math` each bind the corresponding C11 header. The original `c`-prefixed spellings resolve to the same modules and types. The target C compiler checks each bodyless declaration in those modules against the header. Ordinary At modules can declare functions supplied by native objects. The standalone driver accepts these through repeatable `--link-object FILE` arguments.
 
-The goal is generated At bindings for the public C runtime. The portable baseline is the C11 standard library, with platform extensions derived from the target SDK. Imports read ordinary At declarations. The repeated C11 function families in `cctype.at` and `cmath.at` are generated ahead of builds with `python3 tools/generate-libc.py`. The other four modules are maintained directly in At. The shared compiler driver adds `-lm` when the import graph includes `math`. Coverage of variadic functions, effect-only C functions returning `void`, and target-specific typedefs passed by value is still open. A function-like macro with no linker symbol may need a generated C wrapper.
+The goal is generated At bindings for the public C runtime. The portable baseline is the C11 standard library, with platform extensions derived from the target SDK. Imports read ordinary At declarations. The repeated C11 function families in `cctype.at` and `cmath.at` are generated ahead of builds with `python3 tools/generate-libc.py`. The other four modules are maintained directly in At. The shared compiler driver adds `-lm` when the import graph includes `math`. Coverage of variadic functions and target-specific typedefs passed by value is still open. A function-like macro with no linker symbol may need a generated C wrapper.
 
 A bodyless `type FILE` in `stdio.at` names the typedef supplied by its C header. Such declarations are available in header binding modules and use the exact native name. An opaque type can be aliased and used behind pointers at any depth. Values, dereference, indexing, and pointer arithmetic on the opaque object require its layout and are rejected. The bundled stream functions take `~FILE@` and return libc’s ordinary status codes.
 
@@ -687,16 +689,16 @@ p[2] = 42
 
 Null is written `0` when a pointer type is expected. Pointer `==` and `!=` compare addresses and produce a `Bool`. Both pointers must have the same pointee type, and their write permissions may differ. Either operand can be the integer literal `0` for a null check.
 
-Planned explicit pointer casts use type-conversion syntax and preserve the address. A type alias names the destination pointer type.
+Explicit conversions to and from void pointers use type-conversion syntax and preserve the address. A type alias names the destination pointer type.
 
 ```text
 type PointPtr = ~Point@
 typed := PointPtr(raw)
 ```
 
-Alignment, layout, valid storage, and C access rules remain the programmer's responsibility. Casts cannot add write permissions.
+Recovering a writable pointer requires `~Void@`. Either void pointer can yield a read-only pointer. The caller must recover a type compatible with the original object, including nested pointer qualifications, and respect its alignment and lifetime. A null address stays null.
 
-`Void@` represents C’s `const void *`, and `~Void@` represents `void *`. Any object pointer or compatible array borrow can supply these types while preserving or dropping write permission. The conversion applies to the immediate pointee. Both types have no dereferenceable value or known element stride. Explicit conversion back to a typed pointer is planned.
+`Void@` represents C’s `const void *`, and `~Void@` represents `void *`. Any object pointer or compatible array borrow can supply these types while preserving or dropping write permission. The conversion applies to the immediate pointee. Both types have no dereferenceable value or known element stride. The compiler follows a cast when checking whether a pointer to local storage escapes.
 
 The design also permits taking a temporary's address. This form is planned. The temporary lives to the end of the enclosing block and follows At's read-only defaults.
 

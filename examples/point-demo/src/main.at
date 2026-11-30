@@ -16,6 +16,14 @@ range Failure from 1 to 3:
 struct Route:
 	legs: geo.Point@[2][2]
 
+type ReadingPtr = I64@
+
+function compareReadings(left: Void@, right: Void@) => CInt:
+	a := ReadingPtr(left)@
+	b := ReadingPtr(right)@
+	if a < b: -1
+	else: 1 if a > b
+
 origin: geo.Point := {}
 east: Int := 3
 north: Int := 4
@@ -89,7 +97,10 @@ for k, distance in Checkpoint:
 	if samples[k] != distance: verified &= !forwardOK
 	readings[3 * k] = U8(b"0" + samples[k] / 10)
 	readings[3 * k + 1] = U8(b"0" + samples[k] % 10)
-matches := verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
+# Rank the samples after recording them in route order.
+stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
+median := samples[sampleCount / 2]
+matches := median == $FirstTurn and verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
 
 # Turn each step around in place, then take the steps in reverse order.
 for step: ~geo.Offset@ in steps:

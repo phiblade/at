@@ -145,6 +145,93 @@ with TemporaryDirectory() as tmp:
     """)
     run()
 
+    # Call C through a Void signature, then recover typed access to native buffers.
+    (root / 'bridge.at').write_text('type Bytes = ~U8@\ntype Read = I64@\n')
+    build("""
+        import bridge, stdlib, string, stdio
+        type Seed = (CUInt) => Void
+        type Clear = (~stdio.FILE@) => Void
+        type Raw = ~Void@
+        type ReadOnly = Void@
+
+        function seedAgain(): stdlib.srand
+        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42
+        reset: Seed := seedAgain()
+        reset(7)
+        first := stdlib.rand()
+        stdlib.srand(7)
+        repeat := stdlib.rand() == first
+        bytes: ~U8[] := [0, 0]
+        ptr := bridge.Bytes(string.memset(Raw(bytes), 1, 2))
+        stored := changed(ptr)
+        value := 42
+        read := bridge.Read(ReadOnly(&value))
+        clear: Clear := stdio.clearerr
+        stream := stdio.tmpfile()
+        if stream == 0: 1
+        else:
+            stdio.fputc(42, stream)
+            stdio.rewind(stream)
+            clear(stream)
+            byte := stdio.fgetc(stream)
+            closed := stdio.fclose(stream)
+            42 if repeat and bytes[0] == 1 and bytes[1] == stored and read@ == 42 and ptr == &bytes[0] and bridge.Bytes(0) == 0 and byte == 42 and closed == 0
+    """, '--emit-c')
+    run()
+    subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-o', 'main'],
+                   cwd=root, check=True)
+    run()
+
+    build("""
+        import bridge
+        type Raw = Void@
+        function choose(flag: Bool) => I64:
+            ptr := if flag: bridge.Read(Raw([42]))
+            else: bridge.Read(Raw([1]))
+            ptr@
+        choose(true)
+    """, '--emit-c')
+    run()
+
+    # A linker-provided C function takes an At callable argument and returns
+    # void. A second C call returns a void pointer and records its evaluations.
+    (root / 'callbacks.c').write_text('void seedWith(void (*seed)(unsigned), unsigned n) { seed(n); }\n'
+                                      'void *visit(void *data, int *calls) { ++*calls; return data; }\n')
+    subprocess.run([cc, '-std=c11', '-c', 'callbacks.c', '-o', 'callbacks.o'], cwd=root, check=True)
+    build("""
+        import bridge, stdlib
+        type Seed = (CUInt) => Void
+        function seedWith(seed: Seed, n: CUInt) => Void
+        function visit(data: ~Void@, calls: ~CInt@) => ~Void@
+        calls: ~CInt := 0
+        byte: ~U8 := 0
+        bridge.Bytes(visit(&byte, &calls))@ = 42
+        seedWith(stdlib.srand, 11)
+        first := stdlib.rand()
+        seedWith(stdlib.srand, 11)
+        42 if byte == 42 and calls == 1 and first == stdlib.rand()
+    """, '--link-object', 'callbacks.o')
+    run()
+
+    for source, diagnostic in [
+        ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
+        ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
+        ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
+        ('function bad(x: Void): 0', 'Void requires a pointer or a C function result'),
+        ('function bad() => Void: 0', 'Void requires a pointer or a C function result'),
+        ('function bad() => Void | I64', 'Void requires a pointer or a C function result'),
+        ('struct E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
+        ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
+        ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
+        ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
+        ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
+        ('import bridge, stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
+        ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
+        ('import bridge\nfunction bad(): x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
+        ('type Raw = Void@\nfunction bad(): data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
+    ]:
+        build(source, error=diagnostic)
+
     # Preserve embedded NULs and overlap when moving bytes in native storage.
     build(r"""
         import cstring as s, cctype as c, cstdlib, cstdio.EOF
@@ -252,7 +339,7 @@ with TemporaryDirectory() as tmp:
     for operand in ('true', '"text"', '[1]', '(x: I64) => x'):
         build(f'U8({operand})', error='numeric cast requires an integer, ordinal, or floating-point operand')
     build('x: Bool | I64 := 1\nU8(x)', error='numeric cast requires an integer, ordinal, or floating-point operand')
-    build('Bool(42)', error='cast destination must be an integer or floating-point type')
+    build('Bool(42)', error='cast destination must be an integer, floating-point, or object pointer type')
     build('x: U8 := 300\nx', error='outside U8 range')
 
     (root / 'units.at').write_text('type Scale = F32\n')
