@@ -2568,8 +2568,6 @@ static void resolve_alias(Parser *p, TypeAlias *root)
         } else {
             TypeUse use = a->callable ? FUNCTION_RESULT : PLAIN_ALIAS;
             finish_storage_type(p, &a->target, use);
-            if (a->target.resolved == &void_type && a->errors)
-                fail(p, a->target.name, "a Void C callable cannot declare throws");
             a->resolved = a->target.resolved;
             if (a->callable) {
                 for (Member *m = a->parameters; m; m = m->next)
@@ -4912,6 +4910,33 @@ static void remove_pending_types(Type **types)
     }
 }
 
+/* Check each exposed type once, including callbacks inside recursive records. */
+static void queue_c_type(Parser *p, Alternative **pending, Type *type)
+{
+    while (type && (type->pointee || type->element))
+        type = type->pointee ? type->pointee : type->element;
+    if (!type || type->checked_c_abi || !(type->call_result || type->record || type->alternatives))
+        return;
+    type->checked_c_abi = true;
+    add_alternative(p, pending, type);
+}
+
+static void check_c_callbacks(Parser *p, Type *root, Token where)
+{
+    Alternative *pending = NULL;
+    queue_c_type(p, &pending, root);
+    while (pending) {
+        Type *t = pending->type;
+        pending = pending->next;
+        if (t->errors) fail(p, where, "C callbacks cannot propagate At exceptions");
+        queue_c_type(p, &pending, t->call_result);
+        for (Member *m = t->record ? t->record->fields : t->parameters; m; m = m->next)
+            queue_c_type(p, &pending, m->type.resolved);
+        for (Alternative *a = t->alternatives; a; a = a->next)
+            queue_c_type(p, &pending, a->type);
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -4977,6 +5002,16 @@ static bool check_files(Parser *p) {
             tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
+        for (Structure *s = file->structures; s; s = s->next)
+            if (s->native) check_c_callbacks(p, &s->type, s->type.name);
+        for (Statement *s = file->header_values.first; s; s = s->next)
+            check_c_callbacks(p, s->type.resolved, s->name);
+        for (Function *f = file->functions; f; f = f->next) {
+            if (!is_external(f)) continue;
+            check_c_callbacks(p, f->result.resolved, f->result.name);
+            for (Member *m = f->parameters; m; m = m->next)
+                check_c_callbacks(p, m->type.resolved, m->type.name);
+        }
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             if (!is_external(f) && !f->generic && !f->instance_id) {
                 p->init = has_initializers ? &f->init : NULL;
@@ -5142,8 +5177,6 @@ static bool check_files(Parser *p) {
         }
         for (Function *f = file->functions; f; f = f->next) {
             if (is_external(f) || f->generic) continue;
-            if (f->result.resolved == &void_type && f->errors)
-                fail(p, f->name, "a Void function cannot propagate exceptions");
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;

@@ -38,7 +38,7 @@ typedef struct Type {
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
     unsigned tag;
     bool custom_layout;
-    bool visiting, complete;
+    bool visiting, complete, checked_c_abi;
     struct Type *next_layout;
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
     struct Type *pointee;

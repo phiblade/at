@@ -102,7 +102,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 ## Function and expression basics
 
-An explicit `=> Void` runs the entire body for its effects and can serve as a C callback. Handle any exceptions inside that body. Other functions return their final expression.
+An explicit `=> Void` runs the entire body for its effects. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. Other functions return their final expression.
 
 The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 

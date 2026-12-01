@@ -382,7 +382,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects and can serve as a C callback. Its contract must have no escaping failures. A value-returning function or lambda must end in a value. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
+An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A value-returning function or lambda must end in a value. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
 
 Reference parameters are explicit:
 
@@ -444,7 +444,7 @@ The optional final `*:` clause runs once on every exit from the call expression,
 
 ### C11 calling convention
 
-Fallible At functions return a pointer to the primary exception node. On success they write the result through an output parameter and return `NULL`. Both a `Reader` callback and its target use this C calling convention.
+Fallible At functions return a pointer to the primary exception node. On success they return `NULL`. A value-returning function also writes through an output parameter. A `Void` function needs only the exception pointer return. Both a `Reader` callback and its target use this C calling convention.
 
 ```c
 typedef AtException *(*Reader)(int64_t input, int64_t *result);

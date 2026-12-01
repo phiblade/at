@@ -281,14 +281,42 @@ with TemporaryDirectory() as tmp:
     """, '--link-object', 'callbacks.o')
     run()
 
+    # C may call an At adapter which handles its failures before returning.
+    seed_api = dedent("""
+        structure E: seed: CUInt
+        type Seed = (CUInt) => Void
+        function seedWith(seed: Seed, n: CUInt) => Void
+        function reject(n: CUInt) => Void: throw E{n}
+    """)
+    build(seed_api + dedent("""
+        import stdio
+        function handled(n: CUInt) => Void:
+            reject(n) ?:
+                E: (e: E) => stdio.putchar(CInt(e.seed))
+        seedWith(handled, 42)
+        0
+    """), '--link-object', 'callbacks.o')
+    run(0, stdout=b'*')
+    build(seed_api + 'seedWith(reject, 0)\n0', error='throws contracts differ')
+
+    fallible = 'structure E: x: I64\ntype Action = () => Void throws E\n'
+    for declaration in [
+        'function call(action: Action) => Void',
+        'function getAction() => Action',
+        'type Install = (Action) => Void\nfunction setup(f: Install) => Void',
+        'structure Entry: next: Entry@; action: Action\nfunction watch(e: Entry@) => Void',
+    ]:
+        build(fallible + declaration, error='C callbacks cannot propagate At exceptions')
+    (root / 'bad.at').write_text('header "bad.h"\n' + fallible +
+                                 'type Native: action: Action\n')
+    build('import bad\n0', error='C callbacks cannot propagate At exceptions')
+
     for source, diagnostic in [
         ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
         ('function bad(x: Void): 0', 'Void requires a pointer or a function result'),
-        ('structure E: x: I64\nfunction bad() => Void: throw E{}', 'Void function cannot propagate exceptions'),
         ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
-        ('structure E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
         ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
         ('function bad(p: Void@): ~I64@(p)', 'requires writable storage'),
         ('function bad(p: I64@): U8@(p)', 'void pointer or a pointer to the same object type'),
