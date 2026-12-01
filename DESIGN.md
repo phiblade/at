@@ -39,6 +39,37 @@ Newlines or semicolons separate structure and union member declarations. Structu
 
 A comma-separated list can continue on the next line after a comma. A delimited list can also break just after its opening delimiter or just before its matching closing delimiter. Multiline arithmetic must be split into intermediate expressions, including inside grouping parentheses.
 
+### Notes for a future At formatter
+
+Use the same wrapping rule for call arguments and declaration parameters.
+Keep the whole line together through column 80, counting indentation and
+everything after the closing parenthesis.
+
+If a natural group fits beside the opening `(` and the rest fits on one
+continuation line, break after the comma and align under the first argument.
+In this Warlock call, the slot's two screen coordinates stay together.
+
+```text
+for control in [ButtonB, ButtonA, ButtonY, ButtonX]:
+    slot(r, atlas, world, spells[control], control,
+         94 + CFloat(control) * 94, y)?
+```
+
+Otherwise, break immediately after `(`, indent the arguments or parameters
+one level, and align the closing `)` with the start of the statement. Related
+items can share a line. Keep the comma between groups across the line break.
+
+```text
+function draw(
+    r: ~sdl.Renderer@, atlas: ~sdl.Texture@,
+    world: ~World@, gear: readied.Equipment,
+    slots: spellHud.Slots, scene: loadout.Scene, menu: inventory.Menu
+) => Bool:
+```
+
+Prefer an indented body for `if`, `unless`, and `else`. An inline branch is
+an occasional shorthand. Keep an existing block even when it fits on one line.
+
 ## Comments and documentation
 
 `#` starts a comment through the end of the line. Consecutive `#` lines can form a longer comment. A separate block-comment delimiter remains open.
