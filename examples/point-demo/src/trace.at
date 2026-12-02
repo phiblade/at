@@ -79,12 +79,11 @@ function checkDigit(code: I64) => I64:
 
 # Preserve the first failing trace for inspection.
 function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
-	file: ~stdio.FILE@ := stdio.fopen(path, "wbx")
-	if file == 0: false
-	else:
+	if file := stdio.fopen(path, "wbx"):
 		written := stdio.fwrite(data, 1, count, file)
 		closed := stdio.fclose(file)
-		written == count and closed == 0
+		return written == count and closed == 0
+	false
 
 # When exclusive creation fails, show the first trace if it can be read.
 function showSavedReadings(path: CChar@) => Bool:
