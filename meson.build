@@ -19,6 +19,7 @@ test('standalone compilation', python,
 test('direct file imports', python, args: [files('tests/imports.py'), at])
 test('structures by value', python, args: [files('tests/structs.py'), at])
 test('conditions and comparisons', python, args: [files('tests/conditions.py'), at])
+test('explicit returns', python, args: [files('tests/returns.py'), at])
 test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('range tables', python, args: [files('tests/tables.py'), at])
 test('explicit variants', python, args: [files('tests/variants.py'), at])

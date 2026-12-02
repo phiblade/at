@@ -133,6 +133,8 @@ Token next_token(Lexer *lexer)
     if (token.kind == TOK_NAME) {
         if (token_is(token, "function"))
             token.kind = TOK_FUNCTION;
+        else if (token_is(token, "return"))
+            token.kind = TOK_RETURN;
         else if (token_is(token, "throw"))
             token.kind = TOK_THROW;
         else if (token_is(token, "throws"))

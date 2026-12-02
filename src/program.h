@@ -52,7 +52,7 @@ static inline bool unsized_array(const Type *type) {
     return type && type->element && !type->length;
 }
 
-extern Type i64_type;
+extern Type i64_type, never_type;
 extern Type bool_type;
 extern Type ordinal_type, range_type, u8_type, rune_type, text_type, void_type;
 static inline bool opaque_type(const Type *t) {
@@ -168,14 +168,14 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, HEADER_VALUE } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
     Token token;
     unsigned height;
     bool contains_assignment;
-    bool contains_call;
+    bool contains_call, contains_return;
     bool grouped;
     size_t temporary;
     size_t array_backing; /* Backing for a borrowed array that outlives the generated expression. */
@@ -212,6 +212,8 @@ typedef struct Expr {
         };
         struct Conditional *branch;
         struct Match *match;
+        struct ReturnBlock *result_block;
+        struct { struct Expr *value, *next; struct ReturnBlock *target; } returned;
         RangeTable *range;
         RangeEntry *entry;
         TypeRef pattern;
@@ -315,6 +317,18 @@ typedef struct {
     Statement *last;
 } Body;
 
+/* Collect callable exits and apply the result conversion at the lexical boundary. */
+typedef struct ReturnBlock {
+    Body body;
+    Expr *sites;
+    TypeRef declared; /* Optional result annotation on an inline arm lambda. */
+    Type *expected;
+} ReturnBlock;
+
+static inline bool transfers_control(const Expr *expr) {
+    return expr->kind == RAISE || expr->kind == RETURN;
+}
+
 typedef struct {
     Statement variable; /* Initializer is the range start or the current array element. */
     Statement *value_variable; /* Second binding in a range-table iteration. */
@@ -333,6 +347,7 @@ typedef struct Loop {
 typedef struct Conditional {
     Body binding; /* Optional read-only declaration scoped to the condition and both arms. */
     Expr *condition;
+    Expr *zero_context; /* Inferred callable result can type an otherwise untyped false path. */
     bool scalar_operand; /* An operator expects a numeric or pointer value from either arm. */
     /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
     Body yes;

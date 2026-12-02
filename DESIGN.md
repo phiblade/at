@@ -382,7 +382,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A value-returning function or lambda must end in a value. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
+An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. Explicit results and the fallthrough result participate in the same type inference as alternative match arms. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 
@@ -440,7 +440,7 @@ readPort(file) ?:
 	*: close(file)?
 ```
 
-The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. If an argument panics, it bypasses the enclosing call's `?:` arms and still runs its cleanup. If cleanup alone fails, its failure propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order.
+The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. If an argument panics, it bypasses the enclosing call's `?:` arms and still runs its cleanup. If cleanup alone fails, its failure propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order. An explicit return saves its value before running every cleanup it exits, innermost first. A return from cleanup can replace a pending successful result. A pending exception still propagates.
 
 ### C11 calling convention
 
@@ -911,7 +911,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
 
-The current design omits named function arguments, early return, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 

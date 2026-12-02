@@ -498,16 +498,16 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         view
 > ```
 
-> **Growing a buffer.** `realloc` takes a count of elements and preserves the data already read. The line reader keeps its original pointer until growth succeeds, then updates the pointer and capacity together. [lines.at](examples/point-demo/src/lines.at#L20-L26)
+> **Growing a buffer.** `realloc` takes a count of elements and preserves the data already read. The line reader returns `ReadFailed` immediately if growth fails. It updates the pointer and capacity together after a successful allocation. [lines.at](examples/point-demo/src/lines.at#L19-L25)
 >
 > ```julia
 > if @line.length == @line.capacity:
 >     next: U64 := 64 if @line.capacity == 0 else U64(@line.capacity) * 2
 >     grown: ~U8@ := realloc(@line.data, next) if next <= 0x7fffffffffffffff else 0
->     if grown == 0: ok = false
->     else:
->         @line.data = grown
->         @line.capacity = I64(next)
+>     if grown == 0:
+>         return ReadFailed
+>     @line.data = grown
+>     @line.capacity = I64(next)
 > ```
 
 > **Byte-sized flags.** `0b01` sets the low bit. Shifting the `U8` left by one gives the reverse check its own bit, so one byte can record both results. [main.at](examples/point-demo/src/main.at#L80-L82)

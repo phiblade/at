@@ -103,7 +103,7 @@
       }
     },
     { "include": "#range-loop" },
-    { "name": "keyword.control.at", "match": "\\b(?:if|unless|else|while|do|for|match|throw|throws|panic)\\b" },
+    { "name": "keyword.control.at", "match": "\\b(?:if|unless|else|while|do|for|match|return|throw|throws|panic)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:(?:if|unless)\\b|:(?!=)))" },
     { "name": "keyword.operator.exception.at", "match": "\\?|(?<=\\))[ \\t]*\\K!(?!=)|!(?=[ \\t]*(?:[:,#]|$))" },
     { "name": "keyword.operator.type.at", "match": "\\bis\\b" },
