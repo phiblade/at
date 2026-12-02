@@ -145,7 +145,7 @@ for byte in input:
 lines  # 2
 ```
 
-A function's final statement must produce its result. A `:=` declaration has no value. Assignment to a writable name or field yields the stored value and can end a function. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
+A value-returning function ends with the expression its caller receives. To update and return `n`, write `n += 1` followed by `n` on its own line. The same rule applies to a branch supplying the function result. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
@@ -280,6 +280,15 @@ function portOrDefault(port: I64) => I64:
 		port
 
 portOrDefault(42)
+```
+
+A block condition can introduce a read-only local. In this example the lookup runs once. Both branches can read `id`, including when it is zero. The name goes out of scope after the conditional. The same syntax works with `unless`.
+
+```text
+if id := findPlayer(name):
+    drawPlayer(id)
+else:
+    drawEmptySlot()
 ```
 
 Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.

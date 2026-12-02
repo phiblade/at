@@ -649,6 +649,7 @@ static void emit_conditional(Writer *w, Expr *expr)
     FILE *out = w->out;
     bool keep_left = retains_condition(expr) && !expr->discarded;
     bool tagged_left = keep_left && expr->type->alternatives;
+    emit_statements(w, &branch->binding, false);
     if (tagged_left)
         emit_temporary(w, branch->condition, true);
     else

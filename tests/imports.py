@@ -243,7 +243,7 @@ with TemporaryDirectory() as temp:
     (pkg / "left.at").write_text("import shared\ncount: ~I64 := shared.initial()\n"
                                  "values: ~I64[] := [count, 1]\np := &count\n"
                                  "function seed(): 40\nfunction address() => ~I64@: values\n"
-                                 "increment := (n: I64) => count += n\n")
+                                 "increment := (n: I64): Void => count += n\n")
     entry.write_text("import startup.left as l, startup.left.count as count\n"
                      "l.increment(1)\ncount += 1\n"
                      "42 if l.p@ == 42 and l.address()[0] == 40\n")

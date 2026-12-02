@@ -105,7 +105,7 @@ with TemporaryDirectory() as tmp:
                     I64: (i) => i
                     _: 0
                 I64@: (p) => p[0]
-        function update(p: ~S@, ok: Bool):
+        function update(p: ~S@, ok: Bool) => Void:
             @p.v = Data if ok else 2
         value: ~I64 := 40
         s: ~S := {&value}
@@ -174,7 +174,9 @@ with TemporaryDirectory() as tmp:
     check("""
         function load(v: ~I64@ | I64@ | Bool) => I64:
             match v:
-                ~I64@: (p) => p[0] += 2
+                ~I64@: (p) =>
+                    p[0] += 2
+                    p[0]
                 I64@: (p) => p[0]
                 Bool: 0
         function classify(v: I64@ | I64) => I64:
@@ -323,7 +325,7 @@ with TemporaryDirectory() as tmp:
     """)
     check("""
         function side(p: ~I64@) => Bool: (p[0] += 1) > 0
-        function fallback(b: Bool, p: ~I64@): b or (p[0] += 10)
+        function fallback(b: Bool, p: ~I64@): value := b or (p[0] += 10); value
         function score(v: Bool | I64) => I64:
             match v:
                 Bool: (b) => 1 if b
@@ -335,7 +337,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        function set(p: ~I64@, b: Bool): p[0] = false if b else 42
+        function set(p: ~I64@, b: Bool): p[0] = false if b else 42; p[0]
         answer: ~I64 := 0
         set(&answer, false)
         answer
@@ -420,7 +422,9 @@ with TemporaryDirectory() as tmp:
             if b is Bool and c is U8: load(&b, &c)
             else: 0
         function write(p: ~I64@ | Bool) => I64:
-            if p is ~I64@: p[0] += 1
+            if p is ~I64@:
+                p[0] += 1
+                p[0]
             else: 0
         n: ~I64 := 41
         42 if small(true, "*"[0]) == 42 and write(&n) == 42 and n == 42
@@ -448,7 +452,7 @@ with TemporaryDirectory() as tmp:
             match true:
                 true if v is ordinal: read(v)
                 _: 0
-        function add(slot: ~I64@, v: Keys | I64):
+        function add(slot: ~I64@, v: Keys | I64) => Void:
             if v is Keys: dest(slot)[0] = read(v)
         function dest(p: ~I64@): p
         n: ~I64 := 0
@@ -533,7 +537,7 @@ with TemporaryDirectory() as tmp:
         type CellPtr = ~Cell@
         type Value = I64 | Bool
         structure Cell: v: ~Value
-        function set(p: CellPtr, n: I64): @p.v = n
+        function set(p: CellPtr, n: I64) => Void: @p.v = n
         function number(p: Value@) => I64:
             v := @p
             v if v is I64 else 0

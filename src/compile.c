@@ -1456,7 +1456,20 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = conditional(p, header);
     Conditional *branch = expr->branch;
-    branch->condition = logical_condition(p, header, parse_context_expression(p, depth + 1, true));
+    Lexer peek = p->lexer;
+    Expr *test;
+    if (p->token.kind == TOK_NAME && next_token(&peek).kind == TOK_BIND) {
+        Statement *binding = append_statement(p, &branch->binding);
+        binding->name = take(p);
+        binding->used = true; /* The condition reads the new local. */
+        take(p); /* := */
+        binding->expr = parse_context_expression(p, depth + 1, true);
+        include_child(p, expr, binding->expr);
+        test = node(p, NAME_REF, binding->name);
+    } else {
+        test = parse_context_expression(p, depth + 1, true);
+    }
+    branch->condition = logical_condition(p, header, test);
     include_child(p, expr, branch->condition);
     bool unless = header.kind == TOK_UNLESS;
     expect(p, ':', unless ? "expected ':' after unless condition" : "expected ':' after if condition");
@@ -1631,6 +1644,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                 result = lambda_result(p);
             }
             parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
+            if (arm->lambda) arm->lambda_result = body_result(&arm->body);
             if (result.name.text)
                 bind_arm_result(p, &arm->body, result);
             include_body(p, expr, &arm->body);
@@ -3419,7 +3433,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (condition_context && condition_context->alternatives)
             condition_context = NULL;
         branch->condition->truth_test = !retains_condition(expr) || expr->discarded;
-        resolve(p, scope, branch->condition, condition_context);
+        if (branch->binding.first) {
+            resolve_body(p, &branch->binding, nested, NULL, false);
+            nested.locals = branch->binding.first;
+        }
+        resolve(p, branch->binding.first ? &nested : scope, branch->condition, condition_context);
         nested.condition = branch->condition;
         nested.condition_true = expr->token.kind != TOK_OR;
         resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
@@ -4937,6 +4955,31 @@ static void check_c_callbacks(Parser *p, Type *root, Token where)
     }
 }
 
+static Match *result_arms(const Expr *expr)
+{
+    if (expr->kind == MATCH) return expr->match;
+    if (expr->kind == CALL) return expr->call.handlers;
+    return NULL;
+}
+
+/* Follow only expressions which can supply the successful function result.
+   Assignments in conditions, arguments, cleanup or earlier statements keep
+   their ordinary expression semantics. */
+static void check_implicit_result(Parser *p, Expr *value)
+{
+    if (!value) return;
+    if (value->kind == ASSIGN)
+        fail(p, value->token, "an assignment cannot supply a function result; write the result on its own line");
+    if (value->kind == CONDITIONAL) {
+        check_implicit_result(p, body_result(&value->branch->yes));
+        check_implicit_result(p, alternative_value(value));
+    } else {
+        Match *arms = result_arms(value);
+        for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
+            check_implicit_result(p, body_result(&arm->body));
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -5180,6 +5223,7 @@ static bool check_files(Parser *p) {
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;
+            if (f->result.resolved != &void_type) check_implicit_result(p, result);
             if (f->result.resolved == &never_type)
                 fail(p, f->name, "declare a result type when the function has no successful result to infer");
             if (f->result.resolved->element)
@@ -5210,6 +5254,9 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, message);
                 }
             }
+            Match *arms = e->discarded && e->kind == CALL ? NULL : result_arms(e);
+            for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
+                check_implicit_result(p, arm->lambda_result);
             if (e->kind == RAISE && !e->unevaluated)
                 check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);
             if (e->kind == CALL && e->call.handlers && !e->unevaluated) {

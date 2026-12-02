@@ -46,7 +46,7 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([root / "strict"]).returncode == 42
 
     check("""
-        function index(calls: ~I64@): @calls += 1
+        function index(calls: ~I64@): @calls += 1; @calls
         cols := 3
         grid: ~I64[][cols] := [[1, 2, 3], [4, 5, 6]]
         calls: ~I64 := -1
@@ -92,7 +92,7 @@ with TemporaryDirectory() as temp:
         type Byte = U8
         structure Packet: marker: Byte
         function highest() => Byte: 255
-        function store(p: ~Byte@, b: Byte) => Byte: p@ = b
+        function store(p: ~Byte@, b: Byte) => Byte: p@ = b; p@
         low: Byte := 0
         buffer: ~Byte[] := [low, 65, +255]
         buffer[0] = 42
@@ -257,7 +257,7 @@ with TemporaryDirectory() as temp:
         part + n * 20
     """)
     check("""
-        function bumpFirst(p: ~I64@): p@ = @p + 1
+        function bumpFirst(p: ~I64@) => Void: p@ = @p + 1
         numbers: ~I64[] := [41]
         bumpFirst(numbers)
         numbers[0]
@@ -281,22 +281,22 @@ with TemporaryDirectory() as temp:
         update(boxes) + boxes[1].n
     """)
     check("""
-        function set(flag: ~Bool@): flag@ = true
+        function set(flag: ~Bool@): flag@ = true; flag@
         flags: ~Bool[] := [false]
         42 if set(flags) and flags[0]
     """)
     # The target index runs once, before the RHS overwrites that same element.
     check("""
-        function index(calls: ~I64@): calls[0] += 1
+        function index(calls: ~I64@): calls[0] += 1; calls[0]
         function replace(p: ~I64@): p[1] = 99; 2
-        function update(p: ~I64@, calls: ~I64@): p[index(calls)] += replace(p)
+        function update(p: ~I64@, calls: ~I64@): stored := p[index(calls)] += replace(p); stored
         values: ~I64[] := [0, 18]
         calls: ~I64[] := [0]
         stored := update(values, calls)
         stored + values[1] + calls[0] * 2
     """)
     check("""
-        function bump(p: ~I64@): p@ = @p + 1
+        function bump(p: ~I64@): p@ = @p + 1; p@
         count: ~I64 := 40
         alias := &count
         bump(alias)
@@ -357,7 +357,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         import lib
-        function index(calls: ~I64@): calls[0] += 1
+        function index(calls: ~I64@): calls[0] += 1; calls[0]
         boxes: ~lib.Box[] := [{1}, {1}]
         calls: ~I64 := -1
         distinct := &boxes[index(&calls)] != &boxes[index(&calls)]
@@ -398,7 +398,7 @@ with TemporaryDirectory() as temp:
         42 if @fromEnd == 42 and span(p, &values[1]) == 1
     """)
     check("""
-        function set(p: ~Bool@): p@ = true
+        function set(p: ~Bool@) => Void: p@ = true
         function change(flag: ~Bool): set(&flag); flag
         function read(p: Bool@): @p
         function original(flag: Bool): read(&flag)
@@ -408,15 +408,15 @@ with TemporaryDirectory() as temp:
     check("""
         import lib
         structure Outer: box: ~lib.Box
-        function bump(p: ~I64@): p[0] += 1
+        function bump(p: ~I64@): p[0] += 1; p[0]
         function update(p: ~Outer@): bump(&(@p).box.n)
         obj: ~Outer := {{41}}
         update(&obj)
         lib.read(&obj.box)
     """)
     check("""
-        function nextIndex(calls: ~I64@): calls[0] += 1
-        function bump(p: ~I64@): p@ = @p + 1
+        function nextIndex(calls: ~I64@): calls[0] += 1; calls[0]
+        function bump(p: ~I64@): p@ = @p + 1; p@
         function update(p: ~I64@): bump(&p[0])
         calls: ~I64 := 0
         values: ~I64[] := [0, 40, 0]
@@ -426,7 +426,7 @@ with TemporaryDirectory() as temp:
     # A later call can now mutate a named operand or initializer through its address.
     check("""
         structure Pair: a: I64; b: I64
-        function set(p: ~I64@): p@ = 1
+        function set(p: ~I64@): p@ = 1; p@
         function sum(a: I64, b: I64): a + b
         n: ~I64 := 41
         a := n + set(&n)
@@ -499,7 +499,7 @@ with TemporaryDirectory() as temp:
     check("""
         function relay(slot: I64@@) => I64@: slot@
         structure Cursor: p: I64~@
-        function redirect(slot: I64~@@, dest: I64@): @slot = dest
+        function redirect(slot: I64~@@, dest: I64@) => Void: @slot = dest
         a := 10
         b := 42
         cursor: ~Cursor := {&a}
@@ -534,7 +534,7 @@ with TemporaryDirectory() as temp:
         @@p
     """)
     check("""
-        function redirect(slot: I64~@@, dest: I64@): slot@ = dest
+        function redirect(slot: I64~@@, dest: I64@) => Void: slot@ = dest
         a := 1; b := 20; c := 22
         slots: I64~@[2] := [&a, 0]
         redirect(slots, &b)
@@ -557,7 +557,7 @@ with TemporaryDirectory() as temp:
         structure Route: legs: ~Leg[1 + 1]
         structure Leg: points: ~I64[2]; next: Route@[1]
         function second(route: ~Route@) => ~I64@: @route.legs[1].points
-        function fill(values: ~I64@, n: I64): values[0] += n
+        function fill(values: ~I64@, n: I64) => Void: values[0] += n
         structure Args: data: ~I64[2]; n: I64
         args: ~Args := {data = [1, 2], n = 19}
         fill(..args)
@@ -571,7 +571,7 @@ with TemporaryDirectory() as temp:
     check("""
         structure Buffer: data: ~U8[3]
         function make() => Buffer: {"AB"}
-        function set(p: ~U8@, n: U8): p[1] = n
+        function set(p: ~U8@, n: U8) => Void: p[1] = n
         function get(p: U8@): p[0]
         b: ~Buffer := make()
         set(b.data, 21)
@@ -584,7 +584,7 @@ with TemporaryDirectory() as temp:
     check("""
         structure Row: data: ~I64[1]
         function redirect(slot: ~Row~@@, other: ~Row@): slot@ = other; 21
-        function put(data: ~I64@, n: I64): data[0] = n
+        function put(data: ~I64@, n: I64) => Void: data[0] = n
         a: ~Row := {}; b: ~Row := {}
         p: ~Row~@ := &a
         put(@p.data, redirect(&p, &b))
