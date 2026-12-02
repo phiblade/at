@@ -25,6 +25,56 @@ with TemporaryDirectory() as temp:
             assert run.returncode == expected, (run.returncode, run.stderr, source)
             return result.stderr
 
+    # Test the bound value once. The initializer sees the outer name, both
+    # arms see the new one, and the outer binding survives the conditional.
+    diagnostics = check("""
+        function probe(value: U8, calls: ~I64@) => U8:
+            @calls += 1
+            value
+        function pick(id: U8, calls: ~I64@) => I64:
+            if id := probe(id, calls):
+                40 if id is U8 and id == 7
+            else:
+                2 if id is U8 and id == 0
+        id := 100
+        calls: ~I64 := 0
+        a := pick(7, &calls)
+        b := unless id := probe(0, &calls): pick(id, &calls)
+        a + b if calls == 3 and id == 100
+    """)
+    assert 'unused local' not in diagnostics
+    check("""
+        structure Missing: n: I64
+        function lookup() => I64: throw Missing{42}
+        function use() => I64:
+            if item := lookup()?: item
+            else: 1
+        use() ?: Missing: (e: Missing) => e.n
+    """)
+    check("""
+        function count(n: ~I64) => I64:
+            if active := (n += 1):
+                n += active
+            n
+        count(20)
+    """)
+    for source, error in [
+        ('if id := 4: id\nid', 'unknown name'),
+        ('if id := 1: id = 2\n0', 'assignment requires writable storage'),
+        ('if id := 0: 1\nelse: id := 2\n0', 'duplicate local name'),
+        ('function side() => Void: 1\nif id := side(): 42', 'does not produce a value'),
+        ('v := a := 42', "cannot be used in an expression"),
+        ('function f(x: ~I64): (x = 2)', 'assignment cannot supply a function result'),
+        ('function f(x: ~I64) => I64: if x: x += 1', 'assignment cannot supply a function result'),
+        ('function f(x: ~I64): match x: _: x -= 1', 'assignment cannot supply a function result'),
+        ('function f(x: I64): match x: _: (): I64 => n: ~I64 := 1; n += 1',
+         'assignment cannot supply a function result'),
+        ('f := (x: ~I64) => x += 1\nf(1)', 'assignment cannot supply a function result'),
+        ('structure E: n: I64\nfunction fail() => I64: throw E{}\nfunction f(x: ~I64): fail() ?: E: x = 3',
+         'assignment cannot supply a function result'),
+    ]:
+        check(source, error=error)
+
     check("""
         function hasAll(flags: U32, mask: U32) => Bool: (flags & mask) == mask
         function clearFlags(flags: U32, mask: U32) => U32: flags & !mask
@@ -49,7 +99,7 @@ with TemporaryDirectory() as temp:
         structure Device: flags: ~U8
         function slot(calls: ~I64@): calls@ += 1; calls@ - 1
         function mask(devices: ~Device@) => U8: devices[0].flags = 99; 5
-        function toggle(p: ~U8@) => U8: p@ ^= 1
+        function toggle(p: ~U8@) => U8: p@ ^= 1; p@
         devices: ~Device[] := [{3}]
         calls: ~I64 := 0
         saved := devices[slot(&calls)].flags ^= mask(devices)
@@ -123,7 +173,7 @@ with TemporaryDirectory() as temp:
         portOrDefault(0) - 8080 + portOrDefault(42)
     """)
     check("""
-        function tick(count: ~I64@): count@ += 1
+        function tick(count: ~I64@): count@ += 1; count@
         calls: ~I64 := 0
         unless tick(&calls) == 1 or tick(&calls) > 0:
             calls += 100
@@ -352,7 +402,7 @@ with TemporaryDirectory() as temp:
     check("do: 42\nwhile false", 0)
     # The subject, eligible guards, selected arm, and cleanup each run once, in order.
     check("""
-        function mark(trail: ~I64@, n: I64): trail[0] = trail[0] * 10 + n
+        function mark(trail: ~I64@, n: I64): trail[0] = trail[0] * 10 + n; trail[0]
         trail: ~I64 := 0
         value := match mark(&trail, 1):
             2 if mark(&trail, 9): 0
@@ -420,7 +470,7 @@ with TemporaryDirectory() as temp:
         n
     """)
     check("""
-        function bump(p: ~I64@): p[0] += 2
+        function bump(p: ~I64@): p[0] += 2; p[0]
         function add(a: I64, b: I64): a + b
         n: ~I64 := 40
         sum := add(n, match bump(&n): _: 2)

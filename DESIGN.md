@@ -111,7 +111,7 @@ readback := @p
 
 q is a separate, read-only pointer value to writable integer storage. Changing p does not redirect q.
 
-A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
+A `:=` declaration binds the value of its initializer. A block `if` or `unless` can use that value as its condition. The read-only name is visible in both branches and goes out of scope after the conditional. Declarations are accepted as statements and in these headers. Chained declarations such as `x := y := 5` are invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment.
 
 Use library operations to copy into existing structures or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
@@ -382,7 +382,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A value-returning function or lambda must end in a value. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
+An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A value-returning function or lambda must end in a value. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 

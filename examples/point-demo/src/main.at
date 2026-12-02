@@ -120,17 +120,22 @@ large := trace.encode([byteLimits[1]], 1)
 largeRejected := large is EncodeError and large == InvalidReading
 emptyRejected := trace.invalidInput(trace.encode(samples, 0))
 nullRejected := trace.invalidInput(trace.encode(0, 1))
-status: ~I64 := 0
-for k in Failure:
-	failed := match k:
-		RouteMismatch: blocksToOrigin != expectedBlocks or directBlocks != 5.0 or milesToOrigin != 3.5 or rise != 3 or not home
-		TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
-	if failed and status == 0: status = k
+function firstFailure(routeOK: Bool, samplesOK: Bool) => I64:
+	status: ~I64 := 0
+	for k in Failure:
+		failed := match k:
+			RouteMismatch: not routeOK
+			TraceMismatch: not samplesOK
+		if failed and status == 0: status = k
+	status
+
 function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
 	text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 
-if status != 0:
+routeOK := blocksToOrigin == expectedBlocks and directBlocks == 5.0 and milesToOrigin == 3.5 and rise == 3 and home
+samplesOK := matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected
+if status := firstFailure(routeOK, samplesOK):
 	reportFailure(Route, readings, status)
 	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
-status
+	status

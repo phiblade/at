@@ -30,7 +30,7 @@ with TemporaryDirectory() as temp:
     check(r'''
         import text
         type Byte = U8
-        function change(p: ~U8@): p[0] = b"X"
+        function change(p: ~U8@) => Void: p[0] = b"X"
         original := "猫\n\0!"
         bytes: ~Byte[7] := "猫\n\0!"
         copy := bytes
@@ -76,7 +76,7 @@ with TemporaryDirectory() as temp:
     check(r'''
         type Letter = Rune
         structure Label: first: ~Letter
-        function set(p: ~Rune@, r: Rune): p@ = r
+        function set(p: ~Rune@, r: Rune) => Void: p@ = r
         function tag(x: Rune | U8 | I64):
             match x:
                 c"A": 1

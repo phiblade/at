@@ -331,6 +331,7 @@ typedef struct Loop {
 } Loop;
 
 typedef struct Conditional {
+    Body binding; /* Optional read-only declaration scoped to the condition and both arms. */
     Expr *condition;
     bool scalar_operand; /* An operator expects a numeric or pointer value from either arm. */
     /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
@@ -343,6 +344,7 @@ typedef struct MatchArm {
     Expr *labels; /* NULL for the wildcard. */
     Expr *guard;
     bool lambda, handles_failure;
+    Expr *lambda_result; /* Original tail, before any declared result conversion. */
     size_t outer_local_id; /* Last local allocated before a handler's bindings. */
     Statement *parameter;
     Type *input_type; /* Common narrowed type of this arm's patterns. */

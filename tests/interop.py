@@ -223,7 +223,7 @@ with TemporaryDirectory() as tmp:
         type ReadOnly = Void@
 
         function seedAgain(): stdlib.srand
-        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42
+        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42; p[1]
         reset: Seed := seedAgain()
         reset(7)
         first := stdlib.rand()
@@ -416,7 +416,7 @@ with TemporaryDirectory() as tmp:
         type Count = CInt
         range Codes from 300 to 301:
             Start
-        function bump(p: ~I64@): p@ += 1
+        function bump(p: ~I64@): p@ += 1; p@
         function choose(v: U8 | I64): v is U8
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
@@ -446,7 +446,7 @@ with TemporaryDirectory() as tmp:
     build("""
         import units
         range Band from 3 to 4: Third
-        function next(n: ~I64@): n@ += 1
+        function next(n: ~I64@): n@ += 1; n@
         function whole(n: Double): CInt(n)
         calls: ~I64 := 0
         scale := units.Scale(next(&calls))
