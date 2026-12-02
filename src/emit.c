@@ -80,6 +80,7 @@ static void variable_name(FILE *out, size_t id, Token token)
 static void parameters(FILE *out, Member *first, bool names, Type *result_out)
 {
     fputc('(', out);
+    if (result_out == &void_type) result_out = NULL;
     if (!first && !result_out)
         fputs("void", out);
     for (Member *p = first; p; p = p->next) {
@@ -648,6 +649,7 @@ static void emit_conditional(Writer *w, Expr *expr)
     FILE *out = w->out;
     bool keep_left = retains_condition(expr) && !expr->discarded;
     bool tagged_left = keep_left && expr->type->alternatives;
+    emit_statements(w, &branch->binding, false);
     if (tagged_left)
         emit_temporary(w, branch->condition, true);
     else
@@ -857,10 +859,13 @@ static void emit_fallible_call(Writer *w, Expr *expr)
 {
     FILE *out = w->out;
     Match *handlers = expr->call.handlers;
-    size_t result = ++w->counter;
-    statement_line(w, expr->token);
-    emit_type(out, expr->type);
-    fprintf(out, " at_tmp_%zu;\n", result);
+    size_t result = 0;
+    if (expr->type != &void_type) {
+        result = ++w->counter;
+        statement_line(w, expr->token);
+        emit_type(out, expr->type);
+        fprintf(out, " at_tmp_%zu;\n", result);
+    }
     ErrorTarget *outer = w->on_failure;
     ErrorTarget caught;
     if (handlers) {
@@ -1241,6 +1246,7 @@ static void emit_function(FILE *out, Function *f, bool exceptions) {
     Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions};
     if (f->result.resolved == &void_type) {
         emit_statements(&w, &f->body, false);
+        if (f->errors) fputs("    return NULL;\n", out);
         fputs("}\n", out);
         return;
     }

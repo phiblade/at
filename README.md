@@ -77,7 +77,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >     x: ~I64
 >     y: ~I64
 >
-> function translate(p: ~Point@, dx: I64, dy: I64):
+> function translate(p: ~Point@, dx: I64, dy: I64) => Void:
 >     @p.x += dx
 >     @p.y += dy
 >
@@ -298,11 +298,11 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Writing through a pointer.** `&@point.x` takes the address of the caller’s `x` field so `shift` can update it. `@point.y` reaches the other field directly. `step` is passed by value. [geometry/point.at](examples/point-demo/src/geometry/point.at#L8-L12)
 >
 > ```julia
-> function translate(point: ~Point@, step: Offset):
+> function translate(point: ~Point@, step: Offset) => Void:
 >     shift(&@point.x, step.dx)
 >     @point.y += step.dy
 >
-> function shift(axis: ~I64@, amount: I64): @axis += amount
+> function shift(axis: ~I64@, amount: I64) => Void: @axis += amount
 > ```
 
 > **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L106-L110)
@@ -421,15 +421,17 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         *: code[0] /= 100
 > ```
 
-> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L123-L128)
+> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L123-L130)
 >
 > ```julia
-> status: ~I64 := 0
-> for k in Failure:
->     failed := match k:
->         RouteMismatch: blocksToOrigin != expectedBlocks or directBlocks != 5.0 or milesToOrigin != 3.5 or rise != 3 or not home
->         TraceMismatch: not (matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected)
->     if failed and status == 0: status = k
+> function firstFailure(routeOK: Bool, samplesOK: Bool) => I64:
+>     status: ~I64 := 0
+>     for k in Failure:
+>         failed := match k:
+>             RouteMismatch: not routeOK
+>             TraceMismatch: not samplesOK
+>         if failed and status == 0: status = k
+>     status
 > ```
 
 </details>
@@ -565,17 +567,17 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         written == count and closed == 0
 > ```
 
-> **Formatted output and exit status.** The reporter takes a compile-time `Type` parameter and uses its name to label the readings. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The last line supplies the process exit status. [main.at](examples/point-demo/src/main.at#L129-L136)
+> **Formatted output and exit status.** The reporter takes a compile-time `Type` parameter and uses its name to label the readings. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The condition binds the first failure code for reporting. A nonzero code becomes the exit status. Success yields zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L132-L141)
 >
 > ```julia
 > function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
 >     text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 >
-> if status != 0:
+> if status := firstFailure(routeOK, samplesOK):
 >     reportFailure(Route, readings, status)
 >     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 >     else: trace.showSavedReadings("route-failure.txt")
-> status
+>     status
 > ```
 
 </details>

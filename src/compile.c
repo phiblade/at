@@ -1456,7 +1456,20 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
 {
     Expr *expr = conditional(p, header);
     Conditional *branch = expr->branch;
-    branch->condition = logical_condition(p, header, parse_context_expression(p, depth + 1, true));
+    Lexer peek = p->lexer;
+    Expr *test;
+    if (p->token.kind == TOK_NAME && next_token(&peek).kind == TOK_BIND) {
+        Statement *binding = append_statement(p, &branch->binding);
+        binding->name = take(p);
+        binding->used = true; /* The condition reads the new local. */
+        take(p); /* := */
+        binding->expr = parse_context_expression(p, depth + 1, true);
+        include_child(p, expr, binding->expr);
+        test = node(p, NAME_REF, binding->name);
+    } else {
+        test = parse_context_expression(p, depth + 1, true);
+    }
+    branch->condition = logical_condition(p, header, test);
     include_child(p, expr, branch->condition);
     bool unless = header.kind == TOK_UNLESS;
     expect(p, ':', unless ? "expected ':' after unless condition" : "expected ':' after if condition");
@@ -1631,6 +1644,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                 result = lambda_result(p);
             }
             parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
+            if (arm->lambda) arm->lambda_result = body_result(&arm->body);
             if (result.name.text)
                 bind_arm_result(p, &arm->body, result);
             include_body(p, expr, &arm->body);
@@ -2568,8 +2582,6 @@ static void resolve_alias(Parser *p, TypeAlias *root)
         } else {
             TypeUse use = a->callable ? FUNCTION_RESULT : PLAIN_ALIAS;
             finish_storage_type(p, &a->target, use);
-            if (a->target.resolved == &void_type && a->errors)
-                fail(p, a->target.name, "a Void C callable cannot declare throws");
             a->resolved = a->target.resolved;
             if (a->callable) {
                 for (Member *m = a->parameters; m; m = m->next)
@@ -3421,7 +3433,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (condition_context && condition_context->alternatives)
             condition_context = NULL;
         branch->condition->truth_test = !retains_condition(expr) || expr->discarded;
-        resolve(p, scope, branch->condition, condition_context);
+        if (branch->binding.first) {
+            resolve_body(p, &branch->binding, nested, NULL, false);
+            nested.locals = branch->binding.first;
+        }
+        resolve(p, branch->binding.first ? &nested : scope, branch->condition, condition_context);
         nested.condition = branch->condition;
         nested.condition_true = expr->token.kind != TOK_OR;
         resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
@@ -4912,6 +4928,58 @@ static void remove_pending_types(Type **types)
     }
 }
 
+/* Check each exposed type once, including callbacks inside recursive records. */
+static void queue_c_type(Parser *p, Alternative **pending, Type *type)
+{
+    while (type && (type->pointee || type->element))
+        type = type->pointee ? type->pointee : type->element;
+    if (!type || type->checked_c_abi || !(type->call_result || type->record || type->alternatives))
+        return;
+    type->checked_c_abi = true;
+    add_alternative(p, pending, type);
+}
+
+static void check_c_callbacks(Parser *p, Type *root, Token where)
+{
+    Alternative *pending = NULL;
+    queue_c_type(p, &pending, root);
+    while (pending) {
+        Type *t = pending->type;
+        pending = pending->next;
+        if (t->errors) fail(p, where, "C callbacks cannot propagate At exceptions");
+        queue_c_type(p, &pending, t->call_result);
+        for (Member *m = t->record ? t->record->fields : t->parameters; m; m = m->next)
+            queue_c_type(p, &pending, m->type.resolved);
+        for (Alternative *a = t->alternatives; a; a = a->next)
+            queue_c_type(p, &pending, a->type);
+    }
+}
+
+static Match *result_arms(const Expr *expr)
+{
+    if (expr->kind == MATCH) return expr->match;
+    if (expr->kind == CALL) return expr->call.handlers;
+    return NULL;
+}
+
+/* Follow only expressions which can supply the successful function result.
+   Assignments in conditions, arguments, cleanup or earlier statements keep
+   their ordinary expression semantics. */
+static void check_implicit_result(Parser *p, Expr *value)
+{
+    if (!value) return;
+    if (value->kind == ASSIGN)
+        fail(p, value->token, "an assignment cannot supply a function result; write the result on its own line");
+    if (value->kind == CONDITIONAL) {
+        check_implicit_result(p, body_result(&value->branch->yes));
+        check_implicit_result(p, alternative_value(value));
+    } else {
+        Match *arms = result_arms(value);
+        for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
+            check_implicit_result(p, body_result(&arm->body));
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -4977,6 +5045,16 @@ static bool check_files(Parser *p) {
             tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
+        for (Structure *s = file->structures; s; s = s->next)
+            if (s->native) check_c_callbacks(p, &s->type, s->type.name);
+        for (Statement *s = file->header_values.first; s; s = s->next)
+            check_c_callbacks(p, s->type.resolved, s->name);
+        for (Function *f = file->functions; f; f = f->next) {
+            if (!is_external(f)) continue;
+            check_c_callbacks(p, f->result.resolved, f->result.name);
+            for (Member *m = f->parameters; m; m = m->next)
+                check_c_callbacks(p, m->type.resolved, m->type.name);
+        }
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             if (!is_external(f) && !f->generic && !f->instance_id) {
                 p->init = has_initializers ? &f->init : NULL;
@@ -5142,11 +5220,10 @@ static bool check_files(Parser *p) {
         }
         for (Function *f = file->functions; f; f = f->next) {
             if (is_external(f) || f->generic) continue;
-            if (f->result.resolved == &void_type && f->errors)
-                fail(p, f->name, "a Void function cannot propagate exceptions");
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;
+            if (f->result.resolved != &void_type) check_implicit_result(p, result);
             if (f->result.resolved == &never_type)
                 fail(p, f->name, "declare a result type when the function has no successful result to infer");
             if (f->result.resolved->element)
@@ -5177,6 +5254,9 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, message);
                 }
             }
+            Match *arms = e->discarded && e->kind == CALL ? NULL : result_arms(e);
+            for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
+                check_implicit_result(p, arm->lambda_result);
             if (e->kind == RAISE && !e->unevaluated)
                 check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);
             if (e->kind == CALL && e->call.handlers && !e->unevaluated) {

@@ -61,7 +61,7 @@ with TemporaryDirectory() as temp:
     build("function make() => Size: n := 42; {n, 0}\nmake().width\n" + size)
     build(size + "function make(): v: Size := {42, 0}; v\nmake().width")
 
-    build("structure P: x: ~I64\nfunction bump(p: ~P): p.x = p.x + 2\n"
+    build("structure P: x: ~I64\nfunction bump(p: ~P): p.x = p.x + 2; p.x\n"
           "p: ~P := {20}; bump(p) + p.x")
 
     point = "structure Point: x: ~I64\n"
@@ -73,7 +73,7 @@ with TemporaryDirectory() as temp:
         rows[0].value@ if @p.value == &n
     """)
     build(point + "structure Box: point: ~Point\n"
-          "function set(p: ~I64@): p@ = 42\n"
+          "function set(p: ~I64@): p@ = 42; p@\n"
           "function write(b: ~Box@): set(&@b.point.x)\n"
           "function read(b: Box@): @b.point.x\n"
           "b: ~Box := {{0}}; write(&b); read(&b)")
@@ -81,7 +81,7 @@ with TemporaryDirectory() as temp:
     # Each compound update selects its destination exactly once.
     build(point + "function choose(calls: ~I64@): (calls[0] += 1) == 1\n"
           "function bump(p: ~Point@, q: ~Point@, calls: ~I64@):\n"
-          "\t@(p if choose(calls) else q).x += 1\n"
+          "\tstored := @(p if choose(calls) else q).x += 1\n\tstored\n"
           "a: ~Point := {40}; b: ~Point := {10}; calls: ~I64 := 0\n"
           "first := bump(&a, &b, &calls); second := bump(&a, &b, &calls)\n"
           "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11")
@@ -121,7 +121,7 @@ with TemporaryDirectory() as temp:
     """)
     build("""
         structure Buffer: data: ~I64@; count: I64
-        function update(data: ~I64@, count: I64): data[count - 1] += data[0]
+        function update(data: ~I64@, count: I64): data[count - 1] += data[0]; data[count - 1]
         function view(data: ~I64@): Buffer{data, 2}
         values: ~I64[] := [20, 2]
         fixed := Buffer{count = 2, data = values}

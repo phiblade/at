@@ -56,7 +56,7 @@ with TemporaryDirectory() as temp:
         v
     """)
     check("""
-        function bump(x: ~I64@): @x += 1
+        function bump(x: ~I64@): @x += 1; @x
         x: ~I64 := 40
         p := alloc(bump(&x))
         q := alloc(bump(&x))
@@ -166,7 +166,7 @@ with TemporaryDirectory() as temp:
 
     # Force allocator failure. An initializer still runs once, and its value is never stored through null.
     check("""
-        function bump(p: ~I64@): @p += 1
+        function bump(p: ~I64@): @p += 1; @p
         n: ~I64 := 0
         p := alloc(bump(&n))
         live := p != 0

@@ -34,7 +34,7 @@ with TemporaryDirectory() as tmp:
         import ops
         type AlsoStep = (I64) => I64
         function pick(useLocal: Bool): local if useLocal else ops.increment
-        function local(x: ~I64): x += 2
+        function local(x: ~I64): x += 2; x
         first: AlsoStep := pick(false)
         second := pick(true)
         42 if ops.twice(first, 40) == 42 and second(40) == 42
@@ -96,7 +96,9 @@ with TemporaryDirectory() as tmp:
     # shadow an outer name, and its address argument can be writable.
     check("""
         n: ~I64 := 40
-        bump := (n: ~I64@) => n[0] += 2
+        bump := (n: ~I64@) =>
+            n[0] += 2
+            n[0]
         42 if n == 40 and bump(&n) == 42 and n == 42
     """)
 
@@ -136,13 +138,14 @@ with TemporaryDirectory() as tmp:
     """)
 
     # A lambda returned by a function gets its own locals, with nested scopes
-    # free to shadow a parameter. The final assignment supplies the result.
+    # free to shadow a parameter.
     check("""
         function make(): (x: ~I64) =>
             step := if x > 0:
                 x := 2
                 x
             x += step
+            x
         make()(40)
     """)
 
@@ -185,7 +188,7 @@ with TemporaryDirectory() as tmp:
     # callback accepts an unnamed structure initializer and a scalar in order.
     check("""
         structure Box: n: I64
-        function bump(p: ~I64@): p[0] += 1
+        function bump(p: ~I64@): p[0] += 1; p[0]
         function select(p: ~I64@):
             bump(p)
             combine

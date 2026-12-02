@@ -111,7 +111,7 @@ readback := @p
 
 q is a separate, read-only pointer value to writable integer storage. Changing p does not redirect q.
 
-A declaration with `:=` is a statement and has no value of its own. Its initializer must be an expression, so `x := y := 5` is invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment. Expression operations without a meaningful result yield `0`.
+A `:=` declaration binds the value of its initializer. A block `if` or `unless` can use that value as its condition. The read-only name is visible in both branches and goes out of scope after the conditional. Declarations are accepted as statements and in these headers. Chained declarations such as `x := y := 5` are invalid. Both `=` and compound assignments yield the stored value. An assignment cannot be nested inside another assignment.
 
 Use library operations to copy into existing structures or arrays and to compare their contents. Declaration with `:=`, parameter passing, and returns use shallow value copies.
 
@@ -382,7 +382,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects and can serve as a C callback. Its contract must have no escaping failures. A value-returning function or lambda must end in a value. A final name expression reads the stored value. With the current assignment semantics, a final `x = value` also supplies a result. A final `x := value` leaves the function without a result and is a compile error.
+An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A value-returning function or lambda must end in a value. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 
@@ -444,7 +444,7 @@ The optional final `*:` clause runs once on every exit from the call expression,
 
 ### C11 calling convention
 
-Fallible At functions return a pointer to the primary exception node. On success they write the result through an output parameter and return `NULL`. Both a `Reader` callback and its target use this C calling convention.
+Fallible At functions return a pointer to the primary exception node. On success they return `NULL`. A value-returning function also writes through an output parameter. A `Void` function needs only the exception pointer return. Both a `Reader` callback and its target use this C calling convention.
 
 ```c
 typedef AtException *(*Reader)(int64_t input, int64_t *result);
@@ -898,6 +898,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
 - Consider `elif condition:` for successive branches aligned with a block `if`.
+- Consider bindings inside compound conditions, such as `if enabled and (found := hasItem()):`. Short-circuiting can skip the initializer. Which branches and later operands can read the name when initialization is guaranteed?
 - Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.

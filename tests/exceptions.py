@@ -93,6 +93,33 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
+    # A Void success carries no value. Direct, indirect and lambda calls
+    # share the same failure channel and run cleanup on either exit.
+    build("""
+        structure Fault: code: I64
+        type Task = (~I64@, Bool) => Void throws Fault
+        function step(count: ~I64@, fail: Bool) => Void:
+            if fail: throw Fault{40}
+            @count += 1
+        function relay(f: Task, count: ~I64@, fail: Bool) => Void throws Fault:
+            f(count, fail) ?:
+                *: @count += 1
+        function perform() => I64:
+            task: Task := (count: ~I64@, bad: Bool): Void => step(count, bad)?
+            n: ~I64 := 0
+            relay(task, &n, false)?
+            relay(step, &n, true) ?:
+                Fault: n += 39
+            n
+        perform()?
+    """)
+    run()
+    void_panic = 'structure Fault: n: I64\nfunction stop() => Void: panic Fault{1}\n'
+    build(void_panic + 'stop()!\n0')
+    run(1, 'uncaught panic Fault')
+    build(void_panic + 'stop()?\n0', error="call that can panic requires '!'")
+    build(void_panic + 'v := stop()!\n0', error='does not produce a value')
+
     # Inferred effects travel through indirect recursion and a forward-returned
     # lambda. The callee and its arguments are inside the cleanup boundary.
     build("""

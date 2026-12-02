@@ -223,7 +223,7 @@ with TemporaryDirectory() as tmp:
         type ReadOnly = Void@
 
         function seedAgain(): stdlib.srand
-        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42
+        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42; p[1]
         reset: Seed := seedAgain()
         reset(7)
         first := stdlib.rand()
@@ -281,14 +281,42 @@ with TemporaryDirectory() as tmp:
     """, '--link-object', 'callbacks.o')
     run()
 
+    # C may call an At adapter which handles its failures before returning.
+    seed_api = dedent("""
+        structure E: seed: CUInt
+        type Seed = (CUInt) => Void
+        function seedWith(seed: Seed, n: CUInt) => Void
+        function reject(n: CUInt) => Void: throw E{n}
+    """)
+    build(seed_api + dedent("""
+        import stdio
+        function handled(n: CUInt) => Void:
+            reject(n) ?:
+                E: (e: E) => stdio.putchar(CInt(e.seed))
+        seedWith(handled, 42)
+        0
+    """), '--link-object', 'callbacks.o')
+    run(0, stdout=b'*')
+    build(seed_api + 'seedWith(reject, 0)\n0', error='throws contracts differ')
+
+    fallible = 'structure E: x: I64\ntype Action = () => Void throws E\n'
+    for declaration in [
+        'function call(action: Action) => Void',
+        'function getAction() => Action',
+        'type Install = (Action) => Void\nfunction setup(f: Install) => Void',
+        'structure Entry: next: Entry@; action: Action\nfunction watch(e: Entry@) => Void',
+    ]:
+        build(fallible + declaration, error='C callbacks cannot propagate At exceptions')
+    (root / 'bad.at').write_text('header "bad.h"\n' + fallible +
+                                 'type Native: action: Action\n')
+    build('import bad\n0', error='C callbacks cannot propagate At exceptions')
+
     for source, diagnostic in [
         ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
         ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
         ('function bad(x: Void): 0', 'Void requires a pointer or a function result'),
-        ('structure E: x: I64\nfunction bad() => Void: throw E{}', 'Void function cannot propagate exceptions'),
         ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
-        ('structure E: x: I64\ntype Bad = () => Void throws E', 'Void C callable cannot declare throws'),
         ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
         ('function bad(p: Void@): ~I64@(p)', 'requires writable storage'),
         ('function bad(p: I64@): U8@(p)', 'void pointer or a pointer to the same object type'),
@@ -388,7 +416,7 @@ with TemporaryDirectory() as tmp:
         type Count = CInt
         range Codes from 300 to 301:
             Start
-        function bump(p: ~I64@): p@ += 1
+        function bump(p: ~I64@): p@ += 1; p@
         function choose(v: U8 | I64): v is U8
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
@@ -418,7 +446,7 @@ with TemporaryDirectory() as tmp:
     build("""
         import units
         range Band from 3 to 4: Third
-        function next(n: ~I64@): n@ += 1
+        function next(n: ~I64@): n@ += 1; n@
         function whole(n: Double): CInt(n)
         calls: ~I64 := 0
         scale := units.Scale(next(&calls))
