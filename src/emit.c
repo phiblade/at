@@ -301,8 +301,8 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RAISE: case TYPE_PATTERN:
-        abort(); /* A pattern is only emitted by its match. */
+    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN:
+        abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
         emit_payload(out, expr->type);
@@ -462,7 +462,14 @@ typedef struct {
 } ErrorTarget;
 
 typedef struct {
+    Type *type;
+    size_t label, value;
+    bool used;
+} ReturnTarget;
+
+typedef struct {
     FILE *out;
+    ReturnTarget *on_return;
     ErrorTarget *on_failure;
     bool fallible, entry, exceptions;
     size_t counter;
@@ -508,7 +515,7 @@ static void emit_body_result(Writer *w, const Body *arm, const Expr *choice)
     Expr *value = emit_statements(w, arm, result != 0);
     if (value) {
         emit_inputs(w, value);
-        if (value->kind == RAISE) return;
+        if (transfers_control(value) || value->type == &never_type) return;
         statement_line(w, value->token);
         fprintf(w->out, "at_tmp_%zu = ", result);
         if (choice->type->alternatives)
@@ -583,7 +590,7 @@ static void emit_match(Writer *w, Expr *expr)
     FILE *out = w->out;
     Match *match = expr->match;
     emit_temporary(w, match->subject, true);
-    if (!expr->discarded) {
+    if (!expr->discarded && expr->type != &void_type) {
         expr->temporary = ++w->counter;
         statement_line(w, expr->token);
         emit_type(out, expr->type);
@@ -654,7 +661,7 @@ static void emit_conditional(Writer *w, Expr *expr)
         emit_temporary(w, branch->condition, true);
     else
         emit_inputs(w, branch->condition);
-    if (!expr->discarded) {
+    if (!expr->discarded && expr->type != &void_type) {
         expr->temporary = ++w->counter;
         statement_line(w, expr->token);
         emit_type(out, expr->type);
@@ -917,7 +924,7 @@ static void emit_fallible_call(Writer *w, Expr *expr)
         Expr *value = emit_statements(w, &arm->body, !expr->discarded);
         if (value) {
             emit_inputs(w, value);
-            if (value->kind != RAISE) {
+            if (!transfers_control(value) && value->type != &never_type) {
                 statement_line(w, value->token);
                 fprintf(out, "at_tmp_%zu = ", result);
                 emit_value(out, value);
@@ -939,38 +946,117 @@ static void emit_fallible_call(Writer *w, Expr *expr)
     fprintf(out, "}\nat_done_%zu: ;\n", caught.id);
 }
 
+static ReturnTarget return_target(Writer *w, Type *type, bool keep)
+{
+    ReturnTarget target = {.type = type, .label = ++w->counter};
+    if (keep && type != &void_type) {
+        target.value = ++w->counter;
+        indent_line(w);
+        emit_type(w->out, type);
+        fprintf(w->out, " at_tmp_%zu;\n", target.value);
+    }
+    return target;
+}
+
+static void jump_to_return(Writer *w)
+{
+    w->on_return->used = true;
+    fprintf(w->out, "goto at_return_%zu;\n", w->on_return->label);
+}
+
+/* Capture the successful value before any cleanup can change its source. */
+static void store_return_value(Writer *w, Expr *value)
+{
+    if (value->token.kind == TOK_RETURN && value->kind == LITERAL) return;
+    emit_inputs(w, value);
+    if (transfers_control(value) || value->type == &never_type) return;
+    statement_line(w, value->token);
+    if (w->on_return->value)
+        fprintf(w->out, "at_tmp_%zu = ", w->on_return->value);
+    else
+        fputs("(void)", w->out);
+    emit_as(w->out, value, w->on_return->type);
+    fputs(";\n", w->out);
+}
+
+static void emit_result_block(Writer *w, Expr *expr)
+{
+    ReturnTarget *outer = w->on_return;
+    ReturnTarget target = return_target(w, expr->type, !expr->discarded);
+    w->on_return = &target;
+    Expr *tail = emit_statements(w, &expr->result_block->body, expr->type != &void_type);
+    if (tail) store_return_value(w, tail);
+    if (target.used) fprintf(w->out, "at_return_%zu: ;\n", target.label);
+    expr->temporary = target.value;
+    w->on_return = outer;
+}
+
+/* Ordinary completion and a pending exception both enter cleanup here.
+   A return adds one more incoming edge, carrying its saved result. */
+static void returning_edge(Writer *w, ReturnTarget *target, size_t flag)
+{
+    if (target->used)
+        fprintf(w->out, "goto at_next_%zu;\nat_return_%zu: at_leaving_%zu = 1;\nat_next_%zu: ;\n",
+                target->label, target->label, flag, target->label);
+}
+
 /* A failure in the protected expression converges with success before cleanup.
    Cleanup has its own destination so a second failure can be attached. */
 static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
 {
     ErrorTarget *outer = w->on_failure;
-    ErrorTarget pending;
-    bool protect = cleanup && cleanup->first && w->exceptions;
-    if (protect) {
+    ReturnTarget *dest = w->on_return;
+    bool clean = cleanup && cleanup->first;
+    bool unwind = clean && dest && expr->contains_return;
+    ReturnTarget leaving = {0};
+    if (unwind) {
+        leaving = return_target(w, dest->type, dest->value != 0);
+        fprintf(w->out, "int at_leaving_%zu = 0;\n", leaving.label);
+        w->on_return = &leaving;
+    }
+    ErrorTarget pending = {0};
+    if (clean && w->exceptions) {
         pending = error_target(w);
         w->on_failure = &pending;
     }
     if (expr->kind == MATCH) emit_match(w, expr);
     else emit_fallible_call(w, expr);
     w->on_failure = outer;
-    if (!cleanup || !cleanup->first) return;
-    if (!protect || !pending.used) {
-        if (protect) fprintf(w->out, "(void)at_err_%zu;\n", pending.id);
-        emit_statements(w, cleanup, false);
-        return;
-    }
+    if (!clean) return;
+
     landing(w->out, pending);
-    ErrorTarget secondary = error_target(w);
-    w->on_failure = &secondary;
+    if (pending.id && !pending.used) fprintf(w->out, "(void)at_err_%zu;\n", pending.id);
+    ReturnTarget done = leaving;
+    if (unwind) {
+        returning_edge(w, &leaving, leaving.label);
+        done.label = ++w->counter;
+        done.used = false;
+        w->on_return = &done;
+    }
+    ErrorTarget secondary = {0};
+    if (pending.used) {
+        secondary = error_target(w);
+        w->on_failure = &secondary;
+    }
     emit_statements(w, cleanup, false);
     w->on_failure = outer;
-    landing(w->out, secondary);
-    indent_line(w);
-    fprintf(w->out, "if (at_err_%zu) at_attach(&at_err_%zu, at_err_%zu);\n",
-            secondary.id, pending.id, secondary.id);
-    indent_line(w);
-    fprintf(w->out, "if (at_err_%zu) ", pending.id);
-    forward_failure(w, pending.id);
+    w->on_return = dest;
+    if (unwind) returning_edge(w, &done, leaving.label);
+    if (pending.used) {
+        landing(w->out, secondary);
+        indent_line(w);
+        fprintf(w->out, "if (at_err_%zu) at_attach(&at_err_%zu, at_err_%zu);\n",
+                secondary.id, pending.id, secondary.id);
+        indent_line(w);
+        fprintf(w->out, "if (at_err_%zu) ", pending.id);
+        forward_failure(w, pending.id);
+    }
+    if (unwind) {
+        fprintf(w->out, "if (at_leaving_%zu) { ", leaving.label);
+        if (dest->value) fprintf(w->out, "at_tmp_%zu = at_tmp_%zu; ", dest->value, leaving.value);
+        jump_to_return(w);
+        fputs("}\n", w->out);
+    }
 }
 
 /* Evaluate nested operations once in source order before emitting the root.
@@ -1013,6 +1099,12 @@ static void emit_inputs(Writer *w, Expr *expr) {
         expr->temporary = id;
     } else if (expr->kind == RELEASE) {
         emit_inputs(w, expr->memory.operand);
+    } else if (expr->kind == RESULT_BLOCK) {
+        emit_result_block(w, expr);
+    } else if (expr->kind == RETURN) {
+        store_return_value(w, expr->returned.value);
+        indent_line(w);
+        jump_to_return(w);
     } else if (expr->kind == RAISE) {
         emit_raise(w, expr);
     } else if (expr->kind == CALL && expr->call.failure_suffix) {
@@ -1174,10 +1266,12 @@ static void emit_loop(Writer *w, const Loop *loop)
     if (!test)
         test = emit_statements(w, &loop->body, true);
     emit_inputs(w, test);
-    statement_line(w, test->token);
-    fputs("if (!(", w->out);
-    emit_expr(w->out, test);
-    fputs(")) break;\n", w->out);
+    if (!transfers_control(test)) {
+        statement_line(w, test->token);
+        fputs("if (!(", w->out);
+        emit_expr(w->out, test);
+        fputs(")) break;\n", w->out);
+    }
     if (loop->precondition)
         emit_statements(w, &loop->body, false);
     --w->indent;
@@ -1207,9 +1301,10 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         }
         emit_inputs(w, s->expr);
-        if (s->expr->kind == RAISE || (s->expr->kind == CALL && s->expr->discarded &&
+        if (transfers_control(s->expr) || (s->expr->kind == CALL && s->expr->discarded &&
             s->expr->call.failure_suffix)) continue;
-        if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH) && s->expr->discarded)
+        if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH || s->expr->kind == RESULT_BLOCK) &&
+            (s->expr->discarded || s->expr->type == &void_type))
             continue;
         statement_line(w, s->expr->token);
         if (s->name.text) {

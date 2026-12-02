@@ -14,19 +14,18 @@ structure Line:
 # The length excludes the newline. Embedded NUL bytes belong to the line.
 function readLine(file: ~stdio.FILE@, line: ~Line@) => ReadStatus:
 	@line.length = 0
-	ok: ~Bool := true
 	byte: ~CInt := stdio.fgetc(file)
-	while ok and byte >= 0 and byte != b"\n":
+	while byte >= 0 and byte != b"\n":
 		if @line.length == @line.capacity:
 			next: U64 := 64 if @line.capacity == 0 else U64(@line.capacity) * 2
 			grown: ~U8@ := realloc(@line.data, next) if next <= 0x7fffffffffffffff else 0
-			if grown == 0: ok = false
-			else:
-				@line.data = grown
-				@line.capacity = I64(next)
-		if ok:
-			@line.data[@line.length] = U8(byte)
-			@line.length += 1
-			byte = stdio.fgetc(file)
-	if not ok or stdio.ferror(file) != 0: ReadFailed
-	else: LineReady if byte >= 0 or @line.length > 0 else EndOfFile
+			if grown == 0:
+				return ReadFailed
+			@line.data = grown
+			@line.capacity = I64(next)
+		@line.data[@line.length] = U8(byte)
+		@line.length += 1
+		byte = stdio.fgetc(file)
+	if stdio.ferror(file) != 0:
+		return ReadFailed
+	LineReady if byte >= 0 or @line.length > 0 else EndOfFile

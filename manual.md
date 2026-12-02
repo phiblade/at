@@ -102,7 +102,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 ## Function and expression basics
 
-An explicit `=> Void` runs the entire body for its effects. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. Other functions return their final expression.
+An explicit `=> Void` runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
 The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
@@ -145,7 +145,9 @@ for byte in input:
 lines  # 2
 ```
 
-A value-returning function ends with the expression its caller receives. To update and return `n`, write `n += 1` followed by `n` on its own line. The same rule applies to a branch supplying the function result. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
+Falling through a value-returning function gives the caller its final expression. An explicit `return` exits the nearest function or lambda, including a lambda written as a match or exception handler arm. A plain arm shares the enclosing function. Top-level code in `main.at` supplies its exit status through its final statement. To update and return `n`, write `n += 1` followed by `n` on its own line. The same rule applies to a branch supplying the function result. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
+
+At evaluates the return value before running any enclosing `*:` clauses, from the innermost out. A cleanup failure propagates. A return inside cleanup can replace a pending successful result. An exception already propagating stays primary.
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
 
@@ -212,7 +214,7 @@ step := increment
 twice(step, 40)  # 42
 ```
 
-A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The compiler infers the result type from the final expression. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The compiler infers the result type from explicit returns and the fallthrough expression, combining alternatives as it does for a `match`. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
 
 ```text
 twice((x: I64) => x + 1, 40)  # 42

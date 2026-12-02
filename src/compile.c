@@ -10,7 +10,7 @@
 enum { MAX_DEPTH = 256 };
 
 static Type meta_type = {.name = {.text = "Type", .length = 4}};
-static Type never_type; /* Raising a failure has no successful result. */
+Type never_type; /* This path transfers control before it produces a value. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
@@ -75,6 +75,7 @@ typedef struct UnusedLocal {
 typedef struct {
     Expr *first, *second;
     MatchArm *arm;
+    Expr *returns;
 } TypeSources;
 
 typedef struct Inference {
@@ -117,6 +118,7 @@ typedef union {
     Conditional branch;
     Match match;
     MatchArm arm;
+    ReturnBlock return_block;
     FailureScope failure_scope;
     RangeTable table;
     RangeEntry entry;
@@ -158,6 +160,7 @@ typedef struct {
     SourceFile *file;
     Lexer lexer;
     Token token;
+    ReturnBlock *return_block;
     Function *lambdas; /* Appended after the named functions of the current file. */
     size_t next_local_id, escape_check, failure_sites;
     Type *pointers;
@@ -262,7 +265,7 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
-    expr->contains_call = kind == CALL || kind == RAISE || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
+    expr->contains_call = kind == CALL || kind == RETURN || kind == RAISE || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
     return expr;
 }
 
@@ -272,6 +275,7 @@ static void include_child(Parser *p, Expr *parent, const Expr *child)
     if (parent->kind != FUNCTION_REF && parent->kind != SIZE_OF && parent->kind != ALIGN_OF) {
         parent->contains_assignment |= child->contains_assignment;
         parent->contains_call |= child->contains_call;
+        if (parent->kind != RESULT_BLOCK) parent->contains_return |= child->contains_return;
     }
     if (child->height >= MAX_DEPTH)
         fail(p, parent->token, "expression is too deeply nested");
@@ -1065,6 +1069,24 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         return;
     }
     Token keyword = p->token;
+    if (accept(p, TOK_RETURN)) {
+        if (!p->return_block)
+            fail(p, keyword, "return requires a function or lambda");
+        Expr *exit = s->expr = node(p, RETURN, keyword);
+        exit->contains_return = true;
+        exit->returned.next = p->return_block->sites;
+        p->return_block->sites = exit;
+        int next = p->token.kind;
+        if (next == TOK_NEWLINE || next == TOK_END || next == ';' ||
+            next == ',' || next == ')' || next == ']' || next == '}') {
+            exit->returned.value = node(p, LITERAL, keyword);
+            exit->returned.value->type = &void_type;
+        } else {
+            exit->returned.value = parse_context_expression(p, depth + 1, false);
+            include_child(p, exit, exit->returned.value);
+        }
+        return;
+    }
     if (accept(p, TOK_THROW) || accept(p, TOK_PANIC)) {
         ++p->failure_sites;
         s->expr = node(p, RAISE, keyword);
@@ -1552,19 +1574,50 @@ static TypeRef lambda_result(Parser *p)
     return result;
 }
 
-/* Match-arm lambdas are inlined. A typed local applies the declared return
-   conversion before the enclosing match uses or converts that value. */
-static void bind_arm_result(Parser *p, Body *body, TypeRef result)
+/* A final if with no else produces its result type's zero on the false path.
+   If its true arm only transfers control, take that type from the other exits. */
+static void mark_result_context(Expr *value, Expr *wrapper)
 {
-    Expr *value = body_result(body);
-    if (!value)
-        fail(p, result.name, "match arm must end with a value");
-    if (value->kind == RAISE) return;
-    Token temporary = value->token;
-    temporary.length = 0; /* Unspellable in At. The C local uses its unique ID. */
-    body->last->name = temporary;
-    body->last->type = result;
-    append_statement(p, body)->expr = node(p, NAME_REF, temporary);
+    if (!value) return;
+    if (value->kind == CONDITIONAL) {
+        Conditional *branch = value->branch;
+        if (!retains_condition(value) && !branch->no.first)
+            branch->zero_context = wrapper;
+        mark_result_context(body_result(&branch->yes), wrapper);
+        mark_result_context(body_result(&branch->no), wrapper);
+    } else if (value->kind == MATCH) {
+        for (MatchArm *arm = value->match->arms; arm; arm = arm->next)
+            if (!arm->lambda) mark_result_context(body_result(&arm->body), wrapper);
+    }
+}
+
+static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t indent,
+                                unsigned depth, const char *missing, bool inline_expression, TypeRef *declared)
+{
+    ReturnBlock *outer = p->return_block;
+    ReturnBlock block = {0};
+    p->return_block = &block;
+    if (inline_expression && p->token.kind != TOK_RETURN)
+        append_statement(p, body)->expr = expression(p, 1, depth);
+    else if (inline_expression)
+        parse_statement(p, body, depth);
+    else
+        parse_suite(p, body, indent, depth, missing);
+    p->return_block = outer;
+    if (!block.sites && !declared) return;
+    if (declared) block.declared = *declared;
+    Expr *wrapper = node(p, RESULT_BLOCK, name);
+    block.body = *body;
+    wrapper->result_block = &allocate(p)->return_block;
+    *wrapper->result_block = block;
+    mark_result_context(body_result(body), wrapper);
+    for (Expr *site = block.sites; site; site = site->returned.next) {
+        site->returned.target = wrapper->result_block;
+        mark_result_context(site->returned.value, wrapper);
+    }
+    include_body(p, wrapper, body);
+    *body = (Body){0};
+    append_statement(p, body)->expr = wrapper;
 }
 
 static Expr *block_match(Parser *p, Token header, unsigned depth)
@@ -1643,10 +1696,13 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                 expect(p, ')', "match arm lambda accepts zero or one parameter");
                 result = lambda_result(p);
             }
-            parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
-            if (arm->lambda) arm->lambda_result = body_result(&arm->body);
-            if (result.name.text)
-                bind_arm_result(p, &arm->body, result);
+            if (arm->lambda) {
+                parse_callable_body(p, &arm->body, label, body_header, depth + 1,
+                                    "expected a match arm body", false, result.name.text ? &result : NULL);
+                arm->lambda_result = body_result(&arm->body);
+            } else {
+                parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
+            }
             include_body(p, expr, &arm->body);
         }
         Token next = after_newlines(p);
@@ -1698,15 +1754,14 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     parse_parameters(p, f);
     f->result = lambda_result(p);
     size_t sites = p->failure_sites;
-    if (p->token.kind == TOK_NEWLINE) {
-        ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
-        parse_suite(p, &f->body, indent, depth + 1, "expected an indented lambda body");
-        /* Hand a dedented delimiter back to the enclosing group or list. */
+    bool inline_expression = p->token.kind != TOK_NEWLINE;
+    ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
+    parse_callable_body(p, &f->body, opening, indent, depth + 1,
+                        "expected an indented lambda body", inline_expression, NULL);
+    if (!inline_expression) {
         int next = after_newlines(p).kind;
         if (next == ',' || next == ')' || next == ']' || next == '}')
             newlines(p);
-    } else {
-        append_statement(p, &f->body)->expr = expression(p, 1, depth + 1);
     }
     f->infers_failures = p->failure_sites != sites;
     p->failure_sites = sites; /* Constructing a lambda does not call it. */
@@ -1774,7 +1829,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         f->generic->lexer = p->lexer;
         f->generic->indent = top_indent;
     }
-    parse_suite(p, &f->body, top_indent, 1, "expected an indented function body");
+    parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", false, NULL);
     if (f->generic) {
         p->lambdas = outer_lambdas;
         p->type_names = outer_names;
@@ -2795,13 +2850,30 @@ static bool infers_branch_type(const Expr *expr)
 
 static TypeSources type_sources(Expr *expr)
 {
+    if (expr->kind == RESULT_BLOCK)
+        return (TypeSources){.first = body_result(&expr->result_block->body),
+                             .returns = expr->result_block->sites};
     if (expr->kind == MATCH && infers_branch_type(expr))
         return (TypeSources){.arm = expr->match->arms};
     return (TypeSources){.first = expr->type_source, .second = expr->second_type_source};
 }
 
+static TypeSources type_dependencies(Expr *expr)
+{
+    TypeSources sources = type_sources(expr);
+    if (expr->kind == CONDITIONAL && infers_branch_type(expr) && expr->branch->zero_context &&
+        (!sources.first->type_known || sources.first->type == &never_type))
+        sources.second = expr->branch->zero_context;
+    return sources;
+}
+
 static Expr *next_source(TypeSources *sources)
 {
+    while (sources->returns) {
+        Expr *site = sources->returns;
+        sources->returns = site->returned.next;
+        if (!site->unevaluated) return site->returned.value;
+    }
     if (sources->arm) {
         MatchArm *arm = sources->arm;
         sources->arm = arm->next;
@@ -3147,7 +3219,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->token = body->first;
     p->lexer = body->lexer;
     p->parsing_types = types;
-    parse_suite(p, &f->body, body->indent, 1, "expected an indented function body");
+    parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", false, NULL);
     p->parsing_types = NULL;
     resolve_type_names(p);
     while (p->lambdas) {
@@ -3222,6 +3294,33 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     expr->expected = expected;
     bool constant = false;
     switch (expr->kind) {
+    case RESULT_BLOCK: {
+        ReturnBlock *block = expr->result_block;
+        if (block->declared.name.text) {
+            resolve_declared_type(p, &block->declared, FUNCTION_RESULT);
+            expected = block->declared.resolved;
+        }
+        bool void_body = expected == &void_type ||
+            (!expected && expr->discarded && !body_result(&block->body));
+        if (!void_body && !body_result(&block->body))
+            fail(p, expr->token, "function must end with an expression that produces a value");
+        block->expected = void_body ? &void_type : expected;
+        resolve_body(p, &block->body, *scope, block->expected, !void_body);
+        if (block->expected) expr->type = block->expected;
+        else expr->type_source = body_result(&block->body);
+        break;
+    }
+    case RETURN: {
+        ReturnBlock *block = expr->returned.target;
+        Expr *value = expr->returned.value;
+        bool bare = value->token.kind == TOK_RETURN;
+        if (block->expected && bare != (block->expected == &void_type))
+            fail(p, expr->token, bare ? "return requires a value for this result type" :
+                                       "a Void function requires a bare return");
+        resolve(p, scope, value, bare ? NULL : block->expected);
+        expr->type = expected ? expected : &never_type;
+        break;
+    }
     case RAISE:
         expr->raised.scope = p->failures;
         resolve(p, scope, expr->raised.payload, NULL);
@@ -3607,7 +3706,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     bool ready = true;
     if (expr->type_source) {
-        TypeSources sources = type_sources(expr);
+        TypeSources sources = type_dependencies(expr);
         for (Expr *source; (source = next_source(&sources)); )
             if (!source->type_known) {
                 ready = false;
@@ -3659,6 +3758,8 @@ static void add_branch_type(Parser *p, BranchTypes *types, Type *type, Token whe
         types->first = type;
         return;
     }
+    if (types->first == &void_type || type == &void_type)
+        fail(p, where, "cannot combine a bare return with a value result");
     if (!types->alternatives)
         collect_alternatives(p, &types->alternatives, types->first, where);
     collect_alternatives(p, &types->alternatives, type, where);
@@ -3743,10 +3844,17 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         for (Expr *source; (source = next_source(&inputs)); )
             expr->pending_type_test |= source->pending_type_test;
     }
-    if (infers_branch_type(expr)) {
+    if (expr->kind == RESULT_BLOCK || infers_branch_type(expr)) {
         BranchTypes types = {0};
         collect_sources(p, &types, expr);
-        return joined_type(p, &types);
+        Type *type = joined_type(p, &types);
+        if (type == &never_type && expr->kind == CONDITIONAL && !expr->branch->no.first &&
+            !retains_condition(expr)) {
+            Expr *context = expr->branch->zero_context;
+            if (context) return context->type ? context->type : &never_type;
+            if (expr->contains_return) return &i64_type;
+        }
+        return type;
     }
     Type *type = expr->type_source->type;
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
@@ -3903,9 +4011,21 @@ static void solve_component(Parser *p, Inference *first, Inference *after)
             }
         }
         if (changed) continue;
-        if (!untyped_call) break;
-        /* Preserve the existing I64 default for recursion with no base type. */
-        untyped_call->type = &i64_type;
+        /* Preserve the I64 default for recursion with no concrete base type.
+           An implicit zero on a recursive return path also needs this seed. */
+        if (untyped_call) {
+            untyped_call->type = &i64_type;
+            continue;
+        }
+        for (Inference *f = first; f != after; f = f->next) {
+            Expr *e = f->expr;
+            if (e->kind == CONDITIONAL && e->contains_return && e->type == &never_type &&
+                e->branch->zero_context && e->branch->zero_context->type == &never_type) {
+                e->branch->zero_context = NULL;
+                changed = true;
+            }
+        }
+        if (!changed) break;
     }
 }
 
@@ -3936,7 +4056,7 @@ static void infer_type(Parser *p, Expr *expr)
         if (expr) {
             Inference *f = &allocate(p)->inference;
             ++index;
-            *f = (Inference){.expr = expr, .sources = type_sources(expr), .index = index,
+            *f = (Inference){.expr = expr, .sources = type_dependencies(expr), .index = index,
                              .low = index, .parent = frame, .next = stack};
             expr->inference = f;
             frame = stack = f;
@@ -4064,7 +4184,10 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         check_writable_type(p, &s->type, s->writable);
         bool yields = s->expr == result && use_result;
         s->expr->discarded = !s->name.text && !yields;
-        bool constant = resolve(p, &scope, s->expr, yields ? expected : s->type.resolved);
+        Type *context = yields ? expected : s->type.resolved;
+        if (s->expr == result && s->expr->kind == RESULT_BLOCK && expected == &void_type)
+            context = expected;
+        bool constant = resolve(p, &scope, s->expr, context);
         if (yields)
             runtime_result = !constant;
         if (s->name.text) {
@@ -4294,6 +4417,8 @@ static Type *numeric_type(Parser *p, Expr *left, Expr *right)
 /* Called after both operands have their inferred types. */
 static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right)
 {
+    if (left->type == &never_type) return right->type;
+    if (right->type == &never_type) return left->type;
     if (left->type == &rune_type && right->type == &rune_type) return &rune_type;
     if (left->type->call_result || right->type->call_result) {
         if (is_zero_literal(left)) return right->type;
@@ -4496,6 +4621,10 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
         } else if (e->kind == NAME_REF && e->binding && !e->binding->init.order && !e->binding->reassigned) {
             queue_pointer_source(p, &pending, e->binding->expr, loads);
+        } else if (e->kind == RESULT_BLOCK) {
+            TypeSources sources = type_sources(e);
+            for (Expr *source; (source = next_source(&sources)); )
+                queue_pointer_source(p, &pending, source, loads);
         } else if (e->kind == CONDITIONAL) {
             queue_pointer_source(p, &pending, alternative_value(e), loads);
             queue_pointer_source(p, &pending, body_result(&e->branch->yes), loads);
@@ -4970,7 +5099,11 @@ static void check_implicit_result(Parser *p, Expr *value)
     if (!value) return;
     if (value->kind == ASSIGN)
         fail(p, value->token, "an assignment cannot supply a function result; write the result on its own line");
-    if (value->kind == CONDITIONAL) {
+    if (value->kind == RESULT_BLOCK) {
+        TypeSources sources = type_sources(value);
+        for (Expr *source; (source = next_source(&sources)); )
+            check_implicit_result(p, source);
+    } else if (value->kind == CONDITIONAL) {
         check_implicit_result(p, body_result(&value->branch->yes));
         check_implicit_result(p, alternative_value(value));
     } else {
@@ -5103,11 +5236,14 @@ static bool check_files(Parser *p) {
                 fail(p, e->memory.count->token, "allocation count must be an integer");
             if (e->kind == RELEASE && !e->memory.operand->type->pointee && !is_zero_literal(e->memory.operand))
                 fail(p, e->token, "free requires an object pointer or 0");
-            if (infers_branch_type(e) && e->type->alternatives) {
+            if ((e->kind == RESULT_BLOCK && e->type != &void_type) ||
+                (infers_branch_type(e) && e->type->alternatives)) {
                 TypeSources sources = type_sources(e);
                 for (Expr *source; (source = next_source(&sources)); )
                     check_value_type(p, source, e->type);
             }
+            if (e->kind == CALL && e->type == &void_type && !e->discarded)
+                fail(p, e->token, "a Void call does not produce a value");
             if (e->kind == POINTER_CAST && e->type->pointee != &void_type) {
                 Expr *arg = e->operands.right;
                 if (!arg->type->pointee || (arg->type->pointee != &void_type && arg->type->pointee != e->type->pointee))
