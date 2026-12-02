@@ -58,6 +58,67 @@ with TemporaryDirectory() as temp:
             n
         count(20)
     """)
+    check("""
+        structure Failed: n: I64
+        function lookup(p: I64@, calls: ~I64@) => I64@:
+            @calls += 1
+            if @calls < 0: throw Failed{1}
+            p
+        function pick(p: I64@, calls: ~I64@) => I64:
+            if binding := lookup(p, calls)?:
+                return @binding
+            0
+        calls: ~I64 := 0
+        n := 42
+        a := pick(&n, &calls)?
+        b := pick(0, &calls)?
+        zero := 0
+        if p := lookup(&zero, &calls)?:
+            a if calls == 3 and not b and @p == 0
+        else: 1
+    """)
+    check("""
+        type Callback = () => I64
+        function answer() => I64: 42
+        function apply(f: Callback, fallback: Callback) => I64:
+            cb := f or fallback
+            match 1:
+                _ if cb: cb()
+                _: 0
+        apply(0, answer) if not apply(0, 0)
+    """)
+    check("""
+        function work(p: I64@, empty: I64@) => I64:
+            cursor: I64~@ := p
+            n: ~I64 := 0
+            while cursor and 0.25:
+                n += @cursor
+                cursor = empty
+            unless empty or -0.0:
+                do: n += 1
+                while cursor
+            n
+        n := 41
+        work(&n, 0)
+    """)
+    check("""
+        function sample(value: F64, p: I64@) => I64:
+            if (p if value else 0): return @p
+            1 if value
+        n := 41
+        fraction := 0.25
+        negative := -1.0
+        z := -0.0
+        total := sample(fraction, &n) + sample(negative, 0) + sample(z, &n)
+        total if not z and U64(9223372036854775808) and (fraction or z)
+    """)
+    check("""
+        size := 2 if 0.125 else 1
+        values: I64[size] := [1, 42]
+        values[1]
+    """)
+    check("a := [42]; if a: 42", error="condition requires")
+    check("function use(p: I64@) => I64: p", error="unexpected pointer value")
     for source, error in [
         ('if id := 4: id\nid', 'unknown name'),
         ('if id := 1: id = 2\n0', 'assignment requires writable storage'),
@@ -198,7 +259,7 @@ with TemporaryDirectory() as temp:
     check("unless 1: 42", expected=0)
     check("unless false\n  42", error="expected ':' after unless condition")
     check("unless false:\n42", error="expected an indented unless body")
-    check("structure S: x: I64\n42 unless S{1}", error="expected type 'I64', got 'S'")
+    check("structure S: x: I64\n42 unless S{1}", error="condition requires a boolean, number, or pointer")
     check(r'''
         function classify(value: U8 | I64):
             match value:
@@ -518,8 +579,8 @@ with TemporaryDirectory() as temp:
         ("else: 4", "unexpected else"),
         ("3 < 2 < 1", "chained comparisons"),
         ("1 == not 0", "expected an expression"),
-        ("structure S: x: I64\nnot S{0}", "expected type 'I64', got 'S'"),
-        ("structure S: x: I64\na := S{0} or S{1}", "expected type 'I64', got 'S'"),
+        ("structure S: x: I64\nnot S{0}", "condition requires a boolean, number, or pointer"),
+        ("structure S: x: I64\na := S{0} or S{1}", "condition requires a boolean, number, or pointer"),
         ("0 and unknownName", "unknown name"),
         ("x := 0 or false\nx", "expected type 'I64', got 'variant'"),
         ("if 1\n  2", "expected ':' after if"),
@@ -529,7 +590,7 @@ with TemporaryDirectory() as temp:
         ("while 1:\n42", "expected an indented while body"),
         ("while 0: inner := 42\ninner", "unknown name"),
         ("n := 1\nwhile n: n = 0", "assignment requires writable storage"),
-        ("structure S: n: I64\nwhile S{1}: 42", "expected type 'I64', got 'S'"),
+        ("structure S: n: I64\nwhile S{1}: 42", "condition requires a boolean, number, or pointer"),
         ("x := while false: 42", "expected an expression"),
         ("function f():\n  while false: 42", "function must end with an expression"),
         ("v := if true: while false: 42", "conditional branch must end with a value"),
@@ -541,14 +602,14 @@ with TemporaryDirectory() as temp:
         ("do: 1\nwhile false:", "unexpected ':' after trailing while condition"),
         ("do: local := 0\nwhile local\nlocal", "unknown name"),
         ("do: if true: local := 0\nwhile local", "unknown name"),
-        ("structure S: n: I64\ndo: s := S{0}\nwhile s", "expected type 'I64', got 'S'"),
+        ("structure S: n: I64\ndo: s := S{0}\nwhile s", "condition requires a boolean, number, or pointer"),
         ("function f():\n  do: 42\n  while false", "function must end with an expression"),
         ("if 1:\n  2\n   3", "unexpected indentation"),
         ("if 1:\n  x := 3\n  x\nx", "unknown name"),
         ("if 1: x := 3\nelse: x\n0", "unknown name"),
         ("if 1: x := 2; x := 3\n0", "duplicate local name"),
         ("function f():\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
-        ("structure S: a: I64\nif S{1}: 42", "expected type 'I64', got 'S'"),
+        ("structure S: a: I64\nif S{1}: 42", "condition requires a boolean, number, or pointer"),
         ("structure S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
         ("structure S: a: I64\nx := 1 if 1 else S{2}\nx", "expected type 'I64', got 'variant'"),
         ("b: Bool := 42", "expected type 'Bool', got 'I64'"),

@@ -10,6 +10,8 @@
 enum { MAX_DEPTH = 256 };
 
 static Type meta_type = {.name = {.text = "Type", .length = 4}};
+/* Resolution context only. A truth test accepts each scalar in its own type. */
+static Type condition_context;
 Type never_type; /* This path transfers control before it produces a value. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
@@ -2371,6 +2373,14 @@ static bool integer_type(const Type *type)
     return type == &i64_type || type == &u8_type || (native_info(type) && !is_float(type));
 }
 
+static void check_condition(Parser *p, const Expr *value)
+{
+    Type *type = value->type;
+    if (type != &never_type && type != &bool_type && type != &rune_type &&
+        !integer_type(type) && !is_float(type) && !is_ordinal(type) && !type->pointee && !type->call_result)
+        fail(p, value->token, "condition requires a boolean, number, or pointer");
+}
+
 static bool bitwise_assignment(Token op)
 {
     return op.kind == TOK_COMPOUND_ASSIGN && strchr("&|^", *op.text);
@@ -3291,6 +3301,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     expr->module_init = p->init && p->init->order;
     expr->next_check = p->file->checks;
     p->file->checks = expr;
+    expr->truth_test = expected == &condition_context;
+    if (expr->truth_test) {
+        /* A choice used solely as a test can join scalar arms in a C _Bool. */
+        expected = expr->kind == CONDITIONAL || expr->kind == MATCH ? &bool_type : NULL;
+    }
     expr->expected = expected;
     bool constant = false;
     switch (expr->kind) {
@@ -3429,9 +3444,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         constant = true;
         break;
     case LOGICAL_NOT:
-        expr->operands.right->truth_test = true;
         expr->type = &bool_type;
-        constant = resolve(p, scope, expr->operands.right, &i64_type);
+        constant = resolve(p, scope, expr->operands.right, &condition_context);
         break;
     case COMPARE:
     case BITWISE:
@@ -3527,22 +3541,22 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case CONDITIONAL: {
         Conditional *branch = expr->branch;
         Scope nested = {.parent = scope, .function = scope->function};
-        Type *condition_context = retains_condition(expr) && !expr->discarded ? expected : &i64_type;
+        Type *arm_context = expr->truth_test ? &condition_context : expected;
+        Type *test_context = retains_condition(expr) && !expr->discarded ? arm_context : &condition_context;
         /* A short-circuit tests the scalar, then tags it only if retained. */
-        if (condition_context && condition_context->alternatives)
-            condition_context = NULL;
-        branch->condition->truth_test = !retains_condition(expr) || expr->discarded;
+        if (test_context && test_context->alternatives)
+            test_context = NULL;
         if (branch->binding.first) {
             resolve_body(p, &branch->binding, nested, NULL, false);
             nested.locals = branch->binding.first;
         }
-        resolve(p, branch->binding.first ? &nested : scope, branch->condition, condition_context);
+        resolve(p, branch->binding.first ? &nested : scope, branch->condition, test_context);
         nested.condition = branch->condition;
         nested.condition_true = expr->token.kind != TOK_OR;
-        resolve_body(p, &branch->yes, nested, expected, !expr->discarded);
+        resolve_body(p, &branch->yes, nested, arm_context, !expr->discarded);
         if (branch->no.first) {
             nested.condition_true = false;
-            resolve_body(p, &branch->no, nested, expected, !expr->discarded);
+            resolve_body(p, &branch->no, nested, arm_context, !expr->discarded);
         }
         if (!expr->discarded) {
             /* A computed array retains its value until the pointer conversion. */
@@ -3586,10 +3600,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 else if (narrow != label->type) narrow = NULL;
             }
             arm->input_type = narrow;
-            if (arm->guard) {
-                arm->guard->truth_test = true;
-                resolve(p, scope, arm->guard, &i64_type);
-            }
+            if (arm->guard)
+                resolve(p, scope, arm->guard, &condition_context);
             Scope arm_scope = arm->lambda ? (Scope){0} : nested;
             if (!arm->lambda) {
                 arm_scope.condition = arm->guard;
@@ -3610,7 +3622,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             Expr *value = body_result(&arm->body);
             if (needs_value && !value)
                 fail(p, arm->token, "match arm must end with a value");
-            resolve_body(p, &arm->body, arm_scope, expected, needs_value);
+            resolve_body(p, &arm->body, arm_scope, expr->truth_test ? &condition_context : expected, needs_value);
             if (!expr->discarded) {
                 if (expected && !expected->pointee && !unsized_array(expected))
                     expr->type = expected;
@@ -4145,14 +4157,11 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             }
         }
     } else if (loop->precondition) {
-        loop->precondition->truth_test = true;
-        resolve(p, scope, loop->precondition, &i64_type);
+        resolve(p, scope, loop->precondition, &condition_context);
         nested.condition = loop->precondition;
         nested.condition_true = true;
     }
-    if (loop->keyword.kind == TOK_DO && body_result(&loop->body))
-        body_result(&loop->body)->truth_test = true;
-    resolve_body(p, &loop->body, nested, &i64_type, loop->keyword.kind == TOK_DO);
+    resolve_body(p, &loop->body, nested, &condition_context, loop->keyword.kind == TOK_DO);
     if (iteration && !token_is(iteration->variable.name, "_"))
         warn_unused_local(p, &iteration->variable, "unused loop variable");
     if (iteration && iteration->value_variable && !token_is(iteration->value_variable->name, "_"))
@@ -5251,7 +5260,8 @@ static bool check_files(Parser *p) {
                 if (e->type->pointer_access == WRITE_POINTER && arg->type->pointer_access != WRITE_POINTER)
                     fail(p, arg->token, "writable pointer requires writable storage");
             }
-            if (e->expected && !(e->truth_test && (native_info(e->type) || e->type == &rune_type)))
+            if (e->truth_test) check_condition(p, e);
+            if (e->expected)
                 check_value_type(p, e, e->expected);
             if (e->kind == NUMERIC_CAST) {
                 Expr *arg = e->operands.right;
@@ -5338,8 +5348,7 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, "this result type requires an explicit else");
                 if (retains_condition(e)) {
                     Expr *condition = e->branch->condition;
-                    if (!native_info(condition->type) && condition->type != &rune_type)
-                        check_type(p, condition->token, &i64_type, condition->type);
+                    if (!condition->truth_test) check_condition(p, condition);
                     if (!e->discarded && e->expected && e->type->alternatives)
                         check_value_type(p, condition, e->type);
                 }

@@ -297,7 +297,7 @@ Only the selected branch runs. Each branch has its own locals, and its final exp
 
 `unless` runs its first branch when the whole condition is false. Both `unless hidden or paused: draw()` and `draw() unless hidden or paused` mean `if not (hidden or paused): draw()`. An optional `else` runs when the condition is true. For example, `port unless port < 1 else 8080` returns the configured port or its fallback.
 
-The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions accept `true`, `false`, and integers, with zero treated as false. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
+The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions use the C scalar rule. Zero (including floating-point `-0.0`) and null pointers are false. Nonzero numbers, `true`, and non-null object or function pointers are true. For example, `if p := findPlayer(name):` tests the pointer and keeps its original type for use inside the branch. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
 
 ```text
 function divides(n: I64, d: I64) => Bool:

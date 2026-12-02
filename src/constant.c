@@ -59,6 +59,8 @@ static bool calculate(int op, int64_t a, int64_t b, int64_t *value)
 static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant);
 static bool fold_bits(const Expr *expr, uint64_t *value, bool require_constant);
 
+static bool fold_truth(const Expr *expr, int64_t *truth, bool require_constant);
+
 /* Keep the source precision of a literal, operation, or explicit cast. */
 static bool fold_float(const Expr *expr, double *value, bool require_constant)
 {
@@ -109,12 +111,13 @@ static bool fold_float(const Expr *expr, double *value, bool require_constant)
     case CONDITIONAL: {
         const Conditional *branch = expr->branch;
         int64_t condition;
-        if (is_float(branch->condition->type)) {
+        bool keep_float = retains_condition(expr) && is_float(branch->condition->type);
+        if (keep_float) {
             if (!fold_float(branch->condition, &a, require_constant)) return false;
             condition = a != 0.0;
-        } else if (!fold_integer(branch->condition, &condition, require_constant)) return false;
+        } else if (!fold_truth(branch->condition, &condition, require_constant)) return false;
         if ((expr->token.kind == TOK_AND && !condition) || (expr->token.kind == TOK_OR && condition)) {
-            if (!is_float(branch->condition->type)) return false;
+            if (!keep_float) return false;
             *value = a;
             return true;
         }
@@ -134,6 +137,24 @@ static bool fold_float(const Expr *expr, double *value, bool require_constant)
     if (single && isfinite(b) && (b > FLT_MAX || b < -FLT_MAX)) return false;
 #endif
     *value = single ? (double)(float)b : b;
+    return true;
+}
+
+static bool fold_truth(const Expr *expr, int64_t *truth, bool require_constant)
+{
+    if (is_float(expr->type)) {
+        double value;
+        if (!fold_float(expr, &value, require_constant)) return false;
+        *truth = value != 0.0;
+    } else if (unsigned_integer(expr->type) || expr->kind == WIDE_INTEGER) {
+        uint64_t bits;
+        if (!fold_bits(expr, &bits, require_constant)) return false;
+        *truth = bits != 0;
+    } else {
+        int64_t value;
+        if (!fold_integer(expr, &value, require_constant)) return false;
+        *truth = value != 0;
+    }
     return true;
 }
 
@@ -329,14 +350,15 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         }
         return true;
     case LOGICAL_NOT:
-        if (!fold_integer(expr->operands.right, &right, require_constant))
+        if (!fold_truth(expr->operands.right, &right, require_constant))
             return false;
         *value = !right;
         return true;
     case CONDITIONAL: {
         const Conditional *branch = expr->branch;
-        if (!fold_integer(branch->condition, &left, require_constant))
-            return false;
+        if (retains_condition(expr) && !expr->truth_test) {
+            if (!fold_integer(branch->condition, &left, require_constant)) return false;
+        } else if (!fold_truth(branch->condition, &left, require_constant)) return false;
         if ((expr->token.kind == TOK_AND && !left) || (expr->token.kind == TOK_OR && left)) {
             *value = left;
             return true;
@@ -353,7 +375,9 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
                     return false;
         }
         const Expr *result = body_result(arm);
-        return result && fold_integer(result, value, require_constant);
+        if (!result) return false;
+        return expr->truth_test ? fold_truth(result, value, require_constant) :
+                                  fold_integer(result, value, require_constant);
     }
     default:
         return false;

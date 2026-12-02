@@ -555,16 +555,15 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > median := samples[sampleCount / 2]
 > ```
 
-> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L81-L87)
+> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L81-L86)
 >
 > ```julia
 > function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
->     file: ~stdio.FILE@ := stdio.fopen(path, "wbx")
->     if file == 0: false
->     else:
+>     if file := stdio.fopen(path, "wbx"):
 >         written := stdio.fwrite(data, 1, count, file)
 >         closed := stdio.fclose(file)
->         written == count and closed == 0
+>         return written == count and closed == 0
+>     false
 > ```
 
 > **Formatted output and exit status.** The reporter takes a compile-time `Type` parameter and uses its name to label the readings. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The condition binds the first failure code for reporting. A nonzero code becomes the exit status. Success yields zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L132-L141)
