@@ -898,6 +898,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
 - Consider `elif condition:` for successive branches aligned with a block `if`.
+- Consider bindings inside compound conditions, such as `if enabled and (found := hasItem()):`. Short-circuiting can skip the initializer. Which branches and later operands can read the name when initialization is guaranteed?
 - Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
