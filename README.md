@@ -12,7 +12,7 @@ Programmers make mistakes. We’ve spent decades designing languages around that
 
 These days I can ask an agent to write a file reader and tests for its edge cases. Then I sit down with the diff. If a read fails halfway through, can I follow that path and see who frees the buffer? Would I make the same call? I created At because I want C’s control over the machine, and I want those decisions to be easy to spot and question when I read the code.
 
-[at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[At and Python](#at-and-python) · [At and C](#at-and-c) · [Feature inventory](#at-feature-inventory) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
 ## installing at
 
@@ -35,6 +35,50 @@ at
 ```
 
 For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
+
+## At and Python
+
+If you know Python, `x if ready else y` reads exactly as you’d expect in At. The differences show up when you choose how to store a value, pass it to another function, or keep it alive.
+
+| When you want to… | Python 3 | At |
+| --- | --- | --- |
+| Run a program | A Python interpreter loads the code. Type annotations support optional static checking. | The compiler checks types, emits C11, and invokes the system C compiler to build a native executable. |
+| Model game state | Classes, dataclasses, lists, tuples, dictionaries, and sets are available out of the box. | Structures hold fields inline. Free functions operate on them. Fixed arrays store repeated values contiguously. Growing a buffer is explicit. |
+| Work with numbers and text | Integers grow as needed. Strings contain Unicode code points, and `bytes` stores binary data. | Choose an integer width or a native type. String literals supply NUL-terminated UTF-8 bytes. A `Rune` holds one Unicode scalar. |
+| Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. One implementation handles the calls. | Calls are positional. One name can have several implementations, selected at compile time by argument count. Pass a structure when you want field names at the call site. |
+| Choose among cases | A `match` statement can unpack sequences, mappings, and class instances. A subject may match no case. | A `match` expression produces a value. Its arms must cover the subject, so adding a range member can reveal a missing case at compile time. |
+| Handle failure and cleanup | `try`, `except`, `finally`, and `with` can cover a block of operations. Python manages object lifetimes. | Mark a fallible call where it happens. Recover or propagate there, and use `*:` for cleanup. The caller can see where a buffer or file gets released. |
+| Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
+| Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Named functions and noncapturing lambdas fit typed function pointers, including C callbacks. State that must survive a callback can live in a structure. |
+
+## At and C
+
+An At structure and a C `struct` both let you put two coordinates inline and pass their address to a function. What changes is how you spell the permissions on that address, what the compiler checks, and how you bring the function into scope.
+
+| When you want to… | C11 | At |
+| --- | --- | --- |
+| Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. `alloc(T, n)` counts elements. |
+| Represent alternatives | An `enum` gives names to integers. A tagged union pairs a `union` with a separately maintained discriminator. | A range pairs named ordinals with optional values. A variant carries its active type, which `is` and exhaustive `match` can inspect. |
+| Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Declare multiple functions with one name. Today the argument count selects the overload, including when a structure supplies the arguments. |
+| Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |
+| Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Modules share declarations. `Type` and `Structure` specialize functions, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
+| Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. The compiler follows imports and emits one C11 translation unit for the At sources. It can link that with separately compiled C objects. |
+| Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, variadic functions, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
+
+## At feature inventory
+
+- **Source and bindings.** Indentation defines blocks. Short bodies can share a line, and comma-separated parameter and argument lists can wrap across lines. `#` starts a comment. `:=` introduces a scoped name with an inferred or explicit type. `~` marks writable storage on locals, parameters, fields, and individual pointer levels.
+- **Scalars and operators.** At has signed and unsigned 8-, 16-, 32-, and 64-bit integers, `F32` and `F64`, native and C ABI numeric types, `Bool`, `Rune`, and `Void`. It supports numeric casts, arithmetic, comparisons, bit masks, shifts, compound assignments, logical `not`, and short-circuit `and` and `or`. Integer literals accept decimal, hex, binary, and octal spellings. Byte, rune, and UTF-8 string literals cover binary data and text.
+- **Structures and arrays.** Named structures and inferred anonymous structures accept positional or labeled literals. A typed `{}` zero-initializes its fields when zero is valid. Structures pass and return by value. `f(..point)` supplies the entire argument list from the fields in declaration order. Fixed arrays have explicit or inferred lengths and support indexing, inline structure fields, and multiple dimensions in row-major order.
+- **Pointers and allocation.** Take an address with `&`, follow it with prefix or postfix `@`, and use typed pointer arithmetic, indexing, null checks, and pointers to pointers. `alloc`, `realloc`, and `free` manage heap storage. `sizeof` and `alignof` report target layout.
+- **Functions and overloading.** Named functions support forward calls, recursion, inferred or explicit results, a final result expression, and early `return`. Typed function pointers accept named functions and expression or block lambdas. `squaredLength(delta)` and `squaredLength(x, y)` select distinct overloads today. Selecting among same-count overloads by parameter type is planned. [Runnable overload example](examples/point-demo/src/geometry/distance.at)
+- **Branches and loops.** Block and inline `if` and `unless` can produce values. Zero and null pointers are false in conditions. A block condition can bind a name for both branches. Loops include `while`, `do`/`while`, exclusive `for … from … to … by …`, and array iteration by value or by pointer.
+- **Ranges, variants, and matching.** A `range` declares named ordinals, optional associated values (`$Name`), lookup by ordinal, and iteration over keys, values, or both. A variant such as `I64 | U8@` holds one of its alternatives. Branches with different result types can infer a variant. An `is` test narrows a read-only binding on the matching path. Exhaustive `match` supports value and type arms, grouped cases, guards, a wildcard, and a final cleanup arm.
+- **Exceptions and panics.** `throw` and `panic` carry structure payloads. Named functions can declare or infer their `throws` contract. Callable types carry that contract too. `?` propagates checked failures and `!` propagates either kind. `?:` and `!:` handle selected failures and can supply a recovery value. `*:` runs on success, recovery, and propagation. The build can set the static exception pool size with `--exception-slots`.
+- **Compile-time types and fields.** `type` names an alias. `Type` parameters accept a type argument, and `Structure` parameters specialize on the concrete structure passed. `typeof` inspects an expression without running it, `nameof` supplies a type’s declared name, and `fieldsof` visits direct fields in declaration order with each field’s own type.
+- **Modules and packages.** Top-level code in `main.at` supplies the process exit status. Import a file or directory by name, select individual exports, or rename them with `as`. A directory’s `index.at` can re-export names. Imported module initializers run once, dependencies first. The companion `ap` tool manages local and GitHub dependencies, lockfiles, and native libraries through pkg-config.
+- **C interop and libraries.** Bodyless function declarations bind linker symbols. Header-backed modules expose C values, typedefs, opaque pointers, and record fields checked against the native header. Bundled bindings cover parts of `stdio`, `stdlib`, `string`, `ctype`, `errno`, and `math`. The `text` module adds byte-string comparison and formatted output.
+- **Compiler and tools.** Debug and release profiles use the system C toolchain. `--emit-c` keeps the translation, and builds can link native objects and archives. Source diagnostics flag cases such as a known out-of-range array index or a write through a read-only pointer. The compiler also evaluates integer constants used in fixed array bounds. [Compiler examples](#compiler) · [Compile-time benchmarks](benchmarks.md) · [Editor support](editors/vscode/README.md)
 
 ## at, at a glance
 
