@@ -175,7 +175,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### A small compiler and a short build
 
-> **Build the whole point demo.** The compiler and package builder together occupy under 9,000 lines of C and headers. On x86-64 Linux with GCC 14, the first command took 85 milliseconds with a warm filesystem cache, including C compilation and linking (median of 11 builds).
+> **Build the whole point demo.** The timing baseline shows how long At takes to emit C and how long GCC takes to compile that C into a debug or release object. [Compiler benchmarks](benchmarks.md)
 >
 > ```sh
 > ./build/at examples/point-demo/src/main.at --emit-c -o build/route
