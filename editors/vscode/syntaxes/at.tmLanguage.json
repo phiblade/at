@@ -161,13 +161,13 @@
     "imports": {
       "patterns": [
         {
-          "begin": "\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
+          "begin": "(?:^([ \\t]*))?\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
           "beginCaptures": {
-            "1": { "name": "keyword.control.import.at" },
-            "2": { "name": "entity.name.namespace.at" },
-            "3": { "name": "punctuation.separator.at" }
+            "2": { "name": "keyword.control.import.at" },
+            "3": { "name": "entity.name.namespace.at" },
+            "4": { "name": "punctuation.separator.at" }
           },
-          "end": "(?=;)|^(?=[^\\s#])",
+          "end": "(?=;)|^(?:\\1)?(?=[^\\s#])",
           "patterns": [
             { "include": "#comment" },
             { "name": "keyword.control.import.at", "match": "\\bas\\b" },
