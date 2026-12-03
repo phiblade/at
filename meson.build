@@ -9,6 +9,7 @@ core = static_library('at-core', 'src/driver.c', 'src/compile.c', 'src/lexer.c',
     'src/emit.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
     c_args: core_args)
 at = executable('at', 'src/main.c', 'src/cli_package.c', link_with: core, c_args: [library_dir])
+pat = executable('pat', 'src/pat.c', 'src/pat_format.c', link_with: core, install: true)
 if not get_option('package_builder').disabled()
     custom_target('at-build launcher', input: 'tools/at-build', output: 'at-build',
                   command: ['cp', '@INPUT@', '@OUTPUT@'], build_by_default: true)
@@ -16,6 +17,7 @@ endif
 
 test('driver help', at, args: ['--help'])
 python = find_program('python3')
+test('pat formatter', python, args: [files('tests/pat.py'), pat, at])
 profiles = files('tests/profiles.py')
 test('standalone build profiles', python, args: [profiles, at, 'main'])
 test('standalone compilation', python,

@@ -39,9 +39,9 @@ Newlines or semicolons separate structure and union member declarations. Structu
 
 A comma-separated list can continue on the next line after a comma. A delimited list can also break just after its opening delimiter or just before its matching closing delimiter. Multiline arithmetic must be split into intermediate expressions, including inside grouping parentheses.
 
-### Notes for a future At formatter
+### Source formatting
 
-Use the same wrapping rule for call arguments and declaration parameters.
+The `pat` formatter uses the same wrapping rule for call arguments and declaration parameters.
 Keep the whole line together through column 80, counting indentation and
 everything after the closing parenthesis.
 

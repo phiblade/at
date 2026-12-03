@@ -27,6 +27,8 @@ meson compile -C at/build
 export PATH="$PWD/at/build:$PATH"
 ```
 
+The build also produces `pat`, the At source formatter. Run `pat --check` in a project to check its layout. [Formatter usage](manual.md#format-at-source-with-pat)
+
 Create a directory with a `main.at` entry point, compile it, and run it.
 
 ```sh

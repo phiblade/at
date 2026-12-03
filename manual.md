@@ -24,6 +24,17 @@ The count-lines example counts newline bytes on standard input, like `wc -l`. It
 printf 'one\ntwo\nthree' | ./build/count-lines  # prints 2
 ```
 
+## Format At source with pat
+
+The same build produces `pat`. Run it in a project to format its At files in place, or give it files and directories. In check mode it prints the paths that need formatting and exits with a nonzero status.
+
+```sh
+pat src tests
+pat --check src tests
+```
+
+Pat spaces ordinary expressions, expands simple inline control-flow bodies, and wraps argument and parameter lists at 80 columns where the grammar allows. Short lists fit on one line. A single continuation aligns with the first argument. Longer lists indent one level and put the closing parenthesis on its own line. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
+
 ## Compile a program
 
 Save this program as `main.at`.
