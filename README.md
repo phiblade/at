@@ -1,8 +1,10 @@
 # the at (@) programming language
 
-*writing C doesn't have to be painful*
+*at: where it's at*
 
 At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
+
+`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `function overloading` `range tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
 
 **Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
@@ -12,7 +14,7 @@ Programmers make mistakes. We’ve spent decades designing languages around that
 
 These days I can ask an agent to write a file reader and tests for its edge cases. Then I sit down with the diff. If a read fails halfway through, can I follow that path and see who frees the buffer? Would I make the same call? I created At because I want C’s control over the machine, and I want those decisions to be easy to spot and question when I read the code.
 
-[Features and comparisons](#at-features) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[Comparisons](#comparisons) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
 ## installing at
 
@@ -36,9 +38,7 @@ at
 
 For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
 
-## At features
-
-`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `function overloading` `range tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
+<a name="comparisons"></a>
 
 <details>
 <summary>At vs Python</summary>
