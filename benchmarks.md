@@ -20,6 +20,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-03 | `4b3691f` | point-demo · `28cea48` | 2,298 | 4.02 (3.75–4.97) | 65.10 (60.53–71.70) | 124.43 (117.85–167.37) |
 | 2026-12-03 | `28cea48` | warlock-at · `1a6e8de` | 25,185 | 30.08 (27.98–35.94) | 643.55 (609.09–728.57) | 1,597.10 (1,502.72–1,733.61) |
 | 2026-12-03 | `4b3691f` | warlock-at · `1a6e8de` | 25,185 | 35.22 (31.73–49.65) | 648.82 (599.31–768.63) | 1,605.49 (1,520.47–1,854.93) |
+| 2026-12-03 | `c8a8ac2` | point-demo · `c8a8ac2` | 2,283 | 3.78 (3.63–4.05) | 63.06 (60.95–66.47) | 124.23 (120.91–144.54) |
+| 2026-12-03 | `51fe113` | point-demo · `51fe113` | 2,280 | 4.35 (3.80–4.96) | 69.95 (63.01–100.27) | 138.52 (126.58–208.05) |
+| 2026-12-03 | `c8a8ac2` | warlock-at · `1a6e8de` | 25,185 | 32.13 (29.25–36.89) | 644.17 (597.14–725.84) | 1,571.62 (1,517.97–1,685.36) |
+| 2026-12-03 | `51fe113` | warlock-at · `1a6e8de`, migrated declarations | 25,185 | 36.02 (30.32–58.75) | 678.17 (620.63–748.88) | 1,608.64 (1,523.08–1,770.05) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -32,6 +36,8 @@ The reflection comparison keeps both inputs fixed. The Warlock translation units
 For argument-count overloads (`ac11076`), the fixed Warlock workload emitted identical C after normalizing the compiler checkout in line directives. The median new-minus-old difference was +0.22 ms across 40 paired front-end runs in alternating order after two warm-up pairs.
 
 For same-count overloads (`4b3691f`), the baseline and new compiler built the same pinned sources. These workloads measure the cost to existing code. On Warlock, the independent front-end medians differed by 5.14 ms. Alternating the compilers for 40 pairs gave a median paired difference of +0.23 ms. Both emitted byte-identical C for Warlock.
+
+For unified declarations (`51fe113`), the baseline is the compiler immediately after reverting both overload changes. The Warlock comparison uses the same game revision and dependency lock in both runs. The new compiler reads copies of the game and bindings with the declaration spellings updated. After normalizing checkout paths, the generated C differs only in the wording of the enum bounds diagnostic. In 40 paired Warlock runs with alternating order, the median front-end difference was +0.20 ms.
 
 ## What the clock covers
 
