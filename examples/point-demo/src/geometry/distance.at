@@ -5,7 +5,7 @@ milesPerBlock: Float := 0.5
 type Metric = (I64, I64) => I64
 
 function distanceSquared(a: point.Point@, b: point.Point@) => I64:
-	measure(a, b, squaredLength)
+	squaredLength(displacement(@a, @b))
 
 function measure(a: point.Point@, b: point.Point@, metric: Metric) => I64:
 	delta := displacement(@a, @b)
@@ -15,3 +15,6 @@ function displacement(a: point.Point, b: point.Point) => point.Offset:
 	{b.x - a.x, b.y - a.y}
 
 function squaredLength(x: I64, y: I64): x * x + y * y
+
+function squaredLength(delta: point.Offset) => I64:
+	squaredLength(..delta)

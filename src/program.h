@@ -410,6 +410,9 @@ struct Function {
     struct GenericBody *generic;
     Member *type_arguments;
     Function *next_instance;
+    Function *next_overload; /* Other source declarations with this name in the module. */
+    size_t arity; /* Includes compile-time parameters. */
+    bool overloaded;
     size_t instance_id;
     TypeRef result;
     FailureSpec *errors;
