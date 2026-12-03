@@ -12,7 +12,7 @@ Programmers make mistakes. We’ve spent decades designing languages around that
 
 These days I can ask an agent to write a file reader and tests for its edge cases. Then I sit down with the diff. If a read fails halfway through, can I follow that path and see who frees the buffer? Would I make the same call? I created At because I want C’s control over the machine, and I want those decisions to be easy to spot and question when I read the code.
 
-[At and Python](#at-and-python) · [At and C](#at-and-c) · [Feature inventory](#at-feature-inventory) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[Features and comparisons](#at-features) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
 
 ## installing at
 
@@ -36,9 +36,12 @@ at
 
 For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
 
-## At and Python
+## At features
 
-If you know Python, `x if ready else y` reads exactly as you’d expect in At. The differences show up when you choose how to store a value, pass it to another function, or keep it alive.
+`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `function overloading` `range tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
+
+<details>
+<summary>At vs Python</summary>
 
 | When you want to… | Python 3 | At |
 | --- | --- | --- |
@@ -51,9 +54,10 @@ If you know Python, `x if ready else y` reads exactly as you’d expect in At. T
 | Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
 | Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Named functions and noncapturing lambdas fit typed function pointers, including C callbacks. State that must survive a callback can live in a structure. |
 
-## At and C
+</details>
 
-An At structure and a C `struct` both let you put two coordinates inline and pass their address to a function. What changes is how you spell the permissions on that address, what the compiler checks, and how you bring the function into scope.
+<details>
+<summary>At vs C</summary>
 
 | When you want to… | C11 | At |
 | --- | --- | --- |
@@ -65,20 +69,7 @@ An At structure and a C `struct` both let you put two coordinates inline and pas
 | Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. The compiler follows imports and emits one C11 translation unit for the At sources. It can link that with separately compiled C objects. |
 | Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, variadic functions, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
 
-## At feature inventory
-
-- **Source and bindings.** Indentation defines blocks. Short bodies can share a line, and comma-separated parameter and argument lists can wrap across lines. `#` starts a comment. `:=` introduces a scoped name with an inferred or explicit type. `~` marks writable storage on locals, parameters, fields, and individual pointer levels.
-- **Scalars and operators.** At has signed and unsigned 8-, 16-, 32-, and 64-bit integers, `F32` and `F64`, native and C ABI numeric types, `Bool`, `Rune`, and `Void`. It supports numeric casts, arithmetic, comparisons, bit masks, shifts, compound assignments, logical `not`, and short-circuit `and` and `or`. Integer literals accept decimal, hex, binary, and octal spellings. Byte, rune, and UTF-8 string literals cover binary data and text.
-- **Structures and arrays.** Named structures and inferred anonymous structures accept positional or labeled literals. A typed `{}` zero-initializes its fields when zero is valid. Structures pass and return by value. `f(..point)` supplies the entire argument list from the fields in declaration order. Fixed arrays have explicit or inferred lengths and support indexing, inline structure fields, and multiple dimensions in row-major order.
-- **Pointers and allocation.** Take an address with `&`, follow it with prefix or postfix `@`, and use typed pointer arithmetic, indexing, null checks, and pointers to pointers. `alloc`, `realloc`, and `free` manage heap storage. `sizeof` and `alignof` report target layout.
-- **Functions and overloading.** Named functions support forward calls, recursion, inferred or explicit results, a final result expression, and early `return`. Typed function pointers accept named functions and expression or block lambdas. `squaredLength(delta)` and `squaredLength(x, y)` select distinct overloads today. Selecting among same-count overloads by parameter type is planned. [Runnable overload example](examples/point-demo/src/geometry/distance.at)
-- **Branches and loops.** Block and inline `if` and `unless` can produce values. Zero and null pointers are false in conditions. A block condition can bind a name for both branches. Loops include `while`, `do`/`while`, exclusive `for … from … to … by …`, and array iteration by value or by pointer.
-- **Ranges, variants, and matching.** A `range` declares named ordinals, optional associated values (`$Name`), lookup by ordinal, and iteration over keys, values, or both. A variant such as `I64 | U8@` holds one of its alternatives. Branches with different result types can infer a variant. An `is` test narrows a read-only binding on the matching path. Exhaustive `match` supports value and type arms, grouped cases, guards, a wildcard, and a final cleanup arm.
-- **Exceptions and panics.** `throw` and `panic` carry structure payloads. Named functions can declare or infer their `throws` contract. Callable types carry that contract too. `?` propagates checked failures and `!` propagates either kind. `?:` and `!:` handle selected failures and can supply a recovery value. `*:` runs on success, recovery, and propagation. The build can set the static exception pool size with `--exception-slots`.
-- **Compile-time types and fields.** `type` names an alias. `Type` parameters accept a type argument, and `Structure` parameters specialize on the concrete structure passed. `typeof` inspects an expression without running it, `nameof` supplies a type’s declared name, and `fieldsof` visits direct fields in declaration order with each field’s own type.
-- **Modules and packages.** Top-level code in `main.at` supplies the process exit status. Import a file or directory by name, select individual exports, or rename them with `as`. A directory’s `index.at` can re-export names. Imported module initializers run once, dependencies first. The companion `ap` tool manages local and GitHub dependencies, lockfiles, and native libraries through pkg-config.
-- **C interop and libraries.** Bodyless function declarations bind linker symbols. Header-backed modules expose C values, typedefs, opaque pointers, and record fields checked against the native header. Bundled bindings cover parts of `stdio`, `stdlib`, `string`, `ctype`, `errno`, and `math`. The `text` module adds byte-string comparison and formatted output.
-- **Compiler and tools.** Debug and release profiles use the system C toolchain. `--emit-c` keeps the translation, and builds can link native objects and archives. Source diagnostics flag cases such as a known out-of-range array index or a write through a read-only pointer. The compiler also evaluates integer constants used in fixed array bounds. [Compiler examples](#compiler) · [Compile-time benchmarks](benchmarks.md) · [Editor support](editors/vscode/README.md)
+</details>
 
 ## at, at a glance
 
@@ -131,12 +122,15 @@ An At structure and a C `struct` both let you put two coordinates inline and pas
 
 ### Named functions, lambdas, and structure expansion
 
-> **Choose a distance function.** `function` introduces a named declaration. A JavaScript-style arrow builds a lambda inline. Either can fill the same statically checked function pointer. At leaves tuples out of the type system. To unpack a structure into arguments, write `..step` and its fields fill the parameters in declaration order.
+> **Choose a distance function.** The one-argument overload lets you call `manhattan(step)`. Inside it, `..step` passes the two fields to the coordinate version above. When `measure` takes `manhattan` as a callback, its `Metric` parameter selects that same two-argument version. An inline lambda fits the signature too.
 >
 > ```julia
 > structure Offset:
 >     dx: I64
 >     dy: I64
+>
+> function manhattan(step: Offset) => I64:
+>     manhattan(..step)
 >
 > type Metric = (I64, I64) => I64
 > function measure(step: Offset, metric: Metric) => I64:
@@ -273,7 +267,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > start := position
 > ```
 
-> **Callbacks and overloads.** `measure` spreads the displacement into a two-argument callback. `squaredLength` accepts either one offset or two coordinates. The `Metric` signature selects its two-coordinate form when you pass it as the callback. [geometry/distance.at](examples/point-demo/src/geometry/distance.at)
+> **Callbacks and overloads.** `measure` spreads the displacement into a two-argument callback. `squaredLength` accepts either one offset or two coordinates. The `Metric` signature selects its two-coordinate form when you pass it as the callback. Selection by parameter type for same-count overloads is planned. [geometry/distance.at](examples/point-demo/src/geometry/distance.at)
 >
 > ```julia
 > type Metric = (I64, I64) => I64
@@ -313,7 +307,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Arrays, pointers, and loops</summary>
 
-> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inside the structure. [main.at](examples/point-demo/src/main.at#L18-L19)
+> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L18-L19)
 >
 > ```julia
 > structure Route:
@@ -615,14 +609,26 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     false
 > ```
 
-> **Formatted output and exit status.** The reporter takes a compile-time `Type` parameter and uses its name to label the readings. `sizeof(readings) - 1` excludes the trailing NUL from the saved file. The condition binds the first failure code for reporting. A nonzero code becomes the exit status. Success yields zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L134-L143)
+> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L139-L145)
+>
+> ```julia
+> function allPassed(checks: Structure) => Bool:
+>     for passed in fieldsof(checks):
+>         unless passed:
+>             return false
+>     true
+> ```
+
+> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L134-L151)
 >
 > ```julia
 > function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
 >     text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 >
-> if status := firstFailure(routeOK, samplesOK):
->     reportFailure(Route, readings, status)
+> if not allPassed({route = routeOK, samples = samplesOK}):
+>     status := firstFailure(routeOK, samplesOK)
+>     RouteType := typeof(route)
+>     reportFailure(RouteType, readings, status)
 >     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 >     else: trace.showSavedReadings("route-failure.txt")
 >     status
