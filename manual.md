@@ -270,8 +270,8 @@ port := (n: I64): I64 throws InvalidPort =>
 
 readPort := (n: I64): I64 => port(n)?
 
-chosen := readPort(70000) ?:
-	InvalidPort: (err: InvalidPort) => 8080 if err.value > 65535 else 80
+chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
+	8080 if err.value > 65535 else 80
 ```
 
 `readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Failures that escape from a handler or its cleanup also contribute. Writing an explicit clause makes the compiler report any escaping failure outside that list.
@@ -281,21 +281,18 @@ A callable type lists its failures explicitly. A function or lambda assigned to 
 ```text
 type Reader = (I64): I64 throws InvalidPort
 readWith := (read: Reader, n: I64) => read(n)?
-portNumber := readWith(readPort, 70000) ?:
-	InvalidPort: 8080
+portNumber := readWith(readPort, 70000) ?: InvalidPort: 8080
 ```
 
 The same structure can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 
 ```text
 configuredPort := (n: I64): I64 throws InvalidPort! =>
-	port(n) ?:
-		InvalidPort: (err: InvalidPort) => panic err
+	port(n) ?: InvalidPort: (err: InvalidPort) => panic err
 
 startPort := (n: I64): I64 => configuredPort(n)!
 
-configured := startPort(70000) !:
-	InvalidPort: 8080
+configured := startPort(70000) !: InvalidPort: 8080
 ```
 
 A handler supplies the call's recovery value. Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary and its attached cleanup errors and exits with failure.

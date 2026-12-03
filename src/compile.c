@@ -1665,7 +1665,8 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
     ptrdiff_t header_indent = (ptrdiff_t)strspn(header.line_start, " \t");
     bool indented = p->token.kind == TOK_NEWLINE;
     newlines(p);
-    ptrdiff_t indent = column(p->token);
+    /* A handler beside its call opens a body one indentation level below the call. */
+    ptrdiff_t indent = !indented && expr->kind == CALL ? header_indent : column(p->token);
     if (p->token.kind == TOK_END || (indented && indent <= header_indent))
         fail(p, p->token, "expected a match arm");
     MatchArm **tail = &match->arms;

@@ -440,6 +440,16 @@ type CachedReader = (I64): I64 throws ReadError, BrokenCache!
 
 By convention, attach a propagation suffix to the call (`read()?`, `read()!`) and put a space before a handler block (`read() ?:`, `read() !:`).
 
+Put a single case on the call line, including a lone `*:` cleanup. Keep a short body on that line. For a longer body, keep the case label beside the call and indent its statements one level. With multiple cases, give each case its own indented line. A recovery case followed by cleanup counts as two cases.
+
+```text
+run(&sim) !: *: flecs.close(world)?
+
+window(pair.renderer, sim, gear) !: *:
+    sdl.destroyRenderer(pair.renderer)
+    sdl.destroyWindow(pair.window)
+```
+
 Handler arms match the payload's structure type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
 
 ```text

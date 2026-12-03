@@ -44,6 +44,28 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
+    # A single handler on the call line may have an indented body of its own.
+    build("""
+        import ports
+        recover := (n: I64) =>
+            ports.read(
+                n
+            ) ?: ports.InvalidPort: (err: ports.InvalidPort) =>
+                value := err.value
+                value - 69964
+        count: ~I64 := 0
+        ports.read(1) !: *:
+            count += 1
+            count += 2
+        fallback := ports.read(70000) ?: _:
+            count += 1
+            2
+        recover(70000) + fallback + count
+    """)
+    run()
+    build("import ports\nports.read(1) ?: *:\n0", error="expected a cleanup body")
+    build("import ports\nports.read(1) ?: _: (e) =>\n0", error="expected a match arm body")
+
     # One payload type can travel either way. Both paths reuse the only slot.
     mixed = dedent("""
         struct Issue: n: I64
