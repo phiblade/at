@@ -229,17 +229,19 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > start := position
 > ```
 
-> **Functions as arguments.** `Metric` names a function type. `distanceSquared` passes a named function to `measure`, which reads both points through `@` and spreads the displacement’s fields into the callback with `..`. The last expression supplies the result. [geometry/distance.at](examples/point-demo/src/geometry/distance.at#L5-L12)
+> **Callbacks and overloads.** `measure` spreads the displacement into a two-argument callback. `squaredLength` accepts either one offset or two coordinates. The `Metric` signature selects its two-coordinate form when you pass it as the callback. [geometry/distance.at](examples/point-demo/src/geometry/distance.at)
 >
 > ```julia
 > type Metric = (I64, I64) => I64
 >
-> function distanceSquared(a: point.Point@, b: point.Point@) => I64:
->     measure(a, b, squaredLength)
->
 > function measure(a: point.Point@, b: point.Point@, metric: Metric) => I64:
 >     delta := displacement(@a, @b)
 >     metric(..delta)
+>
+> function squaredLength(x: I64, y: I64): x * x + y * y
+>
+> function squaredLength(delta: point.Offset) => I64:
+>     squaredLength(..delta)
 > ```
 
 > **Lambdas and Unicode.** The lambda takes a `Rune` and returns a `geo.Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L34-L39)
