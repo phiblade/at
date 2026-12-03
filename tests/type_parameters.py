@@ -39,7 +39,10 @@ with TemporaryDirectory() as directory:
         velocity := layout.layout(Velocity)
     """).strip() + "\n")
     entry.write_text(dedent("""
-        import motion as m, motion.Velocity as V, layout as l, stdio
+        import motion as m
+        import motion: Velocity as V
+        import layout as l
+        import stdio
         function bump(p: ~I64@): @p += 1; @p
         first := l.forward(V)
         alias := l.layout(m.Speed)

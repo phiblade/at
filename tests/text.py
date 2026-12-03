@@ -130,9 +130,12 @@ with TemporaryDirectory() as temp:
 
     (root / "exports").mkdir()
     (root / "exports" / "motion.at").write_text("structure Velocity: x: I64\ntype Speed = I64\n")
-    (root / "exports" / "index.at").write_text("import motion.Velocity as Movement, motion.Speed as Rate\n")
+    (root / "exports" / "index.at").write_text("import motion: Velocity as Movement, Speed as Rate\n")
     check(r'''
-        import exports as api, exports.Movement as V, stdio, text
+        import exports as api
+        import exports: Movement as V
+        import stdio
+        import text
         range Labels:
             First = nameof(Later)
         structure Later: label: CChar@
@@ -153,4 +156,4 @@ with TemporaryDirectory() as temp:
 
     (root / "text.at").write_text("function local(): 42\n")
     check('import text\ntext.compare("at", "at")')
-    check("import text.local", error="unknown name in import")
+    check("import text: local", error="unknown name in import")

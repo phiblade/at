@@ -957,7 +957,7 @@ static Import *visible_import(SourceFile *file, Token name, bool qualified)
 static void resolve_import(Parser *p, Import *root)
 {
     for (Import *i = root; i; ) {
-        if (!i->pending) {
+        if (!i->pending && !i->selection.text) {
             Import *parent = i->parent;
             i->parent = NULL;
             i = parent;
@@ -965,10 +965,11 @@ static void resolve_import(Parser *p, Import *root)
         }
         p->file = i->owner;
         NamePart *part = i->pending;
-        Import *export = visible_import(i->file, part->name, true);
-        if (export && export->pending) {
+        Token name = part ? part->name : i->selection;
+        Import *export = visible_import(i->file, name, true);
+        if (export && (export->pending || export->selection.text)) {
             if (export == root || export->parent)
-                fail(p, part->name, "cyclic import alias");
+                fail(p, name, "cyclic import alias");
             export->parent = i;
             i = export;
             continue;
@@ -977,17 +978,21 @@ static void resolve_import(Parser *p, Import *root)
             i->file = export->file;
             i->member = export->member;
         } else {
-            if (!find_function(i->file, part->name) && !find_alias(i->file, part->name) &&
-                !find_structure(i->file, part->name) && !find_global(i->file, part->name)) {
-                source_error(i->owner->path, part->name, "unknown name in import");
+            if (!find_function(i->file, name) && !find_alias(i->file, name) &&
+                !find_structure(i->file, name) && !find_global(i->file, name)) {
+                source_error(i->owner->path, name, "unknown name in import");
                 fprintf(stderr, "at: selected module is %s\n", i->file->path);
                 longjmp(p->failed, 1);
             }
-            i->member = part->name;
+            i->member = name;
         }
-        i->pending = part->next;
-        if (i->member.text && i->pending)
-            fail(p, part->name, "import path continues past a declaration");
+        if (part) {
+            if (i->member.text)
+                fail(p, name, "expected a module in import path; use ':' to select a declaration");
+            i->pending = part->next;
+        } else {
+            i->selection = (Token){0};
+        }
         if (i->member.text && builtin_type(i->name) &&
             (find_structure(i->file, i->member) || find_alias(i->file, i->member)))
             fail(p, i->name, "imported type name conflicts with a built-in type");
@@ -1952,34 +1957,68 @@ static void append_import(SourceFile *file, Import *import)
     file->last_import = import;
 }
 
-static void import_files(Parser *p, ptrdiff_t top_indent) {
+static void bind_import(Parser *p, const Import *module, Token name, Token selection)
+{
+    if (file_name_taken(p->file, name))
+        fail(p, name, "import name already in use");
+    Import *import = &allocate(p)->import;
+    import->name = name;
+    import->file = import->source = module->source;
+    import->pending = module->pending;
+    import->selection = selection;
+    append_import(p->file, import);
+}
+
+static void import_files(Parser *p, ptrdiff_t top_indent)
+{
     take(p);
+    Token first = p->token;
+    NamePart *path = NULL;
+    do {
+        NamePart *part = &allocate(p)->name_part;
+        part->name = expect(p, TOK_NAME, path ? "expected a path component after '.'" : "expected a module name after import");
+        part->next = path;
+        path = part;
+    } while (accept(p, '.'));
+
+    Token alias = {0};
+    if (accept(p, TOK_AS))
+        alias = expect(p, TOK_NAME, "expected an import alias");
+    bool selective = accept(p, ':');
+    if (selective && alias.text)
+        fail(p, alias, "a module alias cannot be combined with a name list");
+    if (!selective && p->token.kind == ',')
+        fail(p, p->token, "use one import per module");
+
+    Token module_name = path->name;
+    Import module = {0};
+    load_import(p, &module, first, path);
+    if (!selective) {
+        bind_import(p, &module, alias.text ? alias : module_name, (Token){0});
+        return;
+    }
+
+    ptrdiff_t indent = top_indent;
+    if (p->token.kind == TOK_NEWLINE) {
+        newlines(p);
+        indent = column(p->token);
+        if (p->token.kind == TOK_END || indent <= top_indent)
+            fail(p, p->token, "expected an indented list of import names");
+    }
     for (;;) {
-        Token first = p->token;
-        NamePart *path = NULL;
-        do {
-            NamePart *part = &allocate(p)->name_part;
-            part->name = expect(p, TOK_NAME, path ? "expected a path component after '.'" : "expected a file name after import");
-            part->next = path;
-            path = part;
-        } while (accept(p, '.'));
-        Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : path->name;
-        if (file_name_taken(p->file, name))
-            fail(p, name, "import name already in use");
-        Import *import = &allocate(p)->import;
-        import->name = name;
-        load_import(p, import, first, path);
-        append_import(p->file, import);
-        if (!accept(p, ',') || p->token.kind == TOK_END)
-            return;
+        Token member = expect(p, TOK_NAME, "expected a name to import");
+        Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : member;
+        bind_import(p, &module, name, member);
+        bool comma = accept(p, ',');
         if (p->token.kind == TOK_NEWLINE) {
-            /* A trailing comma can end the list or introduce an indented continuation. */
-            Lexer lookahead = p->lexer;
-            Token next;
-            do { next = next_token(&lookahead); } while (next.kind == TOK_NEWLINE);
-            if (next.kind == TOK_END || column(next) <= top_indent)
-                return;
+            Token next = after_newlines(p);
+            if (next.kind == TOK_END || column(next) <= top_indent) return;
+            if (!comma) fail(p, next, "expected ',' between import names");
+            if (indent == top_indent) indent = column(next);
+            if (column(next) != indent) fail(p, next, "inconsistent indentation in import list");
             newlines(p);
+        } else if (!comma || ends_declaration(p->token)) {
+            return;
         }
     }
 }
@@ -4890,7 +4929,7 @@ static void bind_package_dependencies(Parser *p)
                       .length = strlen(dep->name), .line = 1};
         SourceFile *index = package_index(p, dep->target, p->token);
         Import *existing = find_import(file, name);
-        if (existing && index && existing->file == index && !existing->pending)
+        if (existing && index && existing->file == index && !existing->pending && !existing->selection.text)
             continue;
         if (builtin_type(name) || file_name_taken(file, name)) {
             char message[200];

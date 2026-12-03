@@ -210,7 +210,8 @@ with TemporaryDirectory() as tmp:
 
     (root / "other.at").write_text("structure Point: x: I64\n")
     check("""
-        import geometry as a, other as b
+        import geometry as a
+        import other as b
         structure Node: next: Node@ | Bool
         function sum(v: a.Point | b.Point) => I64:
             match v:

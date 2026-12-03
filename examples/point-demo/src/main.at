@@ -1,7 +1,9 @@
-import geometry as geo,
-	geometry.measure,
-	trace,
-	math, stdlib, text
+import geometry as geo
+import geometry: measure
+import trace
+import math
+import stdlib
+import text
 
 range Checkpoint:
 	Departure = 25
