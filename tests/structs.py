@@ -100,7 +100,7 @@ with TemporaryDirectory() as temp:
         build(point + size + source, error)
 
     (root / "other.at").write_text(size)
-    build("import shapes, other\nfunction area(s: shapes.Size): s.width * s.height\n"
+    build("import shapes\nimport other\nfunction area(s: shapes.Size): s.width * s.height\n"
           "p: other.Size := {6, 7}; area(p)", "different structure declarations")
 
     build("""
@@ -186,7 +186,7 @@ with TemporaryDirectory() as temp:
         ("structure S: p: ~I64~@\na: ~I64 := 0; s := S{&a}; s.p = 0; 0", "requires writable storage"),
         ("structure S: p: I64~@\na: ~I64 := 0; s: ~S := {&a}; s.p@ = 42", "requires writable storage"),
         ("structure S: p: ~I64~@\na := [1]; s: ~S := {}; s.p = a; 0", "requires writable storage"),
-        ("import shapes, other\nstructure S: p: shapes.Size@\nv := other.Size{}; s := S{&v}", "expected pointer"),
+        ("import shapes\nimport other\nstructure S: p: shapes.Size@\nv := other.Size{}; s := S{&v}", "expected pointer"),
     ]:
         build(source, error)
 

@@ -1,4 +1,5 @@
-import stdio, text
+import stdio
+import text
 
 lines: ~I64 := 0
 do:

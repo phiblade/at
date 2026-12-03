@@ -1,4 +1,6 @@
-import stdio, lines, text
+import stdio
+import lines
+import text
 
 range EncodeError:
 	InvalidInput

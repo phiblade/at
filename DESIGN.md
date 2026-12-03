@@ -35,7 +35,7 @@ afterward()
 
 Both work() and finish() belong to the inline if body. An inline block consumes the rest of its logical line. An inline lambda body also ends at the closing delimiter of its enclosing construct or at a comma that separates entries in its enclosing list.
 
-Newlines or semicolons separate structure and union member declarations. Structure initializers, arrays, parameter lists, argument lists, and import lists use commas and allow a trailing comma.
+Newlines or semicolons separate structure and union member declarations. Structure initializers, arrays, parameter lists, argument lists, and lists of selected import names use commas and allow a trailing comma.
 
 A comma-separated list can continue on the next line after a comma. A delimited list can also break just after its opening delimiter or just before its matching closing delimiter. Multiline arithmetic must be split into intermediate expressions, including inside grouping parentheses.
 
@@ -800,32 +800,31 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point.Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
+A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
-`import` takes a comma-separated list. The last component supplies each local name unless `as` supplies an alias. Conflicting names require aliases.
+Each import names one module. A dotted path descends into submodules. The last component becomes the local namespace unless `as` gives it another name. A colon introduces selected public names. Each name can have its own alias. To use both a namespace alias and selected names, write two imports.
 
 ```text
-import math.sqrt
-import math.sin, math.cos as cosine
+import math as m
+import math: sin, cos as cosine
 ```
 
-File and module imports bind namespaces. An individual-name import binds that name directly:
+A longer selection can continue on indented lines. Separate the names with commas. The last comma is optional.
 
 ```text
-import tools
-tools.run()
-
-import tools.run
-run()
+import geometry:
+    Point,
+    Offset as Step,
+    translate,
 ```
 
 The standalone compiler searches its bundled system library first, then the importing file's directory, then each user-supplied `-I DIR` in command-line order. A relative `-I` directory is resolved from the working directory. Generated runtime bindings will share the system library root.
 
-Within a root, an import selects the longest prefix that names a source file or directory module. Any remaining components select public names. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
+Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
-The first root with a matching module owns the import. For example, `import stdio.fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
+The first root with a matching module owns the import. For example, `import stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
 
 For example, from the directory containing foo:
 
@@ -836,7 +835,7 @@ import foo.bar.blah  # Loads foo/bar/blah.at.
 
 Local functions obey lexical scope.
 
-File-scope initializers run once before the executable entry file runs, in source order within each file. Initialization dependencies take precedence across files. Independent imports initialize in their written order, including from left to right in a comma-separated import list. A shared dependency initializes once.
+File-scope initializers run once before the executable entry file runs, in source order within each file. Initialization dependencies take precedence across files. Independent imports initialize in their written order. A shared dependency initializes once.
 
 An import cycle may contain declarations and at most one file with initialized storage. Two files in the cycle with file-scope initializers would each require the other to run first. At rejects that cycle before code generation.
 

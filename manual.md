@@ -638,16 +638,26 @@ geometry.distanceSquared(3, 4)
 
 The same build command produces an executable that exits with `25`. At searches the bundled `lib/` first, the importing file’s directory second, and any `-I` directories in command-line order. For example, `at src/main.at -I shared -I vendor` also lets `import shapes.geometry as geo` find `shared/shapes/geometry.at`. Relative `-I` paths start at the compiler’s working directory. All imported sources compile into one C11 translation unit.
 
-To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. A caller can import the namespace, a single name, or both.
+To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
 
 ```text
-import geometry as geo, geometry.measure
+import geometry as geo
+import geometry: measure
 origin: geo.Point := {}
 point := geo.Point{3, 4}
 measure(&origin, &point, geo.squaredLength)  # 25
 ```
 
-Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. Once a module is selected, any remaining names must be exported by that module.
+For longer lists, indent the names and separate them with commas. A trailing comma is optional.
+
+```text
+import geometry:
+    Point,
+    Offset as Step,
+    translate,
+```
+
+Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
 
 An imported file can own a binding such as `count: ~I64 := initialCount()`. Its functions and importers share that storage. Initializers run once before `main.at`. Dependencies run first, independent imports run left to right, and bindings within a file initialize from top to bottom. Importing a module just for its startup effects is valid.
 
@@ -666,7 +676,7 @@ stdlib.abs(-42)  # Exits with 42.
 function abs(value: CInt) => CInt
 ```
 
-A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio.fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio: fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
 
 A third-party binding can start its `.at` file with a header declaration. The build finds the header through the native compiler's include paths, including flags supplied by the package's `pkg-config` dependency.
 
@@ -692,7 +702,8 @@ Use the C header name for an import. The original `c`-prefixed spelling also wor
 | `math` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
 
 ```text
-import math, string
+import math
+import string
 
 radius := math.hypot(3.0, 4.0)
 42 if radius == 5.0 and string.strlen("猫") == 3

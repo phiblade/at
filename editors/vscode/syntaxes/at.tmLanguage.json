@@ -159,17 +159,29 @@
       "match": "#.*$"
     },
     "imports": {
-      "begin": "\\bimport\\b",
-      "beginCaptures": { "0": { "name": "keyword.control.import.at" } },
-      "end": "(?=;|$)|^(?=\\S)",
       "patterns": [
-        { "include": "#comment" },
-        { "name": "keyword.control.import.at", "match": "\\bas\\b" },
-        { "name": "entity.name.namespace.at", "match": "[a-zA-Z_][a-zA-Z_0-9]*" },
         {
-          "begin": ",",
-          "end": "(?=[^\\s#])",
-          "patterns": [{ "include": "#comment" }]
+          "begin": "(?:^([ \\t]*))?\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
+          "beginCaptures": {
+            "2": { "name": "keyword.control.import.at" },
+            "3": { "name": "entity.name.namespace.at" },
+            "4": { "name": "punctuation.separator.at" }
+          },
+          "end": "(?=;)|^(?:\\1)?(?=[^\\s#])",
+          "patterns": [
+            { "include": "#comment" },
+            { "name": "keyword.control.import.at", "match": "\\bas\\b" },
+            { "name": "variable.other.at", "match": "[a-zA-Z_]\\w*" }
+          ]
+        },
+        {
+          "match": "\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)(?:[ \\t]+(as)[ \\t]+([a-zA-Z_]\\w*))?",
+          "captures": {
+            "1": { "name": "keyword.control.import.at" },
+            "2": { "name": "entity.name.namespace.at" },
+            "3": { "name": "keyword.control.import.at" },
+            "4": { "name": "entity.name.namespace.at" }
+          }
         }
       ]
     },

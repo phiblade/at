@@ -415,7 +415,8 @@ typedef struct Import {
     SourceFile *owner, *file;
     SourceFile *source; /* Direct edge, even after resolving a re-export. */
     Token member; /* Empty for a namespace. Otherwise a declaration in file. */
-    NamePart *pending;
+    NamePart *pending; /* Module path through public namespace aliases. */
+    Token selection; /* Optional public name after the colon. */
     struct Import *parent; /* While resolving a chain of re-exports. */
     bool used, implicit;
     struct Import *next;

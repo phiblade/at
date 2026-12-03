@@ -100,9 +100,10 @@ with TemporaryDirectory() as tmp:
     run(stdin=b'\xff', stdout=b'\xff!')
 
     (root / 'streams').mkdir()
-    (root / 'streams/index.at').write_text('import cstdio.stdin as input\n')
+    (root / 'streams/index.at').write_text('import cstdio: stdin as input\n')
     build(r"""
-        import cstdio as io, streams.input as source
+        import cstdio as io
+        import streams: input as source
         function errors() => ~io.FILE@: io.stderr
         out: ~io.FILE@ := io.stdout
         byte := io.fgetc(source)
@@ -216,7 +217,10 @@ with TemporaryDirectory() as tmp:
     run()
 
     build("""
-        import bridge, stdlib, string, stdio
+        import bridge
+        import stdlib
+        import string
+        import stdio
         type Seed = (CUInt) => Void
         type Clear = (~stdio.FILE@) => Void
         type Raw = ~Void@
@@ -267,7 +271,8 @@ with TemporaryDirectory() as tmp:
                                       'void *visit(void *data, int *calls) { ++*calls; return data; }\n')
     subprocess.run([cc, '-std=c11', '-c', 'callbacks.c', '-o', 'callbacks.o'], cwd=root, check=True)
     build("""
-        import bridge, stdlib
+        import bridge
+        import stdlib
         type Seed = (CUInt) => Void
         function seedWith(seed: Seed, n: CUInt) => Void
         function visit(data: ~Void@, calls: ~CInt@) => ~Void@
@@ -325,7 +330,7 @@ with TemporaryDirectory() as tmp:
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
-        ('import bridge, stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
+        ('import bridge\nimport stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
         ('import bridge\nfunction bad(): x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
         ('type Raw = Void@\nfunction bad(): data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
@@ -334,7 +339,10 @@ with TemporaryDirectory() as tmp:
 
     # Preserve embedded NULs and overlap when moving bytes in native storage.
     build(r"""
-        import cstring as s, cctype as c, cstdlib, cstdio.EOF
+        import cstring as s
+        import cctype as c
+        import cstdlib
+        import cstdio: EOF
         bytes: ~U8[] := [65, 0, 66, 255, 0]
         s.memmove(&bytes[1], bytes, 4)
         copy: ~U8[] := [0, 0, 0, 0, 0]
@@ -351,7 +359,9 @@ with TemporaryDirectory() as tmp:
     run()
 
     build(r"""
-        import cstdio as io, cstring as s, cerrno
+        import cstdio as io
+        import cstring as s
+        import cerrno
         initial := cerrno.errno
         missing := io.fopen("no-such-input", "rb")
         afterOpen := cerrno.errno
@@ -372,7 +382,7 @@ with TemporaryDirectory() as tmp:
 
     # An indirect import must link libm even for a runtime-selected call.
     (root / 'geometry').mkdir()
-    (root / 'geometry/index.at').write_text('import cmath.hypotf, cmath.modf\n'
+    (root / 'geometry/index.at').write_text('import cmath: hypotf, modf\n'
                                             'function length(x: CFloat, y: CFloat): hypotf(x, y)\n')
     build("""
         import geometry
@@ -392,7 +402,7 @@ with TemporaryDirectory() as tmp:
         ('import cerrno\ncerrno.errno = 0\n42', 'assignment requires writable storage'),
         ('type Stream', 'requires a C header binding module'),
         ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
-        ('import cstdio.stdout as out\np := &out', 'address of a C header value'),
+        ('import cstdio: stdout as out\np := &out', 'address of a C header value'),
         ('import cstdio\nfunction bad(s: cstdio.FILE): 0', 'only be used through pointers'),
         ('import cstdio\ntype S = cstdio.FILE\nstructure Box: s: S', 'only be used through pointers'),
         ('import cstdio\ntype F = () => cstdio.FILE', 'only be used through pointers'),
