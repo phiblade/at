@@ -353,9 +353,18 @@ foo(..g)  # Same arguments as foo(g.a, g.b).
 
 Bind a lambda directly to a file-scope name with `:=` to declare a function. The optional `: Type` gives its result. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
 
+**Idiomatic At omits what the compiler can infer.** Let the final expression supply the value and use `return` when a path needs to exit early. Let the compiler infer the result type and the exceptions propagated by calls. In the point demo, this one call supplies both the `I64@` result and the checked `MissingSample` contract.
+
 ```text
-add := (a: I64, b: I64): I64 =>
-	a + b
+last := (view: Samples) =>
+	sampleAt(view, I64(view.count) - 1)?
+```
+
+Always write `: Void` on every function or lambda that returns no value. For a value-producing function, add a result annotation or a `throws` clause when the body needs type context or the contract needs to be fixed explicitly. Bodyless C declarations and callable type aliases require an explicit result. A callable type also lists the failures it allows.
+
+```text
+clear := (value: ~I64@): Void =>
+	value@ = 0
 ```
 
 A file-scope declaration may end at its explicit result type. For example, `abs := (value: CInt): CInt` declares an external function whose linker name is `abs`. Adding `=>` commits the declaration to an At body. A header variable holding a function pointer uses an ordinary type annotation, such as `handler: Callback`. External functions use the same call and function-pointer syntax as functions defined in At.

@@ -21,7 +21,7 @@ sampleAt := (view: Samples, index: I64): I64@ throws MissingSample =>
 	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 	&view.data[index]
 
-last := (view: Samples): I64@ =>
+last := (view: Samples) =>
 	sampleAt(view, I64(view.count) - 1)?
 
 # Step the caller's pointer back one element and read the sample there.

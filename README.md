@@ -477,7 +477,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Checked exceptions.** A structure carries the failing index. `throw` raises it, and the trailing `?` in `last` propagates it. At infers `last`’s exception contract from that call. `SampleReader` includes the same contract in its function type. [trace.at](examples/point-demo/src/trace.at#L15-L25)
+> **Checked exceptions.** A structure carries the failing index. `throw` raises it, and the trailing `?` in `last` propagates it. At infers both the result type and the exception contract of `last` from that call. `SampleReader` spells them out in its function type. [trace.at](examples/point-demo/src/trace.at#L15-L25)
 >
 > ```julia
 > struct MissingSample:
@@ -489,7 +489,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 >     &view.data[index]
 >
-> last := (view: Samples): I64@ =>
+> last := (view: Samples) =>
 >     sampleAt(view, I64(view.count) - 1)?
 > ```
 
