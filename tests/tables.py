@@ -26,11 +26,11 @@ with TemporaryDirectory() as temp:
             assert error in result.stderr, result.stderr
 
     compile_at("""
-        function weight(k: Foo) => I64:
+        weight := (k: Foo): I64 =>
             match k:
                 Bar: 1
                 Baz: 2
-        range Foo from 0 to 10 by 2:
+        enum Foo from 0 to 10 by 2:
             Bar = "Hello"
             Baz = 5
         order: ~I64 := 0
@@ -55,11 +55,11 @@ with TemporaryDirectory() as temp:
     run(program="strict")
 
     compile_at("""
-        range Foo from 6 to -10 by -3:
+        enum Foo from 6 to -10 by -3:
             First
             Middle = false
             Last = "At"
-        function select(calls: ~I64@) => range:
+        select := (calls: ~I64@): enum =>
             calls[0] += 1
             Foo
         calls: ~I64 := 0
@@ -76,12 +76,12 @@ with TemporaryDirectory() as temp:
     run()
 
     compile_at("""
-        range Lowest from 0 to -9223372036854775808 by -9223372036854775808: Beginning = 42
-        range High from 9223372036854775806 to 9223372036854775807 by 9: Big
-        range Cross from 9223372036854775807 to -9223372036854775808 by -9223372036854775808:
+        enum Lowest from 0 to -9223372036854775808 by -9223372036854775808: Beginning = 42
+        enum High from 9223372036854775806 to 9223372036854775807 by 9: Big
+        enum Cross from 9223372036854775807 to -9223372036854775808 by -9223372036854775808:
             Positive = 7
             Negative = 8
-        function fetch(key: I64): Cross[key]
+        fetch := (key: I64) => Cross[key]
         hits: ~I64 := 0
         for k, _ in High: hits += k == Big
         for k, v in Cross: hits += fetch(k) == v
@@ -90,10 +90,10 @@ with TemporaryDirectory() as temp:
     run()
 
     compile_at("""
-        range One: A; B
-        range Two from 1 to 5: C; D
-        structure Record: key: One
-        function classify(key: ordinal):
+        enum One: A; B
+        enum Two from 1 to 5: C; D
+        struct Record: key: One
+        classify := (key: ordinal) =>
             match key:
                 Two: (k) => Two[k] + 1
                 _: 0
@@ -103,8 +103,8 @@ with TemporaryDirectory() as temp:
     run()
 
     compile_at("""
-        range Values from 10 to 0 by -2: Yes = true; One = 1; No = false; Word = "Hi"
-        function read(key: I64) => I64:
+        enum Values from 10 to 0 by -2: Yes = true; One = 1; No = false; Word = "Hi"
+        read := (key: I64): I64 =>
             match Values[key]:
                 true: 1
                 false: 2
@@ -116,34 +116,34 @@ with TemporaryDirectory() as temp:
     run()
 
     compile_at("""
-        range Named from 2 to 8 by 2: A; B
-        structure Record: key: Named; count: I64
-        function report(ok: Bool) => Named: A if ok else B
+        enum Named from 2 to 8 by 2: A; B
+        struct Record: key: Named; count: I64
+        report := (ok: Bool): Named => A if ok else B
         r := Record{key = report(false)}
         42 if r.key == B and r.count == 0
     """)
     run()
 
-    (root / "codes.at").write_text("range Codes: Ok = 42; Retry = 2\n")
+    (root / "codes.at").write_text("enum Codes: Ok = 42; Retry = 2\n")
     assert "unused import" not in compile_at("import codes\nCodes[Ok]")
     run()
 
-    table = "range Foo from 2 to 8 by 2: A = 42; B = 5\n"
+    table = "enum Foo from 2 to 8 by 2: A = 42; B = 5\n"
     for key in [1, 3, 6, 8, -9223372036854775808, 9223372036854775807]:
-        compile_at(table + f"function get(i: I64): Foo[i]\nget({key})")
-        run(1, "range index out of bounds")
+        compile_at(table + f"get := (i: I64) => Foo[i]\nget({key})")
+        run(1, "enum index out of bounds")
 
     for body, error in [
         ("A = B", "ordinals are read-only"),
         ("A += 1", "ordinals are read-only"),
         ("a: ~ordinal := A", "ordinals are read-only"),
-        ("function put(k: ~Foo@): k[0] = A", "ordinals are read-only"),
+        ("put := (k: ~Foo@) => k[0] = A", "ordinals are read-only"),
         ("Foo[A] = 5", "requires writable storage"),
         ("for k in Foo: k = B", "ordinals are read-only"),
         ("for _, v in Foo: v = 5", "requires writable storage"),
         ("for _, v in Foo: _", "unknown name"),
         ("for k, k in Foo: 1", "duplicate loop binding"),
-        ("for k, v in [1]: v", "key/value iteration requires a range table"),
+        ("for k, v in [1]: v", "key/value iteration requires an enum table"),
         ("for k, v from 0 to 2: v", "key/value iteration requires 'in'"),
         ("for k, v: I64@ in Foo: v", "key/value iteration uses inferred bindings"),
         ("for k, v in Foo: k + v\nk", "unknown name"),
@@ -151,22 +151,22 @@ with TemporaryDirectory() as temp:
         ("match A:\n  2: 42\n  _: 1", "subject's type"),
         ("match A + 0:\n  A: 42\n  _: 1", "subject's type"),
         ("key: Foo := 2", "expected type 'Foo'"),
-        ("structure S: k: Foo\ns: S := {}", "field 'k' requires an explicit initializer"),
-        ("structure S: k: Foo\nstructure T: s: S; v: I64\nt: T := {v = 1}", "field 's' requires"),
-        ("function f(ok: Bool) => Foo: A if ok", "requires an explicit else"),
-        ("range B: Next", "range name already in use"),
-        ("range Other: A", "range name already in use"),
-        ("function A(): 0", "range name already in use"),
-        ("structure Foo: x: I64", "range name already in use"),
-        ("import codes\nrange Other: Retry", "range name already in use"),
-        ("$Nope", "unknown range member"),
+        ("struct S: k: Foo\ns: S := {}", "field 'k' requires an explicit initializer"),
+        ("struct S: k: Foo\nstruct T: s: S; v: I64\nt: T := {v = 1}", "field 's' requires"),
+        ("f := (ok: Bool): Foo => A if ok", "requires an explicit else"),
+        ("enum B: Next", "enum name already in use"),
+        ("enum Other: A", "enum name already in use"),
+        ("A := () => 0", "enum name already in use"),
+        ("struct Foo: x: I64", "enum name already in use"),
+        ("import codes\nenum Other: Retry", "enum name already in use"),
+        ("$Nope", "unknown enum member"),
     ]:
         compile_at(table + body, error)
 
     for decl, error in [
-        ("range Bad from 1 to 5 by 0: A", "range step must be nonzero"),
-        ("range Bad from 2 to 6 by 2: A; B; C", "exceeds the declared bounds"),
-        ("range Bad from 9223372036854775806 to 9223372036854775807 by 5: A; B",
-         "range key overflows I64"),
+        ("enum Bad from 1 to 5 by 0: A", "enum step must be nonzero"),
+        ("enum Bad from 2 to 6 by 2: A; B; C", "exceeds the declared bounds"),
+        ("enum Bad from 9223372036854775806 to 9223372036854775807 by 5: A; B",
+         "enum key overflows I64"),
     ]:
         compile_at(decl, error)

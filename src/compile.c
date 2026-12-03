@@ -18,7 +18,7 @@ Type never_type; /* This path transfers control before it produces a value. */
 Type i64_type = {.name = {.text = "I64", .length = 3}};
 Type bool_type = {.name = {.text = "Bool", .length = 4}};
 Type ordinal_type = {.name = {.text = "ordinal", .length = 7}};
-Type range_type = {.name = {.text = "range", .length = 5}};
+Type range_type = {.name = {.text = "enum", .length = 4}};
 Type u8_type = {.name = {.text = "U8", .length = 2}};
 Type rune_type = {.name = {.text = "Rune", .length = 4}, .tag = TAG_RUNE};
 Type void_type = {.name = {.text = "Void", .length = 4}};
@@ -515,7 +515,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
     return first;
 }
 
-static bool starts_lambda(const Parser *p);
+static bool starts_lambda(Token first, Lexer peek);
 static Expr *lambda_expression(Parser *p, unsigned depth);
 
 static Member *find_member(Member *members, Token name);
@@ -595,7 +595,7 @@ static Expr *primary(Parser *p, unsigned depth)
         return expr;
     }
     if (accept(p, '$'))
-        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member after '$'"));
+        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected an enum member after '$'"));
     if (t.kind == TOK_INTEGER || t.kind == TOK_DECIMAL)
         return number_literal(p, false);
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -615,7 +615,7 @@ static Expr *primary(Parser *p, unsigned depth)
         array->array.items = items(p, array, ']', depth);
         return array;
     }
-    if (t.kind == '(' && starts_lambda(p))
+    if (t.kind == '(' && starts_lambda(p->token, p->lexer))
         return lambda_expression(p, depth);
     if (accept(p, '(')) {
         Expr *inner = parse_context_expression(p, depth + 1, false);
@@ -900,7 +900,7 @@ static Type *builtin_type(Token name)
             return &n->type;
     }
     if (token_is(name, "ordinal")) return &ordinal_type;
-    if (token_is(name, "range")) return &range_type;
+    if (token_is(name, "enum")) return &range_type;
     if (token_is(name, "U8")) return &u8_type;
     if (same_name(name, rune_type.name)) return &rune_type;
     if (same_name(name, i64_type.name))
@@ -1189,7 +1189,7 @@ static void include_type_depth(Parser *p, Type *container, const Type *member)
         p->max_type_depth = container->depth;
 }
 
-/* Intern sets across files and range declarations, independent of spelling order. */
+/* Intern sets across files and enum declarations, independent of spelling order. */
 static Type *variant_type(Parser *p, Alternative *list)
 {
     Program *program = &p->unit->program;
@@ -1236,13 +1236,13 @@ static Type *table_value_type(Parser *p, unsigned tags)
 static void check_package_name(Parser *p, Token name)
 {
     if (find_table(p, name) || find_entry(p, name, NULL))
-        fail(p, name, "range name already in use in this package");
+        fail(p, name, "enum name already in use in this package");
 }
 
 static void check_table_name(Parser *p, Token name)
 {
     if (builtin_type(name))
-        fail(p, name, "range name already in use in this package");
+        fail(p, name, "enum name already in use in this package");
     check_package_name(p, name);
 }
 
@@ -1251,7 +1251,7 @@ static int64_t table_integer(Parser *p)
     bool negative = accept(p, '-');
     if (!negative) accept(p, '+');
     if (p->token.kind != TOK_INTEGER)
-        fail(p, p->token, "expected an integer literal in range declaration");
+        fail(p, p->token, "expected an integer literal in enum declaration");
     Expr *value = number_literal(p, negative);
     if (value->kind == WIDE_INTEGER) fail(p, value->token, "integer literal exceeds I64 range");
     return value->value;
@@ -1260,7 +1260,7 @@ static int64_t table_integer(Parser *p)
 static void range_definition(Parser *p, ptrdiff_t top_indent)
 {
     take(p);
-    Token name = expect(p, TOK_NAME, "expected a range name");
+    Token name = expect(p, TOK_NAME, "expected an enum name");
     check_table_name(p, name);
     RangeTable *t = &allocate(p)->table;
     t->file = p->file;
@@ -1279,28 +1279,28 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
         if (!accept_word(p, "to")) fail(p, p->token, "expected 'to' after range start");
         stop = table_integer(p);
         if (accept_word(p, "by")) t->step = table_integer(p);
-        if (!t->step) fail(p, name, "range step must be nonzero");
+        if (!t->step) fail(p, name, "enum step must be nonzero");
     }
-    expect(p, ':', "expected ':' after range header");
+    expect(p, ':', "expected ':' after enum header");
     bool indented = accept(p, TOK_NEWLINE);
     newlines(p);
     ptrdiff_t indent = column(p->token);
     if (indented && indent <= top_indent)
-        fail(p, p->token, "expected an indented range member");
+        fail(p, p->token, "expected an indented enum member");
     int64_t key = t->start;
     unsigned tags = 0;
     RangeEntry **tail = &t->entries;
     for (;;) {
-        Token member = expect(p, TOK_NAME, "expected a range member name");
+        Token member = expect(p, TOK_NAME, "expected an enum member name");
         check_table_name(p, member);
         if (t->count) {
             if ((t->step > 0 && key > INT64_MAX - t->step) ||
                 (t->step < 0 && key < INT64_MIN - t->step))
-                fail(p, member, "range key overflows I64");
+                fail(p, member, "enum key overflows I64");
             key += t->step;
         }
         if (bounded && (t->step > 0 ? key >= stop : key <= stop))
-            fail(p, member, "range member exceeds the declared bounds");
+            fail(p, member, "enum member exceeds the declared bounds");
         RangeEntry *e = *tail = &allocate(p)->entry;
         tail = &e->next;
         e->name = member;
@@ -1324,7 +1324,7 @@ static void range_definition(Parser *p, ptrdiff_t top_indent)
             if (!indented || p->token.kind == TOK_END || column(p->token) < indent)
                 break;
             if (column(p->token) > indent)
-                fail(p, p->token, "unexpected indentation in range");
+                fail(p, p->token, "unexpected indentation in enum");
         }
     }
     t->value_type = table_value_type(p, tags);
@@ -1432,7 +1432,7 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         }
         if (accept_word(p, "from")) {
             if (iteration->value_variable)
-                fail(p, loop->keyword, "key/value iteration requires 'in' and a range table");
+                fail(p, loop->keyword, "key/value iteration requires 'in' and an enum table");
             if (iteration->variable.type.name.text)
                 fail(p, iteration->variable.name, "reference iteration requires an array");
             iteration->variable.expr = expression(p, 1, depth);
@@ -1552,7 +1552,7 @@ static Expr *match_label(Parser *p)
     if (label.kind == TOK_BYTE || label.kind == TOK_RUNE)
         return character_literal(p);
     if (accept(p, '$'))
-        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected a range member"));
+        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected an enum member"));
     if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
         Expr *pattern = node(p, TYPE_PATTERN, label);
         pattern->pattern = parse_single_type(p, NULL);
@@ -1574,10 +1574,8 @@ static Expr *match_label(Parser *p)
 
 /* A typed, empty, or comma-separated parameter list cannot be a grouped
    expression. With a lone name, (x): can also end a control-flow header. */
-static bool starts_lambda(const Parser *p)
+static bool starts_lambda(Token first, Lexer peek)
 {
-    Lexer peek = p->lexer;
-    Token first = p->token;
     while (first.kind == TOK_NEWLINE)
         first = next_token(&peek);
     if (first.kind != '(')
@@ -1601,12 +1599,11 @@ static bool starts_lambda(const Parser *p)
     return t.kind == TOK_ARROW;
 }
 
-static TypeRef lambda_result(Parser *p)
+static TypeRef optional_result(Parser *p)
 {
     TypeRef result = {0};
     if (accept(p, ':'))
         result = parse_result_type(p);
-    expect(p, TOK_ARROW, "expected '=>' before lambda body");
     return result;
 }
 
@@ -1628,17 +1625,12 @@ static void mark_result_context(Expr *value, Expr *wrapper)
 }
 
 static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t indent,
-                                unsigned depth, const char *missing, bool inline_expression, TypeRef *declared)
+                                unsigned depth, const char *missing, TypeRef *declared)
 {
     ReturnBlock *outer = p->return_block;
     ReturnBlock block = {0};
     p->return_block = &block;
-    if (inline_expression && p->token.kind != TOK_RETURN)
-        append_statement(p, body)->expr = expression(p, 1, depth);
-    else if (inline_expression)
-        parse_statement(p, body, depth);
-    else
-        parse_suite(p, body, indent, depth, missing);
+    parse_suite(p, body, indent, depth, missing);
     p->return_block = outer;
     if (!block.sites && !declared) return;
     if (declared) block.declared = *declared;
@@ -1711,7 +1703,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
             expect(p, ':', "expected ':' after match pattern");
             ptrdiff_t body_header = indent;
             TypeRef result = {0};
-            if (starts_lambda(p)) {
+            if (starts_lambda(p->token, p->lexer)) {
                 arm->lambda = true;
                 if (p->token.kind == TOK_NEWLINE) {
                     newlines(p);
@@ -1730,11 +1722,12 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                 }
                 newlines(p);
                 expect(p, ')', "match arm lambda accepts zero or one parameter");
-                result = lambda_result(p);
+                result = optional_result(p);
+                expect(p, TOK_ARROW, "expected '=>' before lambda body");
             }
             if (arm->lambda) {
                 parse_callable_body(p, &arm->body, label, body_header, depth + 1,
-                                    "expected a match arm body", false, result.name.text ? &result : NULL);
+                                    "expected a match arm body", result.name.text ? &result : NULL);
                 arm->lambda_result = body_result(&arm->body);
             } else {
                 parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
@@ -1782,34 +1775,6 @@ static void parse_parameters(Parser *p, Function *f)
     }
 }
 
-static Expr *lambda_expression(Parser *p, unsigned depth)
-{
-    Token opening = take(p);
-    Function *f = &allocate(p)->function;
-    f->name = opening;
-    f->file = p->file;
-    f->next = p->lambdas;
-    p->lambdas = f;
-    parse_parameters(p, f);
-    f->result = lambda_result(p);
-    size_t sites = p->failure_sites;
-    bool inline_expression = p->token.kind != TOK_NEWLINE;
-    ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
-    parse_callable_body(p, &f->body, opening, indent, depth + 1,
-                        "expected an indented lambda body", inline_expression, NULL);
-    if (!inline_expression) {
-        int next = after_newlines(p).kind;
-        if (next == ',' || next == ')' || next == ']' || next == '}')
-            newlines(p);
-    }
-    f->infers_failures = p->failure_sites != sites;
-    p->failure_sites = sites; /* Constructing a lambda does not call it. */
-    Expr *value = node(p, FUNCTION_REF, opening);
-    value->function = f;
-    include_body(p, value, &f->body);
-    return value;
-}
-
 static FailureSpec *parse_throws(Parser *p)
 {
     FailureSpec *errors = NULL, **tail = &errors;
@@ -1825,9 +1790,47 @@ static FailureSpec *parse_throws(Parser *p)
     return errors;
 }
 
+static void callable_signature(Parser *p, Function *f)
+{
+    parse_parameters(p, f);
+    f->result = optional_result(p);
+    if (!f->result.name.text && p->token.kind == TOK_THROWS)
+        fail(p, p->token, "declare the function result before throws");
+    f->errors = parse_throws(p);
+    f->explicit_throws = f->errors != NULL;
+}
+
+static Expr *lambda_expression(Parser *p, unsigned depth)
+{
+    Token opening = take(p);
+    Function *f = &allocate(p)->function;
+    f->name = opening;
+    f->file = p->file;
+    f->next = p->lambdas;
+    p->lambdas = f;
+    callable_signature(p, f);
+    expect(p, TOK_ARROW, "expected '=>' before lambda body");
+    size_t sites = p->failure_sites;
+    bool indented = p->token.kind == TOK_NEWLINE;
+    ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
+    parse_callable_body(p, &f->body, opening, indent, depth + 1,
+                        "expected an indented lambda body", NULL);
+    if (indented) {
+        int next = after_newlines(p).kind;
+        if (next == ',' || next == ')' || next == ']' || next == '}')
+            newlines(p);
+    }
+    f->infers_failures = !f->explicit_throws && p->failure_sites != sites;
+    p->failure_sites = sites; /* Constructing a lambda does not call it. */
+    Expr *value = node(p, FUNCTION_REF, opening);
+    value->function = f;
+    include_body(p, value, &f->body);
+    return value;
+}
+
 static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
-    take(p);
-    Token name = expect(p, TOK_NAME, "expected a function name");
+    Token name = take(p);
+    take(p); /* := */
     if (find_function(p->file, name))
         fail(p, name, "duplicate function name");
     if (find_import(p->file, name))
@@ -1841,25 +1844,16 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     Function *f = &allocate(p)->function;
     f->name = name;
     f->file = p->file;
-    expect(p, '(', "expected '(' after function name");
-    parse_parameters(p, f);
-    if (accept(p, TOK_ARROW)) {
-        f->result = parse_result_type(p);
-        f->errors = parse_throws(p);
-        f->explicit_throws = f->errors != NULL;
-        if (ends_declaration(p->token)) {
-            if (f->generic) fail(p, name, "a function with Type parameters requires an At body");
-            if (f->errors) fail(p, name, "external C functions cannot declare throws");
-            if (token_is(name, "main"))
-                fail(p, name, "external symbol 'main' is the executable entry point");
-            return f;
-        }
-        expect(p, ':', "expected ':' after result type");
-    } else {
-        if (p->token.kind == TOK_THROWS)
-            fail(p, p->token, "declare the function result before throws");
-        expect(p, ':', "expected ':' or '=>' after parameter list");
+    take(p); /* ( */
+    callable_signature(p, f);
+    if (f->result.name.text && ends_declaration(p->token)) {
+        if (f->generic) fail(p, name, "a function with Type parameters requires an At body");
+        if (f->errors) fail(p, name, "external C functions cannot declare throws");
+        if (token_is(name, "main"))
+            fail(p, name, "external symbol 'main' is the executable entry point");
+        return f;
     }
+    expect(p, TOK_ARROW, "expected '=>' before function body");
     size_t sites = p->failure_sites;
     Function *outer_lambdas = p->lambdas;
     TypeNameLiteral *outer_names = p->type_names;
@@ -1868,7 +1862,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         f->generic->lexer = p->lexer;
         f->generic->indent = top_indent;
     }
-    parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", false, NULL);
+    parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", NULL);
     if (f->generic) {
         p->lambdas = outer_lambdas;
         p->type_names = outer_names;
@@ -2087,13 +2081,22 @@ static void alias_definition(Parser *p)
                 tail = &param->next;
             } while (more_items(p, ')'));
         }
-        expect(p, TOK_ARROW, "expected '=>' before callable result type");
+        expect(p, ':', "expected ':' before callable result type");
     }
     alias->target = parse_storage_type(p, NULL);
     if (alias->callable) alias->errors = parse_throws(p);
     alias->pending_error = alias->errors;
     alias->pending_parameter = alias->parameters;
     alias->pending = alias->parameters ? &alias->parameters->type : &alias->target;
+}
+
+/* Only a direct lambda on an unannotated file-scope binding declares a function.
+   Parenthesized values, calls and explicitly typed callback storage stay bindings. */
+static bool starts_named_function(Token name, Lexer peek)
+{
+    if (name.kind != TOK_NAME || next_token(&peek).kind != TOK_BIND) return false;
+    Token opening = next_token(&peek);
+    return opening.kind == '(' && starts_lambda(opening, peek);
 }
 
 static void parse_file(Parser *p)
@@ -2129,14 +2132,14 @@ static void parse_file(Parser *p)
                 alias_definition(p);
                 line_start = end_statement(p);
             }
-        } else if (token_is(p->token, "range") && next_token(&peek).kind == TOK_NAME) {
+        } else if (token_is(p->token, "enum") && next_token(&peek).kind == TOK_NAME) {
             range_definition(p, top_indent);
             line_start = true;
-        } else if (p->token.kind == TOK_FUNCTION) {
+        } else if (starts_named_function(p->token, p->lexer)) {
             *tail = function_definition(p, top_indent);
             tail = &(*tail)->next;
             line_start = end_statement(p);
-        } else if (p->token.kind == TOK_STRUCTURE) {
+        } else if (p->token.kind == TOK_STRUCT) {
             Structure *s = structure_definition(p, top_indent, false);
             s->next = p->file->structures;
             p->file->structures = s;
@@ -3468,7 +3471,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->token = body->first;
     p->lexer = body->lexer;
     p->parsing_types = types;
-    parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", false, NULL);
+    parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", NULL);
     p->parsing_types = NULL;
     resolve_type_names(p);
     finish_lambdas(p, f->instance_id);
@@ -3584,7 +3587,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case ASSOCIATED:
         if (!resolve_table_constant(p, expr))
-            fail(p, expr->token, "unknown range member after '$'");
+            fail(p, expr->token, "unknown enum member after '$'");
         constant = expr->kind == LITERAL;
         break;
     case NAME_OF: {
@@ -4193,7 +4196,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         if (base->kind == HEADER_VALUE)
             fail(p, expr->token, "cannot take the address of a C header value");
         if (base->kind == INDEX && is_table(base->operands.left->type))
-            fail(p, expr->token, "cannot take the address of a range lookup");
+            fail(p, expr->token, "cannot take the address of an enum lookup");
         if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
             fail(p, expr->token, "taking the address of a temporary is not supported yet");
         if (type->element)
@@ -4202,7 +4205,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == ITER_VALUE || (is_table(type) &&
                (expr->kind == INDEX || expr->kind == ITER_ELEMENT))) {
         if (!is_table(type))
-            fail(p, expr->token, "key/value iteration requires a range table");
+            fail(p, expr->token, "key/value iteration requires an enum table");
         if (expr->kind == ITER_ELEMENT) {
             if (expr->expected)
                 fail(p, expr->token, "reference iteration requires an array");
@@ -4224,7 +4227,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == ITER_ELEMENT) {
         if (!type->element)
             fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
-                                                  "'in' iteration requires an array or range table");
+                                                  "'in' iteration requires an array or enum table");
         type = expr->expected ? expr->expected : type->element;
     } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
         if (!type->pointee)
@@ -4239,7 +4242,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = expr->expected;
     } else if (expr->kind == INDEX) {
         if (!type->element)
-            fail(p, expr->token, "indexing requires an array, pointer, or range table");
+            fail(p, expr->token, "indexing requires an array, pointer, or enum table");
         int64_t index;
         if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
             char message[96];
@@ -5138,7 +5141,7 @@ static void check_match(Parser *p, Expr *expr)
             else if (label->type != arm->input_type) arm->input_type = NULL;
             if (!accepts_subject_pattern(subject, label)) {
                 if (subject->keys && is_ordinal(label->type))
-                    fail(p, label->token, "ordinal is outside the subject's range");
+                    fail(p, label->token, "ordinal is outside the subject's enum");
                 fail(p, label->token, "match pattern must have the subject's type");
             }
         }

@@ -43,18 +43,18 @@ with TemporaryDirectory() as tmp:
         type Device
         type Packet:
             reading: ~CInt
-        type Visit = (~Packet@) => Void
-        function dispatch(visit: Visit, packet: ~Packet@) => Void
-        function packet_alignment() => CSize
-        function packet_size() => CSize
-        function cleared(packet: Packet@) => CInt
+        type Visit = (~Packet@): Void
+        dispatch := (visit: Visit, packet: ~Packet@): Void
+        packet_alignment := (): CSize
+        packet_size := (): CSize
+        cleared := (packet: Packet@): CInt
     """).lstrip())
     old_include = os.environ.get('CPATH')
     os.environ['CPATH'] = str(root) + (os.pathsep + old_include if old_include else '')
     try:
         build("""
             import device
-            function increment(p: ~device.Packet@) => Void:
+            increment := (p: ~device.Packet@): Void =>
                 for i from 0 to 2: @p.reading += 1
             packet: ~device.Packet := {reading = 39}
             device.dispatch(increment, &packet)
@@ -69,7 +69,7 @@ with TemporaryDirectory() as tmp:
         build('header "broken>name.h"\n0', error='expected a native header name')
         (root / 'wrong.at').write_text('header "sdk/device.h"\ntype Packet: reading: CFloat\n')
         build('import wrong\n0', error='incompatible native field reading')
-        (root / 'wrong.at').write_text('header "sdk/device.h"\nfunction packet_size() => CDouble\n')
+        (root / 'wrong.at').write_text('header "sdk/device.h"\npacket_size := (): CDouble\n')
         build('import wrong\n0', error='incompatible C binding for packet_size')
     finally:
         if old_include is None:
@@ -79,7 +79,7 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import cstdlib
-        type Unary = (Int) => Int
+        type Unary = (Int): Int
         absolute: Unary := cstdlib.abs
         absolute(-42)
     """, '--emit-c')
@@ -104,7 +104,7 @@ with TemporaryDirectory() as tmp:
     build(r"""
         import cstdio as io
         import streams: input as source
-        function errors() => ~io.FILE@: io.stderr
+        errors := (): ~io.FILE@ => io.stderr
         out: ~io.FILE@ := io.stdout
         byte := io.fgetc(source)
         written := io.fputc(byte, out)
@@ -123,7 +123,7 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import cstdlib
-        function pick(v: CInt | I64) => I64: v if v is CInt else 0
+        pick := (v: CInt | I64): I64 => v if v is CInt else 0
         flag: Bool | CInt := 2
         42 if pick(cstdlib.abs(-42)) == 42 and pick(42) == 0 and flag is CInt
     """)
@@ -135,9 +135,9 @@ with TemporaryDirectory() as tmp:
     build(r"""
         import cstdio as io
         type Stream = io.FILE
-        type Close = (~Stream@) => CInt
+        type Close = (~Stream@): CInt
 
-        function save(path: CChar@) => Bool:
+        save := (path: CChar@): Bool =>
             out := io.fopen(path, "wb")
             if out == 0: false
             else:
@@ -146,7 +146,7 @@ with TemporaryDirectory() as tmp:
                 closed := io.fclose(out)
                 n == 2 and byte == 255 and closed == 0
 
-        function load(stream: ~Stream@) => Bool:
+        load := (stream: ~Stream@): Bool =>
             data: ~U8[] := [0, 0, 0, 0]
             n := io.fread(data, 1, 4, stream)
             n == 3 and data[0] == b"A" and data[1] == 0 and data[2] == 255 and io.feof(stream) != 0 and io.ferror(stream) == 0
@@ -188,8 +188,8 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import cstdio
-        function erased(p: Void@ | Bool): p is Void@
-        function specific(p: Void@ | I64@): p is I64@
+        erased := (p: Void@ | Bool) => p is Void@
+        specific := (p: Void@ | I64@) => p is I64@
         stream := cstdio.tmpfile()
         x := 42
         tagOK := erased(&x) and specific(&x) and erased([1, 2]) and specific([1, 2])
@@ -201,9 +201,9 @@ with TemporaryDirectory() as tmp:
     (root / 'bridge.at').write_text('type Bytes = ~U8@\ntype Read = I64@\n')
     build("""
         import bridge
-        type Step = (I64) => I64
-        function invoke(Step: Step@): Step@(40)
-        function recover(T: Type, raw: Void@): T@(raw)@
+        type Step = (I64): I64
+        invoke := (Step: Step@) => Step@(40)
+        recover := (T: Type, raw: Void@) => T@(raw)@
         step: Step := (x: I64) => x + 2
         value: ~I64 := 0
         raw: ~Void@ := &value
@@ -221,13 +221,13 @@ with TemporaryDirectory() as tmp:
         import stdlib
         import string
         import stdio
-        type Seed = (CUInt) => Void
-        type Clear = (~stdio.FILE@) => Void
+        type Seed = (CUInt): Void
+        type Clear = (~stdio.FILE@): Void
         type Raw = ~Void@
         type ReadOnly = Void@
 
-        function seedAgain(): stdlib.srand
-        function changed(raw: ~Void@) => U8: p := bridge.Bytes(raw); p[1] = 42; p[1]
+        seedAgain := () => stdlib.srand
+        changed := (raw: ~Void@): U8 => p := bridge.Bytes(raw); p[1] = 42; p[1]
         reset: Seed := seedAgain()
         reset(7)
         first := stdlib.rand()
@@ -257,7 +257,7 @@ with TemporaryDirectory() as tmp:
     build("""
         import bridge
         type Raw = Void@
-        function choose(flag: Bool) => I64:
+        choose := (flag: Bool): I64 =>
             ptr := if flag: bridge.Read(Raw([42]))
             else: bridge.Read(Raw([1]))
             ptr@
@@ -273,9 +273,9 @@ with TemporaryDirectory() as tmp:
     build("""
         import bridge
         import stdlib
-        type Seed = (CUInt) => Void
-        function seedWith(seed: Seed, n: CUInt) => Void
-        function visit(data: ~Void@, calls: ~CInt@) => ~Void@
+        type Seed = (CUInt): Void
+        seedWith := (seed: Seed, n: CUInt): Void
+        visit := (data: ~Void@, calls: ~CInt@): ~Void@
         calls: ~CInt := 0
         byte: ~U8 := 0
         bridge.Bytes(visit(&byte, &calls))@ = 42
@@ -288,14 +288,14 @@ with TemporaryDirectory() as tmp:
 
     # C may call an At adapter which handles its failures before returning.
     seed_api = dedent("""
-        structure E: seed: CUInt
-        type Seed = (CUInt) => Void
-        function seedWith(seed: Seed, n: CUInt) => Void
-        function reject(n: CUInt) => Void: throw E{n}
+        struct E: seed: CUInt
+        type Seed = (CUInt): Void
+        seedWith := (seed: Seed, n: CUInt): Void
+        reject := (n: CUInt): Void => throw E{n}
     """)
     build(seed_api + dedent("""
         import stdio
-        function handled(n: CUInt) => Void:
+        handled := (n: CUInt): Void =>
             reject(n) ?:
                 E: (e: E) => stdio.putchar(CInt(e.seed))
         seedWith(handled, 42)
@@ -304,12 +304,12 @@ with TemporaryDirectory() as tmp:
     run(0, stdout=b'*')
     build(seed_api + 'seedWith(reject, 0)\n0', error='throws contracts differ')
 
-    fallible = 'structure E: x: I64\ntype Action = () => Void throws E\n'
+    fallible = 'struct E: x: I64\ntype Action = (): Void throws E\n'
     for declaration in [
-        'function call(action: Action) => Void',
-        'function getAction() => Action',
-        'type Install = (Action) => Void\nfunction setup(f: Install) => Void',
-        'structure Entry: next: Entry@; action: Action\nfunction watch(e: Entry@) => Void',
+        'call := (action: Action): Void',
+        'getAction := (): Action',
+        'type Install = (Action): Void\nsetup := (f: Install): Void',
+        'struct Entry: next: Entry@; action: Action\nwatch := (e: Entry@): Void',
     ]:
         build(fallible + declaration, error='C callbacks cannot propagate At exceptions')
     (root / 'bad.at').write_text('header "bad.h"\n' + fallible +
@@ -318,22 +318,22 @@ with TemporaryDirectory() as tmp:
 
     for source, diagnostic in [
         ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
-        ('import stdlib\nfunction value(): stdlib.srand(3)\n42', 'does not produce a value'),
-        ('import stdlib\nfunction seed(): stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
-        ('function bad(x: Void): 0', 'Void requires a pointer or a function result'),
-        ('function bad() => Void | I64', 'Void requires a pointer or a function result'),
-        ('import bridge\nfunction bad(p: Void@): bridge.Bytes(p)', 'requires writable storage'),
-        ('function bad(p: Void@): ~I64@(p)', 'requires writable storage'),
-        ('function bad(p: I64@): U8@(p)', 'void pointer or a pointer to the same object type'),
-        ('function bad(p: ~Void@): v: ~I64@ := p; v', "expected pointer of type '~I64@'"),
+        ('import stdlib\nvalue := () => stdlib.srand(3)\n42', 'does not produce a value'),
+        ('import stdlib\nseed := () => stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
+        ('bad := (x: Void) => 0', 'Void requires a pointer or a function result'),
+        ('bad := (): Void | I64', 'Void requires a pointer or a function result'),
+        ('import bridge\nbad := (p: Void@) => bridge.Bytes(p)', 'requires writable storage'),
+        ('bad := (p: Void@) => ~I64@(p)', 'requires writable storage'),
+        ('bad := (p: I64@) => U8@(p)', 'void pointer or a pointer to the same object type'),
+        ('bad := (p: ~Void@) => v: ~I64@ := p; v', "expected pointer of type '~I64@'"),
         ('I64@(0, 0)', 'pointer cast requires one positional operand'),
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nimport stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
-        ('import bridge\nfunction bad(): x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
-        ('type Raw = Void@\nfunction bad(): data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
+        ('import bridge\nbad := () => x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
+        ('type Raw = Void@\nbad := () => data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
     ]:
         build(source, error=diagnostic)
 
@@ -383,7 +383,7 @@ with TemporaryDirectory() as tmp:
     # An indirect import must link libm even for a runtime-selected call.
     (root / 'geometry').mkdir()
     (root / 'geometry/index.at').write_text('import cmath: hypotf, modf\n'
-                                            'function length(x: CFloat, y: CFloat): hypotf(x, y)\n')
+                                            'length := (x: CFloat, y: CFloat) => hypotf(x, y)\n')
     build("""
         import geometry
         split := geometry.modf
@@ -403,20 +403,20 @@ with TemporaryDirectory() as tmp:
         ('type Stream', 'requires a C header binding module'),
         ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
         ('import cstdio: stdout as out\np := &out', 'address of a C header value'),
-        ('import cstdio\nfunction bad(s: cstdio.FILE): 0', 'only be used through pointers'),
-        ('import cstdio\ntype S = cstdio.FILE\nstructure Box: s: S', 'only be used through pointers'),
-        ('import cstdio\ntype F = () => cstdio.FILE', 'only be used through pointers'),
+        ('import cstdio\nbad := (s: cstdio.FILE) => 0', 'only be used through pointers'),
+        ('import cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
+        ('import cstdio\ntype F = (): cstdio.FILE', 'only be used through pointers'),
         ('import cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
         ('import cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
         ('import cstdio\ns := cstdio.tmpfile(); s[0]', 'cannot dereference or index'),
         ('import cstdio\ns := cstdio.tmpfile(); s - s', 'requires a known element size'),
         ('import cstdio\ns: ~cstdio.FILE~@ := 0; s += 1; 0', 'requires a known element size'),
         ('import cstdio\nn: ~I64 := 1; cstdio.fclose(&n)', "expected pointer of type '~FILE@'"),
-        ('import cstdio\nfunction bad(s: cstdio.FILE@): cstdio.fgetc(s)', 'requires writable storage'),
-        ('import cstdio\nfunction bad(s: ~cstdio.FILE@): cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
-        ('import cstdio\nfunction bad(s: ~cstdio.FILE@): a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
-        ('import cstdio\nfunction bad(p: ~Void@): cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
-        ('function bad(p: Void@): @p', 'cannot dereference or index'),
+        ('import cstdio\nbad := (s: cstdio.FILE@) => cstdio.fgetc(s)', 'requires writable storage'),
+        ('import cstdio\nbad := (s: ~cstdio.FILE@) => cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
+        ('import cstdio\nbad := (s: ~cstdio.FILE@) => a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
+        ('import cstdio\nbad := (p: ~Void@) => cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
+        ('bad := (p: Void@) => @p', 'cannot dereference or index'),
     ]:
         build(source, error=error)
 
@@ -424,10 +424,10 @@ with TemporaryDirectory() as tmp:
     build("""
         import units
         type Count = CInt
-        range Codes from 300 to 301:
+        enum Codes from 300 to 301:
             Start
-        function bump(p: ~I64@): p@ += 1; p@
-        function choose(v: U8 | I64): v is U8
+        bump := (p: ~I64@) => p@ += 1; p@
+        choose := (v: U8 | I64) => v is U8
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
         cells: I64[U8(258)] := [41, 42]
@@ -435,10 +435,10 @@ with TemporaryDirectory() as tmp:
     """)
     run()
     build("""
-        type Unary = (I64) => I64
-        function narrow(): U8(later())
-        function later(): -1
-        function use(U8: Unary): U8(300)
+        type Unary = (I64): I64
+        narrow := () => U8(later())
+        later := () => -1
+        use := (U8: Unary) => U8(300)
         identity := (x: I64) => x
         wide: CULongLong := 18446744073709551615
         42 if use(identity) == 300 and narrow() == 255 and U8(wide) == U8(18446744073709551615)
@@ -455,9 +455,9 @@ with TemporaryDirectory() as tmp:
     (root / 'units.at').write_text('type Scale = F32\n')
     build("""
         import units
-        range Band from 3 to 4: Third
-        function next(n: ~I64@): n@ += 1; n@
-        function whole(n: Double): CInt(n)
+        enum Band from 3 to 4: Third
+        next := (n: ~I64@) => n@ += 1; n@
+        whole := (n: Double) => CInt(n)
         calls: ~I64 := 0
         scale := units.Scale(next(&calls))
         cells: I64[I64(2.9)] := [40, 2]
@@ -476,7 +476,7 @@ with TemporaryDirectory() as tmp:
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-c', 'main.c'], cwd=root, check=True)
     build('x: F64 := 1.5\ny: I64 := x\ny', error="expected type 'I64'")
-    build('function side(): 1\na: I64[I64(F64(if true: side(); 2))] := [1, 2]\n42',
+    build('side := () => 1\na: I64[I64(F64(if true: side(); 2))] := [1, 2]\n42',
           error='array length must be a compile-time integer')
     for kind, value in [('I8', '128.0'), ('U8', '-1.0'), ('I64', '9223372036854775808.0'),
                         ('U64', '18446744073709551615.0'), ('CUInt', '-3.5'),
@@ -507,7 +507,7 @@ with TemporaryDirectory() as tmp:
     (root / 'slots.c').write_text(prototype + ' { *dst = *r; *out = *w; **out = 21; return **dst; }\n')
     subprocess.run([cc, '-std=c11', '-c', 'slots.c', '-o', 'slots.o'], cwd=root, check=True)
     build("""
-        function redirect(r: CInt@@, w: ~CInt@@, dst: CInt~@@, out: ~CInt~@@) => CInt
+        redirect := (r: CInt@@, w: ~CInt@@, dst: CInt~@@, out: ~CInt~@@): CInt
         x: CInt := 21; y: ~CInt := 0
         r := &x; w := &y
         dst: CInt~@ := 0; out: ~CInt~@ := 0
@@ -530,11 +530,11 @@ with TemporaryDirectory() as tmp:
     (root / 'extra.c').write_text('int extra(void) { return 2; }\n')
     for source, obj in [('checksum.c', 'native checksum.o'), ('extra.c', '-extra.o')]:
         subprocess.run([cc, '-std=c11', '-c', source, '-o', obj], cwd=root, check=True)
-    (root / 'native.at').write_text('function checksum(data: U8@, count: I64) => I64\n')
+    (root / 'native.at').write_text('checksum := (data: U8@, count: I64): I64\n')
     program = """
         import native
-        function extra() => CInt
-        function unused() => U8@
+        extra := (): CInt
+        unused := (): U8@
         bytes: U8[] := [19, 21]
         sum := native.checksum
         sum(bytes, 2) + extra()
@@ -547,8 +547,8 @@ with TemporaryDirectory() as tmp:
     os.link(root / 'native checksum.o', root / 'same-object')
     build(program, *link, '-o', 'same-object', error='would overwrite link input')
 
-    build('function value()', error="expected ':' or '=>'")
-    build('function value() => I64:', error='expected')
+    build('value := ()', error="expected '=>' before function body")
+    build('value := (): I64 =>', error='expected')
 
     # Each C prototype must agree with At's generated declaration, even when
     # distinct C types have the same width and calling convention.
@@ -574,8 +574,8 @@ with TemporaryDirectory() as tmp:
         name = 'echo' + at_name
         header.append(f'{c_type} {name}({c_type} x);')
         definitions.append(f'{c_type} {name}({c_type} x) {{ return x; }}')
-        declarations.extend([f'function {name}(x: {abi}) => {abi}',
-                             f'type Callback{at_name} = ({at_name}) => {at_name}'])
+        declarations.extend([f'{name} := (x: {abi}): {abi}',
+                             f'type Callback{at_name} = ({at_name}): {at_name}'])
         checks.extend([f'f{at_name}: Callback{at_name} := {name}',
                        f'x{at_name}: {at_name} := {literal}',
                        f'y{at_name}: {abi} := f{at_name}(x{at_name})'])
@@ -583,7 +583,7 @@ with TemporaryDirectory() as tmp:
             # Compare out-of-range signed casts and unsigned wrapping with this target's C.
             header.append(f'{c_type} cast{at_name}(unsigned long long x);')
             definitions.append(f'{c_type} cast{at_name}(unsigned long long x) {{ return ({c_type})x; }}')
-            declarations.append(f'function cast{at_name}(x: CULongLong) => {abi}')
+            declarations.append(f'cast{at_name} := (x: CULongLong): {abi}')
     result = ' and '.join(f'x{t} == y{t}' for t, _, _, _ in scalars)
     result += ' and U8(yU64) == 255'
     checks.append('wide: CULongLong := 18446744073709551615')
@@ -600,18 +600,18 @@ with TemporaryDirectory() as tmp:
     run()
 
     build("""
-        function tag(x: U32 | CUInt):
+        tag := (x: U32 | CUInt) =>
             match x:
                 U32: 1
                 CUInt: 2
-        function matchMax():
+        matchMax := () =>
             match maximum():
                 18446744073709551615: (n) => n + 1 == 0
                 _: false
-        function maximum(): U64(-1)
-        function widen(x: U16) => I32: x
-        function consume(x: I32 | Bool) => I32: x + 1 if x is I32 else 0
-        structure Frame: sequence: U32; delta: I16
+        maximum := () => U64(-1)
+        widen := (x: U16): I32 => x
+        consume := (x: I32 | Bool): I32 => x + 1 if x is I32 else 0
+        struct Frame: sequence: U32; delta: I16
         seq: ~U32 := 4294967295
         seq += 1
         frame := Frame{seq, -2}
@@ -636,15 +636,15 @@ with TemporaryDirectory() as tmp:
     build('x: I8 := 1\ny: U32 := x\ny', error="expected type 'U32'")
     build('x: U16 := 1\ny: U8 := x\ny', error="expected type 'U8'")
     labels = ', '.join(str(n) for n in range(-128, 127))
-    build(f'function covered(x: I8): match x: {labels}, 127: 42\ncovered(-128)')
+    build(f'covered := (x: I8) => match x: {labels}, 127: 42\ncovered(-128)')
     run()
-    build(f'function missing(x: I8): match x: {labels}, -128: 42', error='must cover all possible values')
+    build(f'missing := (x: I8) => match x: {labels}, -128: 42', error='must cover all possible values')
 
     build("""
-        function sum(x: Int, y: CInt) => Int: x + y
-        function half(x: Float) => CFloat: x / 2
-        function add(x: CDouble, y: Float) => Double: x + y
-        function take(v: CShort | Double) => Bool:
+        sum := (x: Int, y: CInt): Int => x + y
+        half := (x: Float): CFloat => x / 2
+        add := (x: CDouble, y: Float): Double => x + y
+        take := (v: CShort | Double): Bool =>
             match v:
                 Short: (n) => n == -5
                 CDouble: (n) => n == 42.5
@@ -656,8 +656,8 @@ with TemporaryDirectory() as tmp:
     """)
     run()
     build("""
-        function asLong(x: Short) => CLong: x
-        function isMax(v: Bool | ULongLong): v == 18446744073709551615 if v is CULongLong else false
+        asLong := (x: Short): CLong => x
+        isMax := (v: Bool | ULongLong) => v == 18446744073709551615 if v is CULongLong else false
         n: F32 := 1.25
         d := 2.5
         42 if d is F64 and n * 2 == d and asLong(-5) == -5 and isMax(18446744073709551615)
@@ -668,29 +668,29 @@ with TemporaryDirectory() as tmp:
     build('n: UShort := 18446744073709551615\n42', error='outside target CUShort range')
     if ctypes.sizeof(ctypes.c_float) == 4:
         build('n: Float := 16777217\n42', error='cannot be represented exactly')
-    build('function wrong(n: Int | CInt): 42', error='duplicate')
+    build('wrong := (n: Int | CInt) => 42', error='duplicate')
     build('x: c.Int := 42\nx', error='unknown import namespace')
 
     bindings = root / 'fixtures'
     bindings.mkdir()
-    (bindings / 'cstring.at').write_text('function strlen(s: ~CChar@) => CSize\n')
+    (bindings / 'cstring.at').write_text('strlen := (s: ~CChar@): CSize\n')
     build('import fixtures.cstring\n42', error='incompatible C binding for strlen')
     # Even unused opaque declarations must name real typedefs in the header.
     (bindings / 'cstdio.at').write_text('type MissingNativeType\n')
     err = build('import fixtures.cstdio\n42', error='MissingNativeType')
     assert 'cstdio.at:1' in err, err
-    (bindings / 'cstdio.at').write_text('type FILE\nfunction fopen(path: U8@, mode: CChar@) => ~FILE@\n')
+    (bindings / 'cstdio.at').write_text('type FILE\nfopen := (path: U8@, mode: CChar@): ~FILE@\n')
     build('import fixtures.cstdio\n42', error='incompatible C binding for fopen')
     (bindings / 'cstdio.at').write_text('stdout: CInt\n')
     err = build('import fixtures.cstdio\n42', error='incompatible C binding for stdout')
     assert 'cstdio.at:1' in err, err
 
     # Explicitly qualified binding files also get their native header checks.
-    (bindings / 'cstdlib.at').write_text('function abs(value: CInt) => Bool\n')
+    (bindings / 'cstdlib.at').write_text('abs := (value: CInt): Bool\n')
     err = build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
     assert 'cstdlib.at:1' in err, err
     if int_bits != 64:
-        (bindings / 'cstdlib.at').write_text('function abs(value: CInt) => I64\n')
+        (bindings / 'cstdlib.at').write_text('abs := (value: CInt): I64\n')
         build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
-    (bindings / 'cstdlib.at').write_text('function missingFromStdlib() => CInt\n')
+    (bindings / 'cstdlib.at').write_text('missingFromStdlib := (): CInt\n')
     build('import fixtures.cstdlib\n42', error='missingFromStdlib')

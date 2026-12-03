@@ -41,7 +41,7 @@ with TemporaryDirectory() as temp:
     run(root, at)
     run(root, root / "main", status=42)
 
-    entry.write_text("""range Flags from 0b10 to 0o10 by 0x2:
+    entry.write_text("""enum Flags from 0b10 to 0o10 by 0x2:
     Read = 0xfF
     Write = -0b10
 bytes: U8[0b10] := [0o377, 0x2A]
@@ -114,7 +114,7 @@ match I64(bytes[0x0]):
     run(root, at)
     run(root, root / "main")
 
-    entry.write_text("function add(a: I64, b: I64) => I64:\n"
+    entry.write_text("add := (a: I64, b: I64): I64 =>\n"
                      "\ta + b\n\n"
                      "add(20, 22)\n")
     run(root, at)
@@ -122,10 +122,10 @@ match I64(bytes[0x0]):
 
     # All three calls precede their declarations. The inner calls must run in order.
     entry.write_text("combine(\n  left(),\n  right(), # trailing comma\n)\n"
-                     "function left() => I64: value(4)\n"
-                     "function right():\n  # body\n  value(2)\n"
-                     "function combine(\n  a: I64, b: I64,\n): a * 10 + b\n"
-                     "function value(a: I64) => I64: a\n")
+                     "left := (): I64 => value(4)\n"
+                     "right := () =>\n  # body\n  value(2)\n"
+                     "combine := (\n  a: I64, b: I64,\n) => a * 10 + b\n"
+                     "value := (a: I64): I64 => a\n")
     run(root, at, "--emit-c")
     run(root, root / "main", status=42)
     main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
@@ -138,24 +138,24 @@ match I64(bytes[0x0]):
     run(root, root / "from-c", status=42)
 
     # C keywords and the entry function have ordinary, separate names in at.
-    entry.write_text("function main(int: I64): -(-int)\nmain(21) * 2\n")
+    entry.write_text("main := (int: I64) => -(-int)\nmain(21) * 2\n")
     run(root, at)
     run(root, root / "main", status=42)
 
     for source, location, message in [
-        ("function f(x: I64): y", "1:21", "unknown name"),
-        ("function f(x: I64): x\nx", "2:1", "unknown name"),
-        ("function f(): missing()", "1:15", "unknown function"),
+        ("f := (x: I64) => y", "1:18", "unknown name"),
+        ("f := (x: I64) => x\nx", "2:1", "unknown name"),
+        ("f := () => missing()", "1:12", "unknown function"),
         ("missing(42)", "1:1", "unknown function"),
-        ("function f(x: I64): x\nf()", "2:1", "too few arguments"),
-        ("function f(): 0\nf(1)", "2:3", "too many arguments"),
-        ("function f(x: I64, x: I64): x", "1:20", "duplicate parameter name"),
-        ("function f(): 1\nfunction f(): 2", "2:10", "duplicate function name"),
-        ("function g(): 1\nfunction f(g: I64): g()", "2:21", "parameter cannot be called"),
-        ("function f():\n42", "2:1", "expected an indented function body"),
-        ("function f(x: Foo): x", "1:15", "unknown type"),
-        ("function f() => Foo: 1", "1:17", "unknown type"),
-        ("function f(): 4\nf(,)", "2:3", "expected an expression"),
+        ("f := (x: I64) => x\nf()", "2:1", "too few arguments"),
+        ("f := () => 0\nf(1)", "2:3", "too many arguments"),
+        ("f := (x: I64, x: I64) => x", "1:15", "duplicate parameter name"),
+        ("f := () => 1\nf := () => 2", "2:1", "duplicate function name"),
+        ("g := () => 1\nf := (g: I64) => g()", "2:18", "parameter cannot be called"),
+        ("f := () =>\n42", "2:1", "expected an indented function body"),
+        ("f := (x: Foo) => x", "1:10", "unknown type"),
+        ("f := (): Foo => 1", "1:10", "unknown type"),
+        ("f := () => 4\nf(,)", "2:3", "expected an expression"),
     ]:
         entry.write_text(source)
         failure = run(root, at, status=1, env={**os.environ, "CC": str(root / "absent-cc")})
@@ -163,16 +163,16 @@ match I64(bytes[0x0]):
     run(root, root / "main", status=42)
 
     if sizeof(c_int) < 8:
-        entry.write_text("function large(): 9223372036854775807\nlarge()\n")
+        entry.write_text("large := () => 9223372036854775807\nlarge()\n")
         run(root, at)
         failure = run(root, root / "main", status=1)
         assert "entry result must fit a C int" in failure.stderr
 
-    entry.write_text("function first(): second()\nfunction second(): first()\n")
+    entry.write_text("first := () => second()\nsecond := () => first()\n")
     run(root, at)
     run(root, root / "main")
 
-    entry.write_text("function distanceSquared(x: I64, y: I64) => I64:\n"
+    entry.write_text("distanceSquared := (x: I64, y: I64): I64 =>\n"
                      "\txx := x * x\n\tyy := y * y\n\txx + yy\n\n"
                      "answer := distanceSquared(3, 4)\nanswer\n")
     run(root, at, "--emit-c")
@@ -184,7 +184,7 @@ match I64(bytes[0x0]):
     # Each initializer runs once, discarded calls still execute, and only the
     # final executable statement sets the exit status (even across declarations).
     entry.write_text("saved := first(); middle(); saved + saved\n"
-                     "function first(): 21\nfunction middle(): 100\n")
+                     "first := () => 21\nmiddle := () => 100\n")
     run(root, at, "--emit-c")
     run(root, root / "main", status=42)
     main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
@@ -193,15 +193,15 @@ match I64(bytes[0x0]):
 
     for source, status in [
         ("4\n2", 2),
-        ("function f(): x: I64 := 5; x * x\nf()", 25),
-        ("function f() => I64: x := 5; x * x\nf()", 25),
+        ("f := () => x: I64 := 5; x * x\nf()", 25),
+        ("f := (): I64 => x := 5; x * x\nf()", 25),
         ("a: I64 := f(\r\n  4,\r\n); b := a + 1\r\n"
-         "function f(n: I64):\r\n  a := n * n; b := a + 1\r\n"
+         "f := (n: I64) =>\r\n  a := n * n; b := a + 1\r\n"
          "  # keep the same block\r\n\r\n  b\r\nb", 18),
-        ("function box(): 21\nbox := box(); box + box", 42),
-        ("function square(x: I64) => I64: result := x * x; result\nsquare(5)", 25),
-        ("function bump(): n: ~I64 := 40; n = n + 2; n\nbump()", 42),
-        ("function bump(n: ~I64) => I64:\n  n = n + 2\n  n\nn := 40\nbump(n) + n", 82),
+        ("box := () => 21\nbox := box(); box + box", 42),
+        ("square := (x: I64): I64 => result := x * x; result\nsquare(5)", 25),
+        ("bump := () => n: ~I64 := 40; n = n + 2; n\nbump()", 42),
+        ("bump := (n: ~I64): I64 =>\n  n = n + 2\n  n\nn := 40\nbump(n) + n", 82),
         ("n: ~I64 := 40; n = 41; n = n + 1", 42),
         ("n: ~I64 := 1; a := (n = 5); a + n", 10),
         ("n: ~I64 := 10; n + (n = 32)", 42),
@@ -209,11 +209,11 @@ match I64(bytes[0x0]):
         ("n: ~I64 := 45; n -= 3; n", 42),
         ("n: ~I64 := -6; saved := n *= -7; saved + n", 84),
         ("n: ~I64 := -85; n /= 2; -n", 42),
-        ("function rem(n: ~I64): n %= 5; n\n40 - rem(-7)", 42),
+        ("rem := (n: ~I64) => n %= 5; n\n40 - rem(-7)", 42),
         ("n: ~I64 := 41; n += true if n else 2", 42),
         ("n: ~I64 := 14; n + (n += n)", 42),
         ("n: ~I64 := 13; (n += 1) + (n *= 2)", 42),
-        ("function pack(a: I64, b: I64, c: I64): a * 100 + b * 10 + c\n"
+        ("pack := (a: I64, b: I64, c: I64) => a * 100 + b * 10 + c\n"
          "n: ~I64 := 1; pack(n, (n = 2), n)", 122),
         ("freezer_stock := 9; freezer_stock", 9),
     ]:
@@ -221,7 +221,7 @@ match I64(bytes[0x0]):
         run(root, at)
         run(root, root / "main", status=status)
 
-    entry.write_text("function f():\n  42\n  unused := 9\n  0\nf()")
+    entry.write_text("f := () =>\n  42\n  unused := 9\n  0\nf()")
     warning = run(root, at)
     assert "main.at:3:3: warning: unused local" in warning.stderr
     run(root, root / "main")
@@ -231,12 +231,12 @@ match I64(bytes[0x0]):
 
     for source, location, message in [
         ("a := later\nlater := 2", "1:6", "local used before its declaration"),
-        ("function f(): a := a; a", "1:20", "local used before its declaration"),
-        ("function f():\n  a\n  a := 1", "2:3", "local used before its declaration"),
-        ("function f(): x := 5", "1:15", "function must end with an expression that produces a value"),
-        ("function square(x: I64) => I64:\n  result := x * x\n  # end\n",
+        ("f := () => a := a; a", "1:17", "local used before its declaration"),
+        ("f := () =>\n  a\n  a := 1", "2:3", "local used before its declaration"),
+        ("f := () => x := 5", "1:12", "function must end with an expression that produces a value"),
+        ("square := (x: I64): I64 =>\n  result := x * x\n  # end\n",
          "2:3", "function must end with an expression that produces a value"),
-        ("function f(): answer: ~I64 := 1", "1:15", "function must end with an expression"),
+        ("f := () => answer: ~I64 := 1", "1:12", "function must end with an expression"),
         ("x := y := 5", "1:8", "':=' starts a declaration"),
         ("x: ~I64 := 1; x = x = 9", "1:21", "assignments cannot be nested"),
         ("x: ~I64 := 1; x = (x = 9) + 2", "1:17", "assignments cannot be nested"),
@@ -246,21 +246,21 @@ match I64(bytes[0x0]):
         ("x := 1; x %= 2", "1:9", "assignment requires writable storage"),
         ("1 /= 2", "1:3", "expected a writable name, field, array element, or dereference"),
         ("b: ~Bool := true; b += true", "1:21", "expected type 'Bool', got 'I64'"),
-        ("function f(x: I64): x = 3", "1:21", "assignment requires writable storage"),
+        ("f := (x: I64) => x = 3", "1:18", "assignment requires writable storage"),
         ("x = 2\nx: ~I64 := 4", "1:1", "local used before its declaration"),
         ("x = 2", "1:1", "unknown name"),
         ("1 = 2", "1:3", "expected a writable name"),
-        ("function f(a: I64): a\nx: ~I64 := 1; f(x = 2)", "2:17", "function arguments are positional"),
+        ("f := (a: I64) => a\nx: ~I64 := 1; f(x = 2)", "2:17", "function arguments are positional"),
         ("a := 1; a := 2", "1:9", "duplicate local name"),
-        ("function f(x: I64): x := 1; x", "1:21", "duplicate local name"),
-        ("x := 1\nfunction f(): x", "2:15", "unknown name"),
-        ("function f(): x := 1; x\nx", "2:1", "unknown name"),
+        ("f := (x: I64) => x := 1; x", "1:18", "duplicate local name"),
+        ("x := 1\nf := () => x", "2:12", "unknown name"),
+        ("f := () => x := 1; x\nx", "2:1", "unknown name"),
         ("x := 1; x = 2", "1:9", "assignment requires writable storage"),
-        ("function f(): 1\nf := f()\nf()", "3:1", "local cannot be called"),
+        ("f := () => 1\nf := f()\nf()", "3:1", "local cannot be called"),
         ("a: Foo := 1", "1:4", "unknown type"),
         ("a := 1; # trailing separator\na", "1:7", "expected a statement after ';'"),
-        ("function f():\n  a := 1\n   a", "3:4", "unexpected indentation"),
-        ("function f():\n    a := 1\n  a", "3:3", "unexpected indentation"),
+        ("f := () =>\n  a := 1\n   a", "3:4", "unexpected indentation"),
+        ("f := () =>\n    a := 1\n  a", "3:3", "unexpected indentation"),
     ]:
         entry.write_text(source)
         failure = run(root, at, status=1, env={**os.environ, "CC": str(root / "absent-cc")})
@@ -270,5 +270,5 @@ match I64(bytes[0x0]):
         entry.write_text("value := 9223372036854775807\nvalue")
         run(root, at)
         assert "entry result must fit a C int" in run(root, root / "main", status=1).stderr
-        entry.write_text("function f(): 1\nf()\n9223372036854775807")
+        entry.write_text("f := () => 1\nf()\n9223372036854775807")
         assert "entry result must fit a C int" in run(root, at, status=1).stderr

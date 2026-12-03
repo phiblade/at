@@ -28,16 +28,16 @@ with TemporaryDirectory() as temp:
         return result
 
     (root / "ports.at").write_text(dedent("""
-        structure InvalidPort: value: I64
-        function read(x: I64) => I64 throws InvalidPort:
+        struct InvalidPort: value: I64
+        read := (x: I64): I64 throws InvalidPort =>
             if x > 65535: throw InvalidPort{x}
             x
-        function relay(x: I64): read(x)?
+        relay := (x: I64) => read(x)?
     """))
     build("""
         import ports
-        function readAgain(x: I64): ports.relay(x)?
-        function recovered(x: I64):
+        readAgain := (x: I64) => ports.relay(x)?
+        recovered := (x: I64) =>
             readAgain(x) ?:
                 ports.InvalidPort: (e) => e.value
         42 if recovered(70000) == 70000 and recovered(80000) == 80000 and recovered(41) == 41
@@ -46,15 +46,15 @@ with TemporaryDirectory() as temp:
 
     # One payload type can travel either way. Both paths reuse the only slot.
     mixed = dedent("""
-        structure Issue: n: I64
-        function read(n: I64) => I64 throws Issue, Issue!:
+        struct Issue: n: I64
+        read := (n: I64): I64 throws Issue, Issue! =>
             if n < 0: panic Issue{n}
             if n == 0: throw Issue{n}
             n
-        function relay(n: I64) => I64 throws Issue!, Issue: read(n)!
+        relay := (n: I64): I64 throws Issue!, Issue => read(n)!
     """)
     build(mixed + dedent("""
-        function recover(n: I64) => I64:
+        recover := (n: I64): I64 =>
             relay(n) !:
                 Issue: (e) => 20 - e.n
         recover(-1) + recover(0) + recover(1)
@@ -68,10 +68,10 @@ with TemporaryDirectory() as temp:
     # A callable contract is a set of (payload type, kind) pairs. The same
     # callback can cross a module boundary, be returned, and live in a field.
     build(mixed + dedent("""
-        type Reader = (I64) => I64 throws Issue!, Issue
-        structure Source: read: Reader
-        function select(flag: Bool): relay if flag else read
-        function use(s: Source, n: I64): s.read(n)!
+        type Reader = (I64): I64 throws Issue!, Issue
+        struct Source: read: Reader
+        select := (flag: Bool) => relay if flag else read
+        use := (s: Source, n: I64) => s.read(n)!
         r: Reader := select(false)
         s := Source{r}
         a := use(s, 0) !:
@@ -84,8 +84,8 @@ with TemporaryDirectory() as temp:
     build("""
         import ports
         type Failure = ports.InvalidPort
-        type Reader = (I64) => I64 throws Failure
-        function readWith(f: Reader, n: I64): f(n)?
+        type Reader = (I64): I64 throws Failure
+        readWith := (f: Reader, n: I64) => f(n)?
         next: Reader := ports.relay
         n := readWith(next, 70000) ?:
             Failure: (e: Failure) => e.value - 69960
@@ -96,15 +96,15 @@ with TemporaryDirectory() as temp:
     # A Void success carries no value. Direct, indirect and lambda calls
     # share the same failure channel and run cleanup on either exit.
     build("""
-        structure Fault: code: I64
-        type Task = (~I64@, Bool) => Void throws Fault
-        function step(count: ~I64@, fail: Bool) => Void:
+        struct Fault: code: I64
+        type Task = (~I64@, Bool): Void throws Fault
+        step := (count: ~I64@, fail: Bool): Void =>
             if fail: throw Fault{40}
             @count += 1
-        function relay(f: Task, count: ~I64@, fail: Bool) => Void throws Fault:
+        relay := (f: Task, count: ~I64@, fail: Bool): Void throws Fault =>
             f(count, fail) ?:
                 *: @count += 1
-        function perform() => I64:
+        perform := (): I64 =>
             task: Task := (count: ~I64@, bad: Bool): Void => step(count, bad)?
             n: ~I64 := 0
             relay(task, &n, false)?
@@ -114,7 +114,7 @@ with TemporaryDirectory() as temp:
         perform()?
     """)
     run()
-    void_panic = 'structure Fault: n: I64\nfunction stop() => Void: panic Fault{1}\n'
+    void_panic = 'struct Fault: n: I64\nstop := (): Void => panic Fault{1}\n'
     build(void_panic + 'stop()!\n0')
     run(1, 'uncaught panic Fault')
     build(void_panic + 'stop()?\n0', error="call that can panic requires '!'")
@@ -123,14 +123,14 @@ with TemporaryDirectory() as temp:
     # Inferred effects travel through indirect recursion and a forward-returned
     # lambda. The callee and its arguments are inside the cleanup boundary.
     build("""
-        structure Fault: n: I64
-        type Reader = (I64) => I64 throws Fault
-        function repeat(n: I64) => I64:
+        struct Fault: n: I64
+        type Reader = (I64): I64 throws Fault
+        repeat := (n: I64): I64 =>
             again := repeat
             if n > 0: again(n - 1)?
             else: throw Fault{40}
-        function factory(): (n: I64) => repeat(n)?
-        function choose(calls: ~I64@) => Reader throws Fault!:
+        factory := () => (n: I64) => repeat(n)?
+        choose := (calls: ~I64@): Reader throws Fault! =>
             @calls += 1
             if @calls > 1: panic Fault{1}
             factory()
@@ -138,7 +138,7 @@ with TemporaryDirectory() as temp:
         a := choose(&calls)!(2) ?:
             Fault: (e: Fault) => e.n
             *: calls += 1
-        function tryAgain(calls: ~I64@) => I64:
+        tryAgain := (calls: ~I64@): I64 =>
             choose(calls)!(0) ?:
                 _: 0
                 *: @calls += 1
@@ -151,11 +151,11 @@ with TemporaryDirectory() as temp:
     # Types that differ only in the failure set still have distinct variant tags.
     build("""
         import ports
-        type Reader = (I64) => I64 throws ports.InvalidPort
-        type Plain = (I64) => I64
-        function clean(x: I64): x
-        function choose(flag: Bool): ports.relay if flag else clean
-        function apply(flag: Bool):
+        type Reader = (I64): I64 throws ports.InvalidPort
+        type Plain = (I64): I64
+        clean := (x: I64) => x
+        choose := (flag: Bool) => ports.relay if flag else clean
+        apply := (flag: Bool) =>
             f := choose(flag)
             if f is Reader:
                 f(70000) ?:
@@ -168,21 +168,21 @@ with TemporaryDirectory() as temp:
     # The negative arm narrows an inferred variant after both functions acquire
     # their contracts. Only the checked callback can contribute to run's contract.
     build("""
-        structure Fault: n: I64
-        type Checked = (I64) => I64 throws Fault
-        type Panics = (I64) => I64 throws Fault!
-        function read(n: I64) => I64:
+        struct Fault: n: I64
+        type Checked = (I64): I64 throws Fault
+        type Panics = (I64): I64 throws Fault!
+        read := (n: I64): I64 =>
             if n == 0: throw Fault{42}
             n
-        function risky(n: I64) => I64:
+        risky := (n: I64): I64 =>
             if n == 0: panic Fault{1}
             n
-        function pick(flag: Bool): read if flag else risky
-        function run(flag: Bool) => I64 throws Fault:
+        pick := (flag: Bool) => read if flag else risky
+        run := (flag: Bool): I64 throws Fault =>
             f := pick(flag)
             if f is Panics: 0
             else: f(0)?
-        function checked() => Checked: read
+        checked := (): Checked => read
         v := run(true) ?:
             Fault: (e: Fault) => e.n
         v if (read if true else checked()) == read
@@ -191,16 +191,16 @@ with TemporaryDirectory() as temp:
 
     # A false type test can also select a callback with different parameters.
     build("""
-        structure Fault: n: I64
-        type Reader = (I64) => I64 throws Fault
-        function read(n: I64) => I64:
+        struct Fault: n: I64
+        type Reader = (I64): I64 throws Fault
+        read := (n: I64): I64 =>
             if n < 0: throw Fault{n}
             n
-        function switchOn(flag: Bool) => I64:
+        switchOn := (flag: Bool): I64 =>
             if flag: panic Fault{0}
             42
-        function choose(flag: Bool): read if flag else switchOn
-        function apply(flag: Bool):
+        choose := (flag: Bool) => read if flag else switchOn
+        apply := (flag: Bool) =>
             f := choose(flag)
             if f is Reader: f(42)?
             else: f(false)!
@@ -210,10 +210,10 @@ with TemporaryDirectory() as temp:
 
     # A type test can select the callback whose own contract is being inferred.
     cyclic_test = dedent("""
-        structure Fault: n: I64
-        type Panics = (I64) => I64 throws Fault!
-        function fixed(n: I64) => I64 throws Fault!: panic Fault{n}
-        function probe(n: I64) => I64{contract}:
+        struct Fault: n: I64
+        type Panics = (I64): I64 throws Fault!
+        fixed := (n: I64): I64 throws Fault! => panic Fault{n}
+        probe := (n: I64): I64{contract} =>
             f := probe if n > 1 else fixed
             if f is Panics: 42
             else: f(0)!
@@ -226,9 +226,9 @@ with TemporaryDirectory() as temp:
     # A read-only module callback can initialize another binding through an
     # indirect call. The declared contract needs no pool slots.
     (root / "startup.at").write_text(dedent("""
-        structure Error: n: I64
-        type Reader = () => I64 throws Error
-        function read() => I64 throws Error: 42
+        struct Error: n: I64
+        type Reader = (): I64 throws Error
+        read := (): I64 throws Error => 42
         current: Reader := read
         answer := current()?
     """))
@@ -239,10 +239,10 @@ with TemporaryDirectory() as temp:
     # Cleanup runs once, and the callee is never entered.
     for label in ["Issue", "_"]:
         build(mixed + dedent("""
-            function checked(n: I64, count: ~I64@) => I64 throws Issue:
+            checked := (n: I64, count: ~I64@): I64 throws Issue =>
                 @count += 100
                 n
-            function protected(count: ~I64@) => I64:
+            protected := (count: ~I64@): I64 =>
                 checked(read(-1)!, count) ?:
                     LABEL: 0
                     *: @count += 1
@@ -256,11 +256,11 @@ with TemporaryDirectory() as temp:
     # A selective !: can handle a checked exception and leave a panic to its caller.
     build("""
         import ports
-        structure Broken: n: I64
-        function read(n: I64) => I64 throws ports.InvalidPort, Broken!:
+        struct Broken: n: I64
+        read := (n: I64): I64 throws ports.InvalidPort, Broken! =>
             if n < 0: panic Broken{n}
             ports.read(n)?
-        function choose(n: I64) => I64 throws Broken!:
+        choose := (n: I64): I64 throws Broken! =>
             read(n) !:
                 ports.InvalidPort: 41
         first := choose(70000)!
@@ -273,8 +273,8 @@ with TemporaryDirectory() as temp:
     # A failed argument skips the outer callee. Cleanup runs once after recovery.
     build("""
         import ports
-        structure Missing: code: I64
-        function add(x: I64, calls: ~I64@) => I64 throws Missing: @calls += 1; x
+        struct Missing: code: I64
+        add := (x: I64, calls: ~I64@): I64 throws Missing => @calls += 1; x
         calls: ~I64 := 0
         value := add(ports.read(70000)?, &calls) ?:
             ports.InvalidPort: (e) => e.value
@@ -286,16 +286,16 @@ with TemporaryDirectory() as temp:
 
     # Preserve the primary if cleanup also fails. Recovering releases both nodes.
     joined = dedent("""
-        structure Primary: n: I64
-        structure Secondary: n: I64
-        function first() => I64 throws Primary: throw Primary{41}
-        function cleanup() => I64 throws Secondary: throw Secondary{2}
-        function both() => I64:
+        struct Primary: n: I64
+        struct Secondary: n: I64
+        first := (): I64 throws Primary => throw Primary{41}
+        cleanup := (): I64 throws Secondary => throw Secondary{2}
+        both := (): I64 =>
             first() ?:
                 *: cleanup()?
     """)
     build(joined + dedent("""
-        function recover():
+        recover := () =>
             both() ?:
                 Primary: (err) => err.n + 1
                 Secondary: 0
@@ -314,10 +314,10 @@ with TemporaryDirectory() as temp:
         primary_type = "Primary!" if primary_panic else "Primary"
         secondary_type = "Secondary" if primary_panic else "Secondary!"
         build(f"""
-            structure Primary: n: I64
-            structure Secondary: n: I64
-            function first() => I64 throws {primary_type}: {primary} Primary{{1}}
-            function cleanup() => I64 throws {secondary_type}: {secondary} Secondary{{2}}
+            struct Primary: n: I64
+            struct Secondary: n: I64
+            first := (): I64 throws {primary_type} => {primary} Primary{{1}}
+            cleanup := (): I64 throws {secondary_type} => {secondary} Secondary{{2}}
             first() !:
                 *: cleanup()!
         """, slots=2)
@@ -329,7 +329,7 @@ with TemporaryDirectory() as temp:
 
     build("""
         import ports
-        function recover() => I64 throws ports.InvalidPort:
+        recover := (): I64 throws ports.InvalidPort =>
             ports.read(70000) ?:
                 ports.InvalidPort: (err) => ports.read(err.value + 1)?
         recover() ?:
@@ -340,14 +340,14 @@ with TemporaryDirectory() as temp:
     # Forward and mutually recursive calls carry both kinds of the same payload.
     # Recovery consumes them, so the outer function still fits an ordinary callback.
     recursive = dedent("""
-        structure Fault: n: I64
-        function recover(n: I64):
+        struct Fault: n: I64
+        recover := (n: I64) =>
             first(n) !:
                 Fault: (e: Fault) => 20 - e.n
-        function first(n: I64) => I64:
+        first := (n: I64): I64 =>
             if n == 0: throw Fault{0}
             second(n - 1)!
-        function second(n: I64) => I64:
+        second := (n: I64): I64 =>
             if n < 0: panic Fault{n}
             first(n)!
     """)
@@ -358,13 +358,13 @@ with TemporaryDirectory() as temp:
     build(recursive + "callback := first\ncallback(1) !:\n  Fault: 42")
     run()
     build(recursive + "callback := first\ncallback(1)?", error="can panic requires '!'")
-    build(recursive + "function f() => I64 throws Fault: first(1)!", error="panic 'Fault'")
-    build(recursive + "function f() => I64 throws Fault!: first(1)!", error="checked exception 'Fault'")
+    build(recursive + "f := (): I64 throws Fault => first(1)!", error="panic 'Fault'")
+    build(recursive + "f := (): I64 throws Fault! => first(1)!", error="checked exception 'Fault'")
 
     # A recursive cycle without a source of failures keeps the plain C convention.
     pure = dedent("""
-        function even(n: I64) => Bool: true if n == 0 else odd(n - 1)
-        function odd(n: I64) => Bool: false if n == 0 else even(n - 1)
+        even := (n: I64): Bool => true if n == 0 else odd(n - 1)
+        odd := (n: I64): Bool => false if n == 0 else even(n - 1)
     """)
     build(pure + "f := even\n42 if f(4)", slots=0)
     run()
@@ -373,15 +373,15 @@ with TemporaryDirectory() as temp:
 
     # The successful return type supplies context to a forward call's recovery.
     build("""
-        structure Bad: n: I64
-        structure Count: n: I64
-        function count(n: I64):
+        struct Bad: n: I64
+        struct Count: n: I64
+        count := (n: I64) =>
             fetch(n) ?:
                 Bad: (e: Bad) => {e.n}
-        function fetch(n: I64):
+        fetch := (n: I64) =>
             if n < 0: throw failure(n)
             Count{n}
-        function failure(n: I64): Bad{-n}
+        failure := (n: I64) => Bad{-n}
         count(-41).n + count(1).n
     """)
     run()
@@ -390,10 +390,10 @@ with TemporaryDirectory() as temp:
     # An unevaluated call still has a type, but adds no failures to its caller.
     translated = dedent("""
         import ports
-        function port(n: I64):
+        port := (n: I64) =>
             ports.relay(n) ?:
                 ports.InvalidPort: (e: ports.InvalidPort) => panic e
-        function size(): sizeof(port(70000))
+        size := () => sizeof(port(70000))
     """)
     build(translated + dedent("""
         n := port(70000) !:
@@ -405,14 +405,14 @@ with TemporaryDirectory() as temp:
     build(translated + "size()?", error="requires a fallible function")
 
     build("""
-        structure Issue: n: I64
-        function tryRead(n: I64) => I64 throws Issue:
+        struct Issue: n: I64
+        tryRead := (n: I64): I64 throws Issue =>
             if n < 0: throw Issue{n}
             n
-        function finalize(n: I64, count: ~I64@) => I64 throws Issue:
+        finalize := (n: I64, count: ~I64@): I64 throws Issue =>
             @count += 1
             tryRead(n)?
-        function work(n: I64, count: ~I64@) => I64 throws Issue:
+        work := (n: I64, count: ~I64@): I64 throws Issue =>
             tryRead(40) ?:
                 *: finalize(n, count)?
         count: ~I64 := 0
@@ -427,7 +427,7 @@ with TemporaryDirectory() as temp:
     # A match subject fails before any arm executes, but its existing cleanup still runs.
     build("""
         import ports
-        function matched(count: ~I64@) => I64 throws ports.InvalidPort:
+        matched := (count: ~I64@): I64 throws ports.InvalidPort =>
             match ports.read(70000)?:
                 _: 0
                 *: @count += 1
@@ -439,8 +439,8 @@ with TemporaryDirectory() as temp:
     run()
 
     build("""
-        structure NeverRaised: code: I64
-        function fine() => I64 throws NeverRaised: 42
+        struct NeverRaised: code: I64
+        fine := (): I64 throws NeverRaised => 42
         fine() ?:
             _: 0
     """, slots=0)
@@ -451,9 +451,9 @@ with TemporaryDirectory() as temp:
     assert "struct at_exception" not in (root / "main.c").read_text()
 
     build("""
-        structure Fault: n: I64
-        function raised(p: I64@) => I64@ throws Fault: throw Fault{1}
-        function value() => I64:
+        struct Fault: n: I64
+        raised := (p: I64@): I64@ throws Fault => throw Fault{1}
+        value := (): I64 =>
             n := 42
             p := raised(&n) ?:
                 _: &n
@@ -462,52 +462,52 @@ with TemporaryDirectory() as temp:
     """)
     run()
     build("""
-        structure Failed: n: I64
-        structure Result: n: I64
-        function read(fail: Bool) => Result throws Failed:
+        struct Failed: n: I64
+        struct Result: n: I64
+        read := (fail: Bool): Result throws Failed =>
             if fail: throw Failed{41}
             Result{1}
-        function value(fail: Bool):
+        value := (fail: Bool) =>
             read(fail) ?:
                 Failed: (e) => Result{e.n}
         value(false).n + value(true).n
     """)
     run()
 
-    defs = "structure Bad: n: I64\nfunction bad() => I64 throws Bad: throw Bad{1}\n"
+    defs = "struct Bad: n: I64\nbad := (): I64 throws Bad => throw Bad{1}\n"
     for source, diagnostic in [
         (mixed + "read(1)?", "can panic requires '!'"),
         (mixed + "read(1) ?:\n  _: 42", "can panic requires '!'"),
         (mixed + "read(1)", "can panic requires '!'"),
-        (mixed + "function f() => I64 throws Issue: panic Issue{1}", "panic 'Issue'"),
-        (mixed + "function f() => I64 throws Issue!: throw Issue{1}", "checked exception 'Issue'"),
-        (mixed + "function f() => I64 throws Issue: read(1)!", "panic 'Issue'"),
-        (mixed + "function f() => I64 throws Issue!: read(1)!", "checked exception 'Issue'"),
-        (mixed + "function f() => I64 throws Issue!, Issue!: 42", "duplicate exception type"),
-        (mixed + "function f() => I64: panic 5", "structure payload"),
-        ("function f() => I64: 42\nf()!", "requires a fallible function"),
+        (mixed + "f := (): I64 throws Issue => panic Issue{1}", "panic 'Issue'"),
+        (mixed + "f := (): I64 throws Issue! => throw Issue{1}", "checked exception 'Issue'"),
+        (mixed + "f := (): I64 throws Issue => read(1)!", "panic 'Issue'"),
+        (mixed + "f := (): I64 throws Issue! => read(1)!", "checked exception 'Issue'"),
+        (mixed + "f := (): I64 throws Issue!, Issue! => 42", "duplicate exception type"),
+        (mixed + "f := (): I64 => panic 5", "structure payload"),
+        ("f := (): I64 => 42\nf()!", "requires a fallible function"),
         (defs + "bad()", "requires '?'"),
-        (defs + "function forward(): bad()?\nforward()", "requires '?'"),
-        (defs + "function forward(): bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
-        (defs + "function forward(): throw Bad{2}", "declare a result type"),
+        (defs + "forward := () => bad()?\nforward()", "requires '?'"),
+        (defs + "forward := () => bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
+        (defs + "forward := () => throw Bad{2}", "declare a result type"),
         (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "recovery value"),
-        (defs + "type Plain = () => I64\nf: Plain := bad", "incompatible function signature"),
-        (defs + "type Reader = () => I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
-        (defs + "type Reader = () => I64 throws Bad, Bad", "duplicate exception type"),
-        (defs + "type Reader = () => I64 throws I64", "structure type"),
-        (defs + "type Reader = () => I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
-        (defs + "type Reader = () => I64 throws Bad\nfunction fine(): 42\nf: Reader := fine",
+        (defs + "type Plain = (): I64\nf: Plain := bad", "incompatible function signature"),
+        (defs + "type Reader = (): I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
+        (defs + "type Reader = (): I64 throws Bad, Bad", "duplicate exception type"),
+        (defs + "type Reader = (): I64 throws I64", "structure type"),
+        (defs + "type Reader = (): I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
+        (defs + "type Reader = (): I64 throws Bad\nfine := () => 42\nf: Reader := fine",
          "incompatible function signature"),
         (defs + "42 ?:", "unexpected text"),
         (defs + "bad() ?:\n  I64: 0", "structure type"),
         (defs + "bad() ?:\n  Bad: 0\n  Bad: 1", "duplicate exception handler"),
         (defs + "bad() ?:\n  Bad: (e: Bool) => 0", "must match"),
         (defs + "bad() ?:\n  Bad: true + Bad{2}", "expected type"),
-        (defs + "structure Other: n: I64\nbad() ?:\n  Other: 0", "cannot match"),
-        ("function bad() => I64 throws I64: 0", "structure type"),
-        ("function bad() => I64: throw 5", "structure payload"),
-        ("structure E: p: I64@\nfunction f() => I64 throws E: x := 1; throw E{&x}", "address of a local"),
-        ("structure E: x: I64\nfunction f() => I64@ throws E: throw E{1}\np := f() ?:\n  E: (e) => &e.x",
+        (defs + "struct Other: n: I64\nbad() ?:\n  Other: 0", "cannot match"),
+        ("bad := (): I64 throws I64 => 0", "structure type"),
+        ("bad := (): I64 => throw 5", "structure payload"),
+        ("struct E: p: I64@\nf := (): I64 throws E => x := 1; throw E{&x}", "address of a local"),
+        ("struct E: x: I64\nf := (): I64@ throws E => throw E{1}\np := f() ?:\n  E: (e) => &e.x",
          "address of a local"),
     ]:
         build(source, error=diagnostic)

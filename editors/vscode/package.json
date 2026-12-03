@@ -2,7 +2,7 @@
   "name": "at-language",
   "displayName": "At",
   "description": "Syntax highlighting for the At programming language.",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "publisher": "phiblade",
   "icon": "phiblade.jpg",
   "repository": {

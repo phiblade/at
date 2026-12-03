@@ -28,8 +28,8 @@ with TemporaryDirectory() as temp:
             assert error in result.stderr, result.stderr
 
     build("""
-        structure Bounds: from: I64; to: I64; by: I64
-        function sum(in: Bounds) => I64:
+        struct Bounds: from: I64; to: I64; by: I64
+        sum := (in: Bounds): I64 =>
             total: ~I64 := 0
             for by from in.from to in.to by in.by: total += by
             total
@@ -68,7 +68,7 @@ with TemporaryDirectory() as temp:
     """)
     run()
     build("""
-        function count(start: I64, stop: I64, step: I64):
+        count := (start: I64, stop: I64, step: I64) =>
             hits: ~I64 := 0
             for i from start to stop by step: hits = hits + 1
             hits
@@ -87,7 +87,7 @@ with TemporaryDirectory() as temp:
     run(0)
 
     # The range is empty, but a dynamic zero step must still fail before the body.
-    (root / "lib.at").write_text("function count(by: I64):\n  for i from 0 to 0 by by: i\n  42\n")
+    (root / "lib.at").write_text("count := (by: I64) =>\n  for i from 0 to 0 by by: i\n  42\n")
     build("import lib\nlib.count(0)")
     run(1, "lib.at:2: range step must be nonzero")
 
@@ -108,9 +108,9 @@ with TemporaryDirectory() as temp:
         ("for i from 0 to 3: i := 1", "duplicate local name"),
         ("for i from i to 3: i", "unknown name"),
         ("for i from 0 to 3: i\ni", "unknown name"),
-        ("function f(): for i from 0 to 3: i", "function must end with an expression"),
-        ("structure S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
-        ("structure S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
-        ("structure S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
+        ("f := () => for i from 0 to 3: i", "function must end with an expression"),
+        ("struct S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
+        ("struct S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
+        ("struct S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),
     ]:
         build(source, error)

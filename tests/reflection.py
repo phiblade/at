@@ -12,32 +12,32 @@ with TemporaryDirectory() as directory:
     entry = root / 'main.at'
     entry.write_text(dedent("""
         import stdio
-        structure Pair: a: ~I64; b: ~I64
-        structure Fault: code: I64
-        function width(T: Type): sizeof(T)
-        function bytes(batch: Structure) => I64:
+        struct Pair: a: ~I64; b: ~I64
+        struct Fault: code: I64
+        width := (T: Type) => sizeof(T)
+        bytes := (batch: Structure): I64 =>
             size: ~I64 := 0
             for field in fieldsof(batch):
                 T: Type := typeof(field)
                 size += width(T)
             size
-        function names(batch: Structure) => Void:
+        names := (batch: Structure): Void =>
             for field in fieldsof(batch):
                 stdio.puts(nameof(typeof(field)))
-        function first(batch: Structure) => I64:
+        first := (batch: Structure): I64 =>
             for field in fieldsof(batch):
                 if sizeof(field) > 1:
                     return sizeof(field)
             0
-        function bump(n: ~I64@) => Pair:
+        bump := (n: ~I64@): Pair =>
             @n += 1
             {@n, @n + 1}
-        function fallible() => I64: throw Fault{1}
-        function attempt() => I64: fallible()?
-        function retry() => I64: fallible()?
-        function forward(): bytes(make())
-        function make(): {x = 1, y = U8(2)}
-        function run() => I64:
+        fallible := (): I64 => throw Fault{1}
+        attempt := (): I64 => fallible()?
+        retry := (): I64 => fallible()?
+        forward := () => bytes(make())
+        make := () => {x = 1, y = U8(2)}
+        run := (): I64 =>
             n: ~I64 := 0
             T := typeof(bump(&n))
             p: ~T := {3, 4}
@@ -70,14 +70,14 @@ with TemporaryDirectory() as directory:
         assert len(definitions) == 2, definitions
         assert 'at_var_T' not in c
     for source, error in [
-        ('function f(s: Structure): 0\nf(3)', 'requires a structure value'),
+        ('f := (s: Structure) => 0\nf(3)', 'requires a structure value'),
         ('s := {3, 4}; s._0', 'no labels'),
         ('x := {}; 0', 'initializer needs a structure type'),
         ('x := {a = 1, a = 2}; 0', 'duplicate field initializer'),
         ('x := {a = 1, 2}; 0', 'cannot mix positional'),
         ('for f in fieldsof(1): f\n0', 'requires a structure value'),
         ('a := fieldsof({1, 2})\n0', 'requires a for loop'),
-        ('function f() => I64@:\n    s := {x = 0}\n    for field in fieldsof(s): return &field\n    0\n0',
+        ('f := (): I64@ =>\n    s := {x = 0}\n    for field in fieldsof(s): return &field\n    0\n0',
          'address of a local'),
         ('v := typeof(1); v + 2', 'runtime value'),
         ('v: ~Type := I64; 0', 'read-only'),

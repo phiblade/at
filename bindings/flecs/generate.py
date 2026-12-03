@@ -34,7 +34,7 @@ SCALARS = {
     **{f'{sign}int{bits}_t': ('U' if sign else 'I') + str(bits)
        for sign in ('', 'u') for bits in (8, 16, 32, 64)},
 }
-KEYWORDS = set('function throw throws panic structure import if is match else while do for true false and or not as'.split())
+KEYWORDS = set('return throw throws panic struct import if unless is match else while do for true false and or not as'.split())
 
 
 class Unsupported(Exception):
@@ -91,7 +91,7 @@ def generate(header, clang_args):
                 raise Unsupported(spelling)
             params = [translate(arg, needed) for arg in proto.argument_types()]
             result = translate(proto.get_result(), needed)
-            declarations[spelling] = f'type {spelling} = ({", ".join(params)}) => {result}'
+            declarations[spelling] = f'type {spelling} = ({", ".join(params)}): {result}'
         else:
             if canonical.kind == c.TypeKind.ENUM:
                 raise Unsupported(spelling)
@@ -136,7 +136,7 @@ def generate(header, clang_args):
                         label += '_'
                     params.append(f'{label}: {translate(arg.type, needed)}')
                 result = translate(node.result_type, needed)
-                functions[name] = f'function {name}({", ".join(params)}) => {result}'
+                functions[name] = f'{name} := ({", ".join(params)}): {result}'
             except Unsupported as reason:
                 skipped[name] = str(reason)
                 continue

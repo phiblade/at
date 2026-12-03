@@ -48,7 +48,7 @@ void emit_tables(FILE *out, const Program *program)
           "{\n"
           "    uint64_t slot = at_slot(t, k);\n"
           "    if (slot == UINT64_MAX) {\n"
-          "        fprintf(stderr, \"%s:%d: range index out of bounds\\n\", file, line);\n"
+          "        fprintf(stderr, \"%s:%d: enum index out of bounds\\n\", file, line);\n"
           "        exit(EXIT_FAILURE);\n"
           "    }\n"
           "    return t.items[slot];\n"

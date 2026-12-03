@@ -1,9 +1,9 @@
 import flecs
 
-structure Position:
+struct Position:
     x: ~CFloat
     y: ~CFloat
-structure Velocity:
+struct Velocity:
     x: CFloat
     y: CFloat
 
@@ -11,7 +11,7 @@ type Positions = ~Position@
 type Velocities = Velocity@
 type ReadPosition = Position@
 
-function move(it: ~flecs.ecs_iter_t@) => Void:
+move := (it: ~flecs.ecs_iter_t@): Void =>
     positions := Positions(flecs.ecs_field_w_size(it, CSize(sizeof(Position)), 0))
     velocities := Velocities(flecs.ecs_field_w_size(it, CSize(sizeof(Velocity)), 1))
     dt := @it.delta_time
@@ -19,7 +19,7 @@ function move(it: ~flecs.ecs_iter_t@) => Void:
         positions[i].x += velocities[i].x * dt
         positions[i].y += velocities[i].y * dt
 
-function register(world: ~flecs.ecs_world_t@, T: Type) => flecs.ecs_entity_t:
+register := (world: ~flecs.ecs_world_t@, T: Type): flecs.ecs_entity_t =>
     name: flecs.ecs_entity_desc_t := {name = nameof(T), use_low_id = true}
     desc: flecs.ecs_component_desc_t := {
         entity = flecs.ecs_entity_init(world, &name),

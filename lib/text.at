@@ -3,13 +3,13 @@ import stdio
 type Arg = U8@ | I64
 
 # Compare NUL-terminated strings in unsigned byte order.
-function compare(left: U8@, right: U8@) => I64:
+compare := (left: U8@, right: U8@): I64 =>
 	i: ~I64 := 0
 	while left[i] != 0 and left[i] == right[i]: i += 1
 	I64(left[i]) - I64(right[i])
 
 # Write the bytes up to the first NUL to stdout.
-function write(s: U8@) => Bool:
+write := (s: U8@): Bool =>
 	ok: ~Bool := s != 0
 	i: ~I64 := 0
 	while ok and s[i] != 0:
@@ -17,11 +17,11 @@ function write(s: U8@) => Bool:
 		i += 1
 	ok
 
-function writeDigits(n: U64) => Bool:
+writeDigits := (n: U64): Bool =>
 	prefixOK := n < 10 or writeDigits(n / 10)
 	prefixOK and stdio.putchar(CInt(b"0" + U8(n % 10))) >= 0
 
-function writeArg(spec: U8, arg: Arg) => Bool:
+writeArg := (spec: U8, arg: Arg): Bool =>
 	if arg is U8@:
 		spec == b"s" and write(arg)
 	else:
@@ -29,7 +29,7 @@ function writeArg(spec: U8, arg: Arg) => Bool:
 		spec == b"d" and (arg >= 0 or stdio.putchar(b"-") >= 0) and writeDigits(magnitude)
 
 # %s writes text, %d writes a signed decimal integer, and %% writes a percent.
-function print(format: U8@, args: Arg@, count: I64) => Bool:
+print := (format: U8@, args: Arg@, count: I64): Bool =>
 	ok: ~Bool := format != 0 and count >= 0 and (count == 0 or args != 0)
 	i: ~I64 := 0
 	used: ~I64 := 0

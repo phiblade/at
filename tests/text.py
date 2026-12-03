@@ -30,7 +30,7 @@ with TemporaryDirectory() as temp:
     check(r'''
         import text
         type Byte = U8
-        function change(p: ~U8@) => Void: p[0] = b"X"
+        change := (p: ~U8@): Void => p[0] = b"X"
         original := "猫\n\0!"
         bytes: ~Byte[7] := "猫\n\0!"
         copy := bytes
@@ -45,7 +45,7 @@ with TemporaryDirectory() as temp:
 
     check(r'''
         import text
-        function picked(first: Bool) => Bool:
+        picked := (first: Bool): Bool =>
             word: ~U8[] := "cat" if first else "dog"
             word[2] = b"b"
             text.compare(word, "cab" if first else "dob") == 0
@@ -75,9 +75,9 @@ with TemporaryDirectory() as temp:
 
     check(r'''
         type Letter = Rune
-        structure Label: first: ~Letter
-        function set(p: ~Rune@, r: Rune) => Void: p@ = r
-        function tag(x: Rune | U8 | I64):
+        struct Label: first: ~Letter
+        set := (p: ~Rune@, r: Rune): Void => p@ = r
+        tag := (x: Rune | U8 | I64) =>
             match x:
                 c"A": 1
                 b"A": 2
@@ -129,17 +129,17 @@ with TemporaryDirectory() as temp:
         check(source, error=error)
 
     (root / "exports").mkdir()
-    (root / "exports" / "motion.at").write_text("structure Velocity: x: I64\ntype Speed = I64\n")
+    (root / "exports" / "motion.at").write_text("struct Velocity: x: I64\ntype Speed = I64\n")
     (root / "exports" / "index.at").write_text("import motion: Velocity as Movement, Speed as Rate\n")
     check(r'''
         import exports as api
         import exports: Movement as V
         import stdio
         import text
-        range Labels:
+        enum Labels:
             First = nameof(Later)
-        structure Later: label: CChar@
-        function label() => CChar@: nameof(api.Movement)
+        struct Later: label: CChar@
+        label := (): CChar@ => nameof(api.Movement)
         copy: ~U8[] := nameof(V)
         copy[0] = b"v"
         item: Later := {nameof(api.Rate)}
@@ -152,8 +152,8 @@ with TemporaryDirectory() as temp:
     check("nameof(Unknown)", error="unknown type")
     check("value := 1; nameof(value)", error="unknown type")
     check("nameof(I64@)", error="expected ')' after the named type")
-    check("function sideEffect(): 1\nnameof(sideEffect())", error="expected ')' after the named type")
+    check("sideEffect := () => 1\nnameof(sideEffect())", error="expected ')' after the named type")
 
-    (root / "text.at").write_text("function local(): 42\n")
+    (root / "text.at").write_text("local := () => 42\n")
     check('import text\ntext.compare("at", "at")')
     check("import text: local", error="unknown name in import")

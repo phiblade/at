@@ -10,8 +10,8 @@ with TemporaryDirectory() as tmp:
         (root / name).mkdir()
     (root / "ap.yml").write_text("[deliberately invalid YAML")
     (root / "game/main.at").write_text("import dependency\n0 if dependency.answer() == 42 else 1\n")
-    (root / "outer/index.at").write_text("function answer(): inner.value()\n")
-    (root / "shared lib/index.at").write_text("function value(): 42\n")
+    (root / "outer/index.at").write_text("answer := () => inner.value()\n")
+    (root / "shared lib/index.at").write_text("value := () => 42\n")
     graph = ["--package", "app", "game", "--dep", "app", "dependency", "outer",
              "--package", "outer", "outer", "--dep", "outer", "inner", "lib",
              "--package", "lib", "shared lib"]
