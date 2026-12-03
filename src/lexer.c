@@ -131,9 +131,7 @@ Token next_token(Lexer *lexer)
     lexer->cursor = s;
     token.length = (size_t)(s - token.text);
     if (token.kind == TOK_NAME) {
-        if (token_is(token, "function"))
-            token.kind = TOK_FUNCTION;
-        else if (token_is(token, "return"))
+        if (token_is(token, "return"))
             token.kind = TOK_RETURN;
         else if (token_is(token, "throw"))
             token.kind = TOK_THROW;
@@ -141,8 +139,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_THROWS;
         else if (token_is(token, "panic"))
             token.kind = TOK_PANIC;
-        else if (token_is(token, "structure"))
-            token.kind = TOK_STRUCTURE;
+        else if (token_is(token, "struct"))
+            token.kind = TOK_STRUCT;
         else if (token_is(token, "import"))
             token.kind = TOK_IMPORT;
         else if (token_is(token, "if"))

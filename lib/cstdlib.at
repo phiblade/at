@@ -2,18 +2,18 @@ EXIT_SUCCESS: CInt
 EXIT_FAILURE: CInt
 RAND_MAX: CInt
 
-function abs(value: CInt) => CInt
-function labs(value: CLong) => CLong
-function llabs(value: CLongLong) => CLongLong
+abs := (value: CInt): CInt
+labs := (value: CLong): CLong
+llabs := (value: CLongLong): CLongLong
 
-function atoi(s: CChar@) => CInt
-function atol(s: CChar@) => CLong
-function atoll(s: CChar@) => CLongLong
-function atof(s: CChar@) => CDouble
+atoi := (s: CChar@): CInt
+atol := (s: CChar@): CLong
+atoll := (s: CChar@): CLongLong
+atof := (s: CChar@): CDouble
 
-type Compare = (Void@, Void@) => CInt
-function qsort(data: ~Void@, count: CSize, size: CSize, compare: Compare) => Void
+type Compare = (Void@, Void@): CInt
+qsort := (data: ~Void@, count: CSize, size: CSize, compare: Compare): Void
 
-function srand(seed: CUInt) => Void
-function rand() => CInt
-function system(command: CChar@) => CInt
+srand := (seed: CUInt): Void
+rand := (): CInt
+system := (command: CChar@): CInt

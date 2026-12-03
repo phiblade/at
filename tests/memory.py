@@ -25,10 +25,10 @@ with TemporaryDirectory() as temp:
             run = subprocess.run([root / "main"], cwd=root, timeout=5)
             assert run.returncode == expected, (source, run.returncode)
 
-    (root / "geometry.at").write_text("structure Point: x: I64; y: ~I64\ntype Number = I64\n")
+    (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\ntype Number = I64\n")
     check("""
         import geometry as g
-        function make(): alloc(g.Point{x = 40, y = 1})
+        make := () => alloc(g.Point{x = 40, y = 1})
         p := make()
         @p.y += 1
         count: ~U64 := 1
@@ -44,8 +44,8 @@ with TemporaryDirectory() as temp:
         result
     """)
     check("""
-        function make(): alloc(value())
-        function value(): 41
+        make := () => alloc(value())
+        value := () => 41
         p := make()
         slot := alloc(~I64@)
         @slot = p
@@ -56,7 +56,7 @@ with TemporaryDirectory() as temp:
         v
     """)
     check("""
-        function bump(x: ~I64@): @x += 1; @x
+        bump := (x: ~I64@) => @x += 1; @x
         x: ~I64 := 40
         p := alloc(bump(&x))
         q := alloc(bump(&x))
@@ -68,15 +68,15 @@ with TemporaryDirectory() as temp:
     check("p := alloc(I64); free(p)", expected=0)
     check("free(0)", expected=0)
     check("""
-        function large(n: U64): alloc(I64, n)
-        function signed(n: I64): alloc(U8, n)
+        large := (n: U64) => alloc(I64, n)
+        signed := (n: I64) => alloc(U8, n)
         wrapsToEight: U64 := 2305843009213693953
         42 if large(wrapsToEight) == 0 and large(U64(-1)) == 0 and signed(-1) == 0 and signed(0) == 0
     """)
 
     check("""
-        structure Pair: marker: ~U8; value: ~I64
-        function grow(p: ~Pair@): realloc(p, 5)
+        struct Pair: marker: ~U8; value: ~I64
+        grow := (p: ~Pair@) => realloc(p, 5)
         p: ~Pair@ := 0
         two := realloc(p, 2)
         two[0].marker = 3
@@ -99,8 +99,8 @@ with TemporaryDirectory() as temp:
         answer
     """)
     check("""
-        function resize(): realloc(make(), 2)
-        function make(): alloc(40)
+        resize := () => realloc(make(), 2)
+        make := () => alloc(40)
         data := resize()
         slots := alloc(data)
         more := realloc(slots, 3)
@@ -111,11 +111,11 @@ with TemporaryDirectory() as temp:
         value
     """)
     check("""
-        function redirect(slot: ~I64~@@, other: ~I64@, calls: ~I64@):
+        redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@) =>
             @slot = other
             @calls += 1
             2
-        function counted(p: ~I64@, calls: ~I64@): @calls += 1; p
+        counted := (p: ~I64@, calls: ~I64@) => @calls += 1; p
         calls: ~I64 := 0
         first: ~I64~@ := alloc(40)
         other := alloc(2)
@@ -128,7 +128,7 @@ with TemporaryDirectory() as temp:
         answer if ok
     """)
     check("""
-        function missing() => ~I64@
+        missing := (): ~I64@
         n: ~I64 := 0
         bytes := sizeof(realloc(missing(), n += 1))
         42 if bytes == sizeof(I64@) and n == 0
@@ -139,9 +139,9 @@ with TemporaryDirectory() as temp:
 
     check("""
         import geometry
-        structure Padded: marker: U8; value: I64
-        type Callback = (I64) => Bool
-        function missing() => U8
+        struct Padded: marker: U8; value: I64
+        type Callback = (I64): Bool
+        missing := (): U8
         x: ~I64 := 0
         p: I64@ := 0
         data := [[1, 2, 3], [4, 5, 6]]
@@ -152,12 +152,12 @@ with TemporaryDirectory() as temp:
         42 if same and ok and x == 0 and small == 17 and sizeof(~I64@@) == POINTER and sizeof(Padded) == PADDED
     """.replace("POINTER", str(ctypes.sizeof(ctypes.c_void_p))).replace("PADDED", str(ctypes.sizeof(Padded))))
 
-    (root / "startup.at").write_text("bytes := sizeof(read())\nfunction read(): later\nlater := 42\n")
+    (root / "startup.at").write_text("bytes := sizeof(read())\nread := () => later\nlater := 42\n")
     check("import startup\n42 if startup.bytes == 8")
     check("""
         type Number = I64
-        function sizeOfLocal(Number: U8): sizeof(Number)
-        function copyLocal(Number: U8): alloc(Number)
+        sizeOfLocal := (Number: U8) => sizeof(Number)
+        copyLocal := (Number: U8) => alloc(Number)
         p := copyLocal(41)
         result := @p + sizeOfLocal(0)
         free(p)
@@ -166,7 +166,7 @@ with TemporaryDirectory() as temp:
 
     # Force allocator failure. An initializer still runs once, and its value is never stored through null.
     check("""
-        function bump(p: ~I64@): @p += 1; @p
+        bump := (p: ~I64@) => @p += 1; @p
         n: ~I64 := 0
         p := alloc(bump(&n))
         live := p != 0
@@ -223,13 +223,13 @@ with TemporaryDirectory() as temp:
         ("p := alloc(1); realloc(p, 2, 3)", "expected ')'"),
         ("realloc(0, 2)", "pointer to a complete object type"),
         ("realloc([1, 2], 3)", "pointer to a complete object type"),
-        ("function f(): 42\nrealloc(f, 3)", "pointer to a complete object type"),
+        ("f := () => 42\nrealloc(f, 3)", "pointer to a complete object type"),
         ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
         ("import cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
         ("p := alloc(1); realloc(p, true)", "allocation count must be an integer"),
         ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
-        ("function f(): x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
-        ("function f(): x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
-        ("structure S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
+        ("f := () => x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
+        ("f := () => x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
+        ("struct S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
     ]:
         check(source, error=message)

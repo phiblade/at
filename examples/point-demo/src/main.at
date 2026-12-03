@@ -5,22 +5,22 @@ import math
 import stdlib
 import text
 
-range Checkpoint:
+enum Checkpoint:
 	Departure = 25
 	FirstTurn = 52
 	LastTurn = 65
 
 # Failure ordinals double as shell exit codes, in priority order.
-range Failure from 1 to 3:
+enum Failure from 1 to 3:
 	RouteMismatch
 	TraceMismatch
 
-structure Route:
+struct Route:
 	legs: geo.Point@[2][2]
 
 # qsort supplies the address of each sample as a read-only void pointer.
 # Each cast recovers the sample pointer before the final @ reads its value.
-function compareReadings(left: Void@, right: Void@) => CInt:
+compareReadings := (left: Void@, right: Void@): CInt =>
 	a := I64@(left)@
 	b := I64@(right)@
 	if a < b: -1
@@ -59,7 +59,7 @@ samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~I64~@ := samples
 first: I64@ := sample
 metric: geo.Metric := geo.squaredLength
-sample@ = geo.squaredLength(start)
+sample@ = measure(route.legs[0][0], route.legs[0][1], metric)
 for step in steps:
 	geo.translate(&position, step)
 	sample += 1
@@ -122,7 +122,7 @@ large := trace.encode([byteLimits[1]], 1)
 largeRejected := large is EncodeError and large == InvalidReading
 emptyRejected := trace.invalidInput(trace.encode(samples, 0))
 nullRejected := trace.invalidInput(trace.encode(0, 1))
-function firstFailure(routeOK: Bool, samplesOK: Bool) => I64:
+firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
 	status: ~I64 := 0
 	for k in Failure:
 		failed := match k:
@@ -131,12 +131,12 @@ function firstFailure(routeOK: Bool, samplesOK: Bool) => I64:
 		if failed and status == 0: status = k
 	status
 
-function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
+reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
 	text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 
 routeOK := blocksToOrigin == expectedBlocks and directBlocks == 5.0 and milesToOrigin == 3.5 and rise == 3 and home
 samplesOK := matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected
-function allPassed(checks: Structure) => Bool:
+allPassed := (checks: Structure): Bool =>
 	for passed in fieldsof(checks):
 		unless passed:
 			return false

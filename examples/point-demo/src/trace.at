@@ -2,36 +2,36 @@ import stdio
 import lines
 import text
 
-range EncodeError:
+enum EncodeError:
 	InvalidInput
 	InvalidReading
 
 type EncodeResult = I64 | EncodeError
 
-structure Samples:
+struct Samples:
 	data: I64@
 	count: U32
 
-structure MissingSample:
+struct MissingSample:
 	index: I64
 
-type SampleReader = (Samples) => I64@ throws MissingSample
+type SampleReader = (Samples): I64@ throws MissingSample
 
-function sampleAt(view: Samples, index: I64) => I64@ throws MissingSample:
+sampleAt := (view: Samples, index: I64): I64@ throws MissingSample =>
 	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 	&view.data[index]
 
-function last(view: Samples) => I64@:
+last := (view: Samples): I64@ =>
 	sampleAt(view, I64(view.count) - 1)?
 
 # Step the caller's pointer back one element and read the sample there.
-function previous(cursor: I64~@@, first: I64@) => I64 throws MissingSample!:
+previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
 	if @cursor == first: panic MissingSample{-1}
 	@cursor -= 1
 	cursor@@
 
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
-function encode(samples: I64@, count: I64):
+encode := (samples: I64@, count: I64) =>
 	if samples == 0 or count <= 0 or count > 9:
 		InvalidInput
 	else:
@@ -45,11 +45,11 @@ function encode(samples: I64@, count: I64):
 			0: code
 			_: InvalidReading
 
-function invalidInput(result: EncodeResult) => Bool:
+invalidInput := (result: EncodeResult): Bool =>
 	result is EncodeError and result == InvalidInput
 
 # The least significant pair is the most recent sample. Count preserves leading zeros.
-function decodeNewestFirst(code: ~I64, newest: ~I64@, count: I64) => I64:
+decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
 	written: ~I64 := 0
 	if code >= 0 and count > 0:
 		do:
@@ -59,7 +59,7 @@ function decodeNewestFirst(code: ~I64, newest: ~I64@, count: I64) => I64:
 	written
 
 # Return the decoded buffer and its length together. The caller owns both allocations.
-function replay(code: I64, count: U32) => ~Samples@:
+replay := (code: I64, count: U32): ~Samples@ =>
 	data := alloc(I64, count)
 	if data == 0: 0
 	else:
@@ -68,19 +68,19 @@ function replay(code: I64, count: U32) => ~Samples@:
 		if view == 0: free(data)
 		view
 
-function takeNewest(code: ~I64@) => I64:
+takeNewest := (code: ~I64@): I64 =>
 	match @code:
 		0: () => 0
 		_: (packed: I64) => packed % 100
 		*: code[0] /= 100
 
 # Last digit of the sum of the decimal digits.
-function checkDigit(code: I64) => I64:
+checkDigit := (code: I64): I64 =>
 	higher := checkDigit(code / 10) unless code < 10
 	(code % 10 + higher) % 10
 
 # Preserve the first failing trace for inspection.
-function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
+saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
 	if file := stdio.fopen(path, "wbx"):
 		written := stdio.fwrite(data, 1, count, file)
 		closed := stdio.fclose(file)
@@ -88,7 +88,7 @@ function saveReadings(path: CChar@, data: U8@, count: CSize) => Bool:
 	false
 
 # When exclusive creation fails, show the first trace if it can be read.
-function showSavedReadings(path: CChar@) => Bool:
+showSavedReadings := (path: CChar@): Bool =>
 	file := stdio.fopen(path, "rb")
 	if file == 0: false
 	else:

@@ -8,7 +8,7 @@ Rust is a reference for systems programming features. Where the languages solve 
 
 Source files use `.at` and kebab-case filenames. Types, including built-in types, use PascalCase. Functions, fields, and ordinary names use camelCase. Compiler enforcement of casing remains open.
 
-Names have fixed declared or inferred types. A variant can hold values of different types. An inner scope can shadow an outer name. Each name is declared once per scope, with an exception for function overloads.
+Names have fixed declared or inferred types. A variant can hold values of different types. An inner scope can shadow an outer name. Each name is declared once per scope. Two functions with the same name in one module are an error, even when their parameters differ.
 
 ```text
 value: ~I64 := 5
@@ -22,7 +22,7 @@ if condition:
 
 ## Statements and blocks
 
-Indentation defines blocks. Tabs are the intended indentation style; exact whitespace validation remains unspecified. Function declarations, aggregate declarations, and control-flow headers introduce blocks with a colon. Lambdas introduce their bodies with `=>`.
+Indentation defines blocks. Tabs are the intended indentation style; exact whitespace validation remains unspecified. Aggregate declarations and control-flow headers introduce blocks with a colon. Named functions and lambdas introduce their bodies with `=>`.
 
 A newline ends a statement. A semicolon separates statements on the same line and is an error immediately before a newline. A period denotes member access.
 
@@ -60,11 +60,11 @@ one level, and align the closing `)` with the start of the statement. Related
 items can share a line. Keep the comma between groups across the line break.
 
 ```text
-function draw(
+draw := (
     r: ~sdl.Renderer@, atlas: ~sdl.Texture@,
     world: ~World@, gear: readied.Equipment,
     slots: spellHud.Slots, scene: loadout.Scene, menu: inventory.Menu
-) => Bool:
+): Bool =>
 ```
 
 Prefer an indented body for `if`, `unless`, and `else`. An inline branch is
@@ -79,7 +79,7 @@ A block of `#` comments immediately above a declaration can document it. The pro
 ```text
 # @param x The value to increment.
 # @compiletime Supports compile-time inputs.
-function increment(x: I64) => I64:
+increment := (x: I64): I64 =>
 	x + 1
 ```
 
@@ -133,7 +133,7 @@ Assignments and casts can preserve or drop permissions. A writable alias can sti
 A structure field write requires writable access to both the containing storage and the field.
 
 ```text
-structure Point:
+struct Point:
 	x: ~F64
 	y: F64
 
@@ -145,7 +145,7 @@ point.y = 6.0  # Error.
 Read-only containing storage does not remove permissions from pointer targets:
 
 ```text
-structure Box: item: ~I64@
+struct Box: item: ~I64@
 
 number: ~I64 := 5
 box: Box := {&number}
@@ -321,10 +321,10 @@ Comparisons bind more tightly than bitwise AND, followed by XOR and OR. All thre
 
 ## Compile-time evaluation
 
-The compiler evaluates expressions at compile time when a construct requires a known value, such as a fixed array length or a range binding. It resolves calls normally and evaluates a call if its inputs are known and the executed operations are supported at compile time. Failure is a compile error at the use site. Ordinary calls take the runtime compilation path.
+The compiler evaluates expressions at compile time when a construct requires a known value, such as a fixed array length or an enum binding. It resolves calls normally and evaluates a call if its inputs are known and the executed operations are supported at compile time. Failure is a compile error at the use site. Ordinary calls take the runtime compilation path.
 
 ```text
-range Codes:
+enum Codes:
 	First = increment(1)
 	Second = increment(2)
 ```
@@ -338,10 +338,10 @@ Function arguments match parameters in declaration order. An API that wants name
 `foo(..g)` passes the fields of the structure `g` as the entire positional argument list. The structure expression is evaluated once. Each field supplies one argument in field declaration order, using the same arity and type checks as an ordinary positional call.
 
 ```text
-function foo(a: I64, b: I64):
+foo := (a: I64, b: I64) =>
 	a + b
 
-structure Bar:
+struct Bar:
 	a: I64
 	b: I64
 
@@ -351,16 +351,16 @@ foo(..g)  # Same arguments as foo(g.a, g.b).
 
 ## Functions and callable values
 
-Named function declarations start with `function`. An optional `=> Type` declares the result. A colon introduces the body, which can be inline or indented on the next line.
+Bind a lambda directly to a file-scope name with `:=` to declare a function. The optional `: Type` gives its result. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
 
 ```text
-function add(a: I64, b: I64) => I64:
+add := (a: I64, b: I64): I64 =>
 	a + b
 ```
 
-A file-scope declaration may end at its explicit result type. For example, `function abs(value: CInt) => CInt` declares an external function whose linker name is `abs`. A colon commits the declaration to an At body. External functions use the same call and function-pointer syntax as functions defined in At.
+A file-scope declaration may end at its explicit result type. For example, `abs := (value: CInt): CInt` declares an external function whose linker name is `abs`. Adding `=>` commits the declaration to an At body. A header variable holding a function pointer uses an ordinary type annotation, such as `handler: Callback`. External functions use the same call and function-pointer syntax as functions defined in At.
 
-A bodyless C declaration can return `Void`, as in `function srand(seed: CUInt) => Void`. A callable type such as `(CUInt) => Void` can hold that function. Direct and indirect calls run as statements. A context that needs a value, including a function’s final result, rejects a `Void` call.
+A bodyless C declaration can return `Void`, as in `srand := (seed: CUInt): Void`. A callable type such as `(CUInt): Void` can hold that function. Direct and indirect calls run as statements. A context that needs a value, including a function’s final result, rejects a `Void` call.
 
 The binding module determines the native header. The bundled modules `stdio`, `stdlib`, `string`, `ctype`, `errno`, and `math` each bind the corresponding C11 header. The original `c`-prefixed spellings resolve to the same modules and types. The target C compiler checks each bodyless declaration in those modules against the header. Ordinary At modules can declare functions supplied by native objects. The standalone driver accepts these through repeatable `--link-object FILE` arguments.
 
@@ -374,7 +374,7 @@ A file-scope declaration such as `stdout: ~FILE@` in a C header binding module e
 
 `CInt` represents the target C compiler's signed `int`. In-range integer literals can take this type, `U8` and `Bool` widen to it, and it widens to `I64`. Its identity is distinct from `I64` in callable signatures and variants.
 
-Lambda expressions take typed parameters and use `=>` before their body. The body is either one inline expression or an indented sequence of statements starting on the next line. The indentation of the line where the parameter list opens sets the baseline. A binding can store a lambda value.
+Lambda expressions take typed parameters and use `=>` before their body. An inline body extends to the end of the line or its enclosing delimiter and can contain semicolon-separated statements. An indented body starts on the next line. The indentation of the line where the parameter list opens sets the baseline. A binding can store a lambda value.
 
 ```text
 square := (x: I64) => x * x
@@ -382,23 +382,23 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-An explicit `=> Void` function or `: Void =>` lambda executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. Explicit results and the fallthrough result participate in the same type inference as alternative match arms. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
+A function with a `: Void` result executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. Explicit results and the fallthrough result participate in the same type inference as alternative match arms. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 
 ```text
-function change(value: ~I64@):
+change := (value: ~I64@): Void =>
 	value@ = 20
 ```
 
 Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. A returned pointer keeps the lifetime of its backing storage. Functions can return `T@` or `~T@` explicitly or by inference. An explicit `T@` result can drop write access. The compiler rejects visible returns of local storage, including local arrays and addresses of by-value parameters. It follows pointer arithmetic and local aliases whose address binding stays fixed. The programmer is responsible for lifetimes through calls, stored pointers, and reassigned aliases.
 
-Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. Named local functions compile to ordinary C functions with unique internal names.
+Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. A lambda bound inside a function is a local callback value.
 
-Callable type aliases use `(parameter types) => result type`. Parameter names are local to the function definition.
+Callable type aliases use `(parameter types): result type`. Parameter names are local to the function definition.
 
 ```text
-type Operation = (I64, I64) => I64
+type Operation = (I64, I64): I64
 ```
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
@@ -411,15 +411,15 @@ Direct calls and calls through function pointers support checked exceptions and 
 
 An exception payload is an ordinary structure. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same structure can travel either way. Plain values as exception payloads are deferred.
 
-A named function can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same structure can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
+A named function or lambda can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same structure can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
 
 When the clause is omitted, the compiler infers the failures that escape the body, including from call arguments, handlers, and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
 A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract. If inferring a recursive function’s contract depends on a type test of that same contract, supply an explicit `throws` clause to resolve the cycle.
 
 ```text
-type Reader = (I64) => I64 throws ReadError
-type CachedReader = (I64) => I64 throws ReadError, BrokenCache!
+type Reader = (I64): I64 throws ReadError
+type CachedReader = (I64): I64 throws ReadError, BrokenCache!
 ```
 
 | Call | Behavior |
@@ -458,12 +458,12 @@ The build option `--exception-slots N` on both `at` and `ap build` sets the slot
 
 `--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw or panic that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 
-## Default arguments and overloads
+## Proposed default arguments
 
 The proposed default-argument syntax uses an empty slot to request a parameter's default.
 
 ```text
-function foo(a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64):
+foo := (a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64) =>
 	a + b + c + d
 
 foo(,,,5)
@@ -488,18 +488,14 @@ Default expressions:
 - Follow ordinary lifetime rules.
 - May call functions and have side effects.
 
-Functions in one module may share a name when their parameter lists differ. Resolution first filters by source argument count, including type arguments and expanded structure fields. For equally long lists, use the static argument types. Exact matches outrank implicit conversions. Conversion to a variant, pointer erasure, and a generic `Structure` match are fallbacks. A candidate must match at least as well as every viable competitor on every argument. Ties and competing preferences are compile errors. A cast or a named constructor can select the intended declaration.
-
-An expected callable type selects an overload by its exact parameter list. Return type, failure contract, parameter names, transparent aliases, and mutability of a by-value local copy do not distinguish declarations. The selected declaration determines the result and failure contract, and one overload in a set can use the external C symbol. Default arguments remain proposed.
-
 The availability of declaration defaults through callable values remains open.
 
 ## Structures and untagged unions
 
-`structure` defines a type with C-compatible field order, alignment, and padding.
+`struct` defines a type with C-compatible field order, alignment, and padding.
 
 ```text
-structure Point:
+struct Point:
 	x: ~F64 = 0.0
 	y: ~F64 = 0.0
 ```
@@ -541,13 +537,13 @@ Members share storage. The programmer tracks which member can be read.
 `A | B` is an anonymous, closed variant. Each value carries one active tag and its payload by value. Local bindings, parameters, function results, and structure fields accept variant annotations. A declaration can list more than two alternatives. Ordering is immaterial and a repeated type is an error.
 
 ```text
-range Status: Ok; Missing
+enum Status: Ok; Missing
 type Reply = I64 | Status
 
-function reply(found: Bool) => Reply:
+reply := (found: Bool): Reply =>
 	0 if found else Missing
 
-function exitCode(result: Status | I64) => I64:
+exitCode := (result: Status | I64): I64 =>
 	match result:
 		I64: (code: I64) => code
 		Ok: 0
@@ -556,28 +552,28 @@ function exitCode(result: Status | I64) => I64:
 
 A file-level `type Name = T` gives an existing type another name. The right-hand side can be a named type, a pointer, a `|` variant, or a positional callable signature. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
 
-In an `is` test or a `match` arm, a variant alias matches any of its alternatives. For example, `reply is Reply` accepts an integer or a `Status` ordinal and checks the ordinal against the range's keys. A matching arm can pass the tagged value to its lambda. To take the address of a narrowed variant with a different set of alternatives, bind the narrowed value to a local first.
+In an `is` test or a `match` arm, a variant alias matches any of its alternatives. For example, `reply is Reply` accepts an integer or a `Status` ordinal and checks the ordinal against the enum's keys. A matching arm can pass the tagged value to its lambda. To take the address of a narrowed variant with a different set of alternatives, bind the narrowed value to a local first.
 
-An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed range lookup has the same type as an explicit variant of its value types.
+An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed enum lookup has the same type as an explicit variant of its value types.
 
 The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
 
 A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal.
 
-`value is T` evaluates its operand once and returns a `Bool`. It uses the same type pattern as `match`. A constrained ordinal tests both the ordinal tag and membership in the named range. The compiler rejects an incompatible type. Any ordinal can be tested for membership in a named range.
+`value is T` evaluates its operand once and returns a `Bool`. It uses the same type pattern as `match`. A constrained ordinal tests both the ordinal tag and membership in the named enum. The compiler rejects an incompatible type. Any ordinal can be tested for membership in a named enum.
 
 A direct test of a read-only local, module binding, or parameter narrows that name to `T` on the matching path. The other path narrows when excluding `T` leaves a single alternative. These facts apply in block and inline `if`, in a `while` body or guarded non-lambda `match` arm, and wherever short-circuit `and`, `or`, or `not` establishes the test's outcome. A test on writable storage, a field, or a call still produces a Boolean. Bind its value to a read-only local to narrow the same snapshot.
 
-Without a destination type, `if` and `match` keep a shared branch type or infer the set of distinct alternatives across their result expressions. Existing variants contribute their individual alternatives. A constrained ordinal retains its range, and arithmetic on it contributes `I64`. The retained operand of `and` or `or` participates in inference. An explicit result annotation can request compatible conversions in each branch.
+Without a destination type, `if` and `match` keep a shared branch type or infer the set of distinct alternatives across their result expressions. Existing variants contribute their individual alternatives. A constrained ordinal retains its enum type, and arithmetic on it contributes `I64`. The retained operand of `and` or `or` participates in inference. An explicit result annotation can request compatible conversions in each branch.
 
-Different table shapes contribute the descriptor type `range`. Fixed arrays retain a single concrete storage type across branches. An explicit pointer or pointer-containing variant annotation can request array decay.
+Different table shapes contribute the descriptor type `enum`. Fixed arrays retain a single concrete storage type across branches. An explicit pointer or pointer-containing variant annotation can request array decay.
 
-## Range tables
+## Enum tables
 
-A `range` declaration defines a table of associated values. The table has type `range` and its member names declare constants of type `ordinal`. Both the table and its members are named at package scope. Member names must be unique in the package.
+An `enum` declaration defines a table of associated values. The table has type `enum` and its member names declare constants of type `ordinal`. Both the table and its members are named at package scope. Member names must be unique in the package.
 
 ```text
-range Foo from 0 to 10 by 2:
+enum Foo from 0 to 10 by 2:
 	Bar = "Hello"
 	Baz = 5
 
@@ -588,11 +584,11 @@ $Baz      # 5, an I64
 Foo[Baz]  # lookup at key 2 finds 5
 ```
 
-Each declared member takes the next key in the sequence. The optional `by` defaults to one. With a bare `range Foo:` header, keys start at zero and the declarations determine the length. An entry without an associated value takes its key as its value. For example, declaring `Bar` on its own above would make `$Bar` equal to zero.
+Each declared member takes the next key in the sequence. The optional `by` defaults to one. With a bare `enum Foo:` header, keys start at zero and the declarations determine the length. An entry without an associated value takes its key as its value. For example, declaring `Bar` on its own above would make `$Bar` equal to zero.
 
 Ordinal bindings are read-only. Integer arithmetic on an ordinal produces an `I64`, even when the numeric value stays the same. For example, `Baz + 0` produces the `I64` value 2. Both `Baz = 4` and `Baz += 2` are compile errors.
 
-A lookup with a known table and constant key has the entry’s type. Dynamic lookup and iteration yield the common value type for homogeneous tables and a tagged variant for mixed tables. Passing a table through a generic `range` parameter erases its specific key set and value types. The values occupy contiguous storage in declaration order. An index selects a slot when its difference from the start is an exact multiple of the step and the resulting slot is within the number of entries. In the example, keys 0 and 2 select slots 0 and 1. Keys 1 and 4 are both out of bounds. The compiler currently emits a source-located runtime error that terminates the program. Catching it depends on exception support.
+A lookup with a known table and constant key has the entry’s type. Dynamic lookup and iteration yield the common value type for homogeneous tables and a tagged variant for mixed tables. Passing a table through a generic `enum` parameter erases its specific key set and value types. The values occupy contiguous storage in declaration order. An index selects a slot when its difference from the start is an exact multiple of the step and the resulting slot is within the number of entries. In the example, keys 0 and 2 select slots 0 and 1. Keys 1 and 4 are both out of bounds. The compiler currently emits a source-located runtime error that terminates the program. Catching it depends on exception support.
 
 The compiler accepts signed integer literals in the header and integer, Boolean, or quoted string literals as values. A string supplies a read-only, null-terminated UTF-8 byte pointer (`U8@`).
 
@@ -607,7 +603,7 @@ fallback := 10 unless enabled
 
 An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structures follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
 
-`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, rune, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed range value narrows the input to a one-parameter lambda.
+`match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, rune, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed enum value narrows the input to a one-parameter lambda.
 
 ```text
 digit := match @number:
@@ -637,7 +633,7 @@ do:
 while condition
 ```
 
-Numeric loops use `from` for the start, `to` for the exclusive stop, and optional `by` for the step. Array and range-table loops use `in`. All four header words can also be used as identifiers.
+Numeric loops use `from` for the start, `to` for the exclusive stop, and optional `by` for the step. Array and enum-table loops use `in`. All four header words can also be used as identifiers.
 
 ```text
 for i from 0 to 10:
@@ -658,7 +654,7 @@ for item: ~I64@ in writableValues:
 	item@ = @item * 2  # Changes the array element.
 ```
 
-A range-table loop evaluates its source once and visits only declared entries, in declaration order. `for k in Foo` binds each ordinal, `for k, v in Foo` binds the ordinal and its associated value, and `for _, v in Foo` discards the key. Both bindings are read-only. With the stepped table above, the keys are 0 and 2.
+An enum-table loop evaluates its source once and visits only declared entries, in declaration order. `for k in Foo` binds each ordinal, `for k, v in Foo` binds the ordinal and its associated value, and `for _, v in Foo` discards the key. Both bindings are read-only. With the stepped table above, the keys are 0 and 2.
 
 A writable local copy (`for item: ~I64 in values`) is planned. Iteration protocols for library containers remain open.
 
@@ -798,7 +794,7 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Range tables and ordinals use their package-scope names.
+A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
@@ -856,7 +852,7 @@ Each dependency path identifies a directory containing its own manifest. Relativ
 
 The dependency key supplies its namespace unless `as` gives an alias. The dependency's source-root `index.at`, when present, is implicitly imported throughout the consuming package and participates in module initialization. Implicit dependencies follow the file's explicit imports in manifest order. A package can re-export a dependency by explicitly importing it in its own `index.at`. Direct imports such as `import g.widgets` can load a dependency submodule even without a source-root index.
 
-An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including range members, belong to their declaring package.
+An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including enum members, belong to their declaring package.
 
 An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
 

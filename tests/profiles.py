@@ -9,8 +9,8 @@ output = Path(sys.argv[2])
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    (root / "main.at").write_text("structure Fault: value: I64\n"
-                                  "function fail() => I64 throws Fault: throw Fault{42}\n"
+    (root / "main.at").write_text("struct Fault: value: I64\n"
+                                  "fail := (): I64 throws Fault => throw Fault{42}\n"
                                   "fail() ?:\n    Fault: (err: Fault) => err.value\n")
     recorder = root / "record cc"
     log = root / "cc-arguments"

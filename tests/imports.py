@@ -29,7 +29,7 @@ with TemporaryDirectory() as temp:
         return result.stderr
 
     entry.write_text("import geometry\ngeometry.distanceSquared(3, 4)\n")
-    geo.write_text("function distanceSquared(x: I64, y: I64) => I64:\n  x*x + y*y\n")
+    geo.write_text("distanceSquared := (x: I64, y: I64): I64 =>\n  x*x + y*y\n")
     (root / "geometry.at").write_text("invalid working-directory decoy\n")
     build("--emit-c")
     assert subprocess.run([native]).returncode == 25
@@ -44,7 +44,7 @@ with TemporaryDirectory() as temp:
     entry.write_text("import geometry\ngeometry.distanceSquare(3, 4)\n")
     build(error="src/main.at:2:10: error: unknown function in imported file")
     entry.write_text("import geometry\ngeometry.distanceSquared(3, 4)\n")
-    geo.write_text("function distanceSquared(x: I64, y: I64) => I64:\n  typo + y\n")
+    geo.write_text("distanceSquared := (x: I64, y: I64): I64 =>\n  typo + y\n")
     build(error="src/geometry.at:2:3: error: unknown name")
     assert subprocess.run([native]).returncode == 25
 
@@ -54,21 +54,21 @@ with TemporaryDirectory() as temp:
     lib.mkdir()
     entry.write_text("left.run() + right.run() + helper()\n"
                      "import lib.left\nimport lib.right\n"
-                     "function helper(): 1\n")
-    (lib / "left.at").write_text("import shared as s\nfunction run(): s.ten() + helper()\n"
-                                 "function helper(): 1\n")
-    (lib / "right.at").write_text("import shared\nfunction run(): shared.ten() + helper()\n"
-                                  "function helper(): 20\n")
-    (lib / "shared.at").write_text("import left\nfunction ten(): 10\n"
-                                   "function unused(): left.helper()\n")
+                     "helper := () => 1\n")
+    (lib / "left.at").write_text("import shared as s\nrun := () => s.ten() + helper()\n"
+                                 "helper := () => 1\n")
+    (lib / "right.at").write_text("import shared\nrun := () => shared.ten() + helper()\n"
+                                  "helper := () => 20\n")
+    (lib / "shared.at").write_text("import left\nten := () => 10\n"
+                                   "unused := () => left.helper()\n")
     build()
     assert subprocess.run([native]).returncode == 42
 
     # The same source linked into different directories has different sibling imports.
     for directory, value in (("a", 40), ("b", 2)):
         (src / directory).mkdir()
-        (src / directory / "value.at").write_text(f"function get(): {value}\n")
-    (src / "a" / "reader.at").write_text("import value\nfunction read(): value.get()\n")
+        (src / directory / "value.at").write_text(f"get := () => {value}\n")
+    (src / "a" / "reader.at").write_text("import value\nread := () => value.get()\n")
     os.link(src / "a" / "reader.at", src / "b" / "reader.at")
     entry.write_text("import a.reader as a\nimport b.reader as b\na.read() + b.read()\n")
     build()
@@ -76,8 +76,8 @@ with TemporaryDirectory() as temp:
 
     # A selected name always comes from the module, even beside a same-named file.
     (src / "geometry").mkdir()
-    (src / "geometry" / "x.at").write_text("function value(): 2\n")
-    geo.write_text("function x(): 10\nfunction y(): 20\n")
+    (src / "geometry" / "x.at").write_text("value := () => 2\n")
+    geo.write_text("x := () => 10\ny := () => 20\n")
     entry.write_text("import geometry as g\nimport geometry.x as child\n"
                      "import geometry: x as ten, y as twenty,\n"
                      "ten() + twenty() + g.x() + child.value()\n")
@@ -89,7 +89,7 @@ with TemporaryDirectory() as temp:
     build()
     assert subprocess.run([native]).returncode == 42
 
-    geo.write_text("function x(a: I64): a\n")
+    geo.write_text("x := (a: I64) => a\n")
     for program, message in [
         ("import geometry, lib.left", "use one import per module"),
         ("import geometry,", "use one import per module"),
@@ -109,10 +109,10 @@ with TemporaryDirectory() as temp:
         ("import geometry\ngeometry.x()", "too few arguments"),
         ("import geometry\ngeometry.x(2, 3)", "too many arguments"),
         ("import geometry\nimport geometry", "import name already in use"),
-        ("function geometry(): 1\nimport geometry", "import name already in use"),
-        ("import geometry\nfunction geometry(): 1", "function name conflicts with an import"),
+        ("geometry := () => 1\nimport geometry", "import name already in use"),
+        ("import geometry\ngeometry := () => 1", "function name conflicts with an import"),
         ("import geometry\ngeometry := 5\ngeometry.x(2)", "field access requires a structure"),
-        ("import geometry as g\nfunction f(g: I64): g.x(2)", "field access requires a structure"),
+        ("import geometry as g\nf := (g: I64) => g.x(2)", "field access requires a structure"),
         ("import lib.left\nleft.ten()", "unknown function in imported file"),
         ("import main as m", "cannot import the entry file"),
     ]:
@@ -125,15 +125,15 @@ with TemporaryDirectory() as temp:
     build(error="src/geometry.at:1:8: error: could not load imported file")
     geo.write_text("4 + 1\n")
     build(error="src/geometry.at:1:1: error: expected a declaration or import in an imported file")
-    geo.write_bytes(b"function x():\n  1\0\n")
+    geo.write_bytes(b"x := () =>\n  1\0\n")
     build(error="src/geometry.at:2:4: error: unexpected NUL byte")
 
-    geo.write_bytes(b"function x(): 1\n")
+    geo.write_bytes(b"x := () => 1\n")
     entry.write_text("import geometry\ngeometry.x()")
     build("-o", "src/geometry.at", error="output would overwrite input")
     os.link(geo, root / "alias.c")
     build("--emit-c", "-o", "alias", error="output would overwrite input")
-    assert geo.read_bytes() == b"function x(): 1\n"
+    assert geo.read_bytes() == b"x := () => 1\n"
     (src / "disguised.at").symlink_to(entry)
     entry.write_text("import disguised")
     build(error="cannot import the entry file")
@@ -142,11 +142,11 @@ with TemporaryDirectory() as temp:
     tools.mkdir()
     index = tools / "index.at"
     index.write_text("import shape as shapes\nimport shape: Point as P\nimport ops: answer as solve\n")
-    (tools / "shape.at").write_text("structure Point: x: I64\ntype Byte = U8\n")
-    (tools / "ops.at").write_text("import shape: Point\nfunction answer(p: Point): helper(p.x)\n"
-                                  "function helper(x: I64): x + 1\n")
+    (tools / "shape.at").write_text("struct Point: x: I64\ntype Byte = U8\n")
+    (tools / "ops.at").write_text("import shape: Point\nanswer := (p: Point) => helper(p.x)\n"
+                                  "helper := (x: I64) => x + 1\n")
     entry.write_text("import tools as t\nimport tools: solve as answer\nimport tools.shapes: Byte as Byte\n"
-                     "function inspect(p: t.shapes.Point | Bool):\n"
+                     "inspect := (p: t.shapes.Point | Bool) =>\n"
                      "  match p:\n    t.P: (v) => v.x\n    _: 0\n"
                      "p := t.shapes.Point{40}\nf := t.solve\n"
                      "42 if inspect(p) == 40 and f(p) == 41 and answer(t.P{41}) == 42 and Byte(257) == 1\n")
@@ -170,7 +170,7 @@ with TemporaryDirectory() as temp:
         build(error=error)
 
     # A real source file keeps its meaning beside a same-named directory module.
-    (src / "tools.at").write_text("function solve(): 41\n")
+    (src / "tools.at").write_text("solve := () => 41\n")
     entry.write_text("import tools\nimport tools.index: solve as real\nimport tools.shape: Point\n"
                      "real(Point{tools.solve()})\n")
     build()
@@ -190,10 +190,10 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([native]).returncode == 42
 
     # System modules win even when a lower root has a longer source path.
-    (src / "cstdio.at").write_text("function projectOnly(): 1\n")
+    (src / "cstdio.at").write_text("projectOnly := () => 1\n")
     (src / "cstdio").mkdir()
-    (src / "cstdio" / "fopen.at").write_text("function decoy(): 1\n")
-    (src / "cstdio" / "projectOnly.at").write_text("function decoy(): 1\n")
+    (src / "cstdio" / "fopen.at").write_text("decoy := () => 1\n")
+    (src / "cstdio" / "projectOnly.at").write_text("decoy := () => 1\n")
     entry.write_text('import cstdio as io\nimport cstdio: fopen as openFile\n'
                      'stream := openFile("src/main.at", "r")\n'
                      '42 if stream != 0 and io.fclose(stream) == 0\n')
@@ -206,7 +206,7 @@ with TemporaryDirectory() as temp:
     (src / "streams").mkdir()
     (src / "streams/index.at").write_text("import cstdio: FILE as Stream\nimport stdio: tmpfile as openFile\n")
     (src / "stdio").mkdir()
-    (src / "stdio/fclose.at").write_text("function decoy(): 1\n")
+    (src / "stdio/fclose.at").write_text("decoy := () => 1\n")
     entry.write_text("import stdio: fclose\nimport streams\nimport stdlib\nimport string\nimport ctype\nimport errno\nimport math as m\n"
                      "handle: ~streams.Stream@ := streams.openFile()\n"
                      "ok := handle != 0 and fclose(handle) == 0 and errno.ERANGE != 0\n"
@@ -217,7 +217,7 @@ with TemporaryDirectory() as temp:
 
     # A qualified file with a short libc basename still declares its own native symbols.
     (src / "app").mkdir()
-    (src / "app/math.at").write_text("function appHook() => CInt\nfunction answer(): 42\n")
+    (src / "app/math.at").write_text("appHook := (): CInt\nanswer := () => 42\n")
     entry.write_text("import app.math: answer\nanswer()\n")
     build()
     assert subprocess.run([native]).returncode == 42
@@ -229,15 +229,15 @@ with TemporaryDirectory() as temp:
     for directory in (first, second):
         (directory / "kit").mkdir(parents=True)
     (first / "kit" / "index.at").write_text("import helper: answer\n")
-    (first / "kit" / "helper.at").write_text("function answer(): 42\n")
-    (second / "kit" / "answer.at").write_text("function answer(): 99\n")
+    (first / "kit" / "helper.at").write_text("answer := () => 42\n")
+    (second / "kit" / "answer.at").write_text("answer := () => 99\n")
     entry.write_text("import kit: answer as get\nget()\n")
     build("-I", "first root/", "-Isecond")
     assert subprocess.run([native]).returncode == 42
     entry.write_text("import kit.answer as mod\nmod.answer()\n")
     build("-Isecond", "-I", first)
     assert subprocess.run([native]).returncode == 99
-    (src / "kit.at").write_text("function answer(): 17\n")
+    (src / "kit.at").write_text("answer := () => 17\n")
     entry.write_text("import kit: answer as get\nget()\n")
     build("-Isecond", "-I", first)
     assert subprocess.run([native]).returncode == 17
@@ -265,25 +265,25 @@ with TemporaryDirectory() as temp:
 
     # An import cycle can call declarations on either side when just one side
     # owns storage. A function can return the module's persistent storage.
-    (pkg / "shared.at").write_text("import left\nfunction initial(): left.seed()\n")
+    (pkg / "shared.at").write_text("import left\ninitial := () => left.seed()\n")
     (pkg / "left.at").write_text("import shared\ncount: ~I64 := shared.initial()\n"
                                  "values: ~I64[] := [count, 1]\np := &count\n"
-                                 "function seed(): 40\nfunction address() => ~I64@: values\n"
+                                 "seed := () => 40\naddress := (): ~I64@ => values\n"
                                  "increment := (n: I64): Void => count += n\n")
     entry.write_text("import startup.left as l\nimport startup.left: count as count\n"
                      "l.increment(1)\ncount += 1\n"
                      "42 if l.p@ == 42 and l.address()[0] == 40\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "shared.at").write_text("import left\nvalue := left.count\nfunction initial(): value\n")
+    (pkg / "shared.at").write_text("import left\nvalue := left.count\ninitial := () => value\n")
     build(error="module initialization cycle")
 
     entry.write_text("import startup.left as state\nstate.value\n")
     for module in [
         "value := later\nlater := 1\n",
         "value: I64 := value\n",
-        "value := outer()\nfunction outer(): inner()\nfunction inner(): later\nlater := 1\n",
-        "type Read = () => I64\nfunction apply(f: Read): f()\n"
+        "value := outer()\nouter := () => inner()\ninner := () => later\nlater := 1\n",
+        "type Read = (): I64\napply := (f: Read) => f()\n"
         "value := apply(() => later)\nlater := 1\n",
     ]:
         (pkg / "left.at").write_text(module)
@@ -297,15 +297,15 @@ with TemporaryDirectory() as temp:
     # has backing storage after its initializer's conditional arm exits.
     (pkg / "left.at").write_text(
         "type Number = I64 | Bool\nreader := () => item\nitem: Number := 40\n"
-        "structure View: data: I64@\n"
+        "struct View: data: I64@\n"
         "view := View{[2]} if true else View{[3]}\n"
-        "function add(n: Number):\n  match n:\n    I64: (v) => v + view.data[0]\n    _: 0\n"
+        "add := (n: Number) =>\n  match n:\n    I64: (v) => v + view.data[0]\n    _: 0\n"
         "value := add(reader())\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "left.at").write_text("slot: I64~@ := 0\nfunction escape(n: I64): slot = &n; 0\nvalue := 42\n")
+    (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64) => slot = &n; 0\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
-    (pkg / "left.at").write_text("structure View: data: I64@\nvalue := if true:\n"
+    (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"
                                  "  local := 42\n  View{&local}\nelse:\n  View{0}\n")
     entry.write_text("import startup.left as state\nstate.value.data@\n")
     build(error="cannot store the address of a local or parameter in a module binding")

@@ -1,18 +1,18 @@
 import stdio
 
-range ReadStatus:
+enum ReadStatus:
 	LineReady
 	EndOfFile
 	ReadFailed
 
-structure Line:
+struct Line:
 	data: ~U8~@
 	length: ~I64
 	capacity: ~I64
 
 # Start with an empty Line. Reuse it across reads and free its data when done.
 # The length excludes the newline. Embedded NUL bytes belong to the line.
-function readLine(file: ~stdio.FILE@, line: ~Line@) => ReadStatus:
+readLine := (file: ~stdio.FILE@, line: ~Line@): ReadStatus =>
 	@line.length = 0
 	byte: ~CInt := stdio.fgetc(file)
 	while byte >= 0 and byte != b"\n":

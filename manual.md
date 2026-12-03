@@ -29,7 +29,7 @@ printf 'one\ntwo\nthree' | ./build/count-lines  # prints 2
 Save this program as `main.at`.
 
 ```text
-function distanceSquared(x: I64, y: I64) => I64:
+distanceSquared := (x: I64, y: I64): I64 =>
 	xx := x * x
 	yy := y * y
 	xx + yy
@@ -77,7 +77,7 @@ dependencies:
     as: arith
 ```
 
-If `../arithmetic/src/index.at` defines `function answer(): 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
+If `../arithmetic/src/index.at` defines `answer := () => 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
 
 With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import flecs`. The dependency can also be written directly in `ap.yml`.
 
@@ -102,21 +102,9 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 ## Function and expression basics
 
-An explicit `=> Void` runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
+An explicit `: Void` result runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
-File-scope functions take positional arguments. Functions in the same module can share a name when their positional parameter lists differ in length or type. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
-
-```text
-function squaredLength(x: I64, y: I64) => I64: x * x + y * y
-function squaredLength(delta: Offset) => I64: squaredLength(..delta)
-function squaredLength(p: Point) => I64: squaredLength(..p)
-```
-
-A call first selects by argument count. A `Type` argument counts as one and `..delta` supplies one argument per direct field. For equal counts the compiler compares static argument types. A named `Point` and an `Offset` select different overloads even if both hold two integers. Dispatch on the active alternative of a variant uses an explicit `match`.
-
-An exact type wins over an implicit conversion. A typed pointer wins over conversion to `Void@`, and a concrete structure wins over a `Structure` parameter. A nonempty anonymous literal can supply its inferred shape to `Structure`. To choose between two concrete record types, name the type in the literal. Plain `5` prefers `I64`. If only `U8` and `I32` overloads are available, both accept `5`, and the compiler asks for an explicit type such as `U8(5)`. With several arguments the winner must be at least as good on every argument and better on at least one than each competitor.
-
-Importing a name brings in the entire overload set. To take a function as a value, supply a callable type, as in `metric: Metric := squaredLength`. Its parameter types must match exactly. The compiler then checks the result type and failure contract. Neither can distinguish declarations with identical input types. Type aliases and local write permission on a by-value parameter also preserve its identity. One overload may bind an external C symbol.
+The compiler accepts uniquely named file-scope functions with positional parameters. Bind a lambda with `name := (parameters) => body`. Add `: Type` before `=>` to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -168,7 +156,7 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 `alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
 
 ```text
-structure Point: x: I64; y: I64
+struct Point: x: I64; y: I64
 
 p := alloc(Point{x = 40, y = 2})
 answer := if p == 0: 1
@@ -202,9 +190,9 @@ free(data)
 A named At function can take a type as a positional argument. Declare the parameter as `Type`. The caller can supply a built-in, a user-defined type, a type alias, or another `Type` parameter. A compound type such as `I64[3]` also works for layout queries. Give it a named alias when using `nameof(T)`.
 
 ```text
-structure Component: name: CChar@; size: I64; alignment: I64
-function component(T: Type) => Component: {nameof(T), sizeof(T), alignof(T)}
-structure Velocity: x: Float; y: Float
+struct Component: name: CChar@; size: I64; alignment: I64
+component := (T: Type): Component => {nameof(T), sizeof(T), alignof(T)}
+struct Velocity: x: Float; y: Float
 velocity := component(Velocity)
 ```
 
@@ -217,7 +205,7 @@ Use direct calls for these functions. `Type` parameters have no runtime storage 
 `typeof(expression)` yields the static type. At checks the expression without executing it. A read-only local can hold the result, as in `T := typeof(point)` or `T: Type := Point`. Use the local in a type annotation, pass it to a type parameter, or compare types with `==` and `!=`. A type alias compares equal to its underlying type. Passing the alias by name preserves its spelling for `nameof`. Taking the type of a value gives its resolved type.
 
 ```text
-function fieldBytes(values: Structure) => I64:
+fieldBytes := (values: Structure): I64 =>
     total: ~I64 := 0
     for value in fieldsof(values):
         total += sizeof(typeof(value))
@@ -233,13 +221,13 @@ A named function with a `Structure` parameter accepts either kind and specialize
 
 ## Pass a function
 
-A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.
+A callable type lists its positional parameter types, followed by `:` and its result type. A named function supplies its address when used as a value.
 
 ```text
-type Transform = (I64) => I64
+type Transform = (I64): I64
 
-function twice(f: Transform, x: I64) => I64: f(f(x))
-function increment(x: I64): x + 1
+twice := (f: Transform, x: I64): I64 => f(f(x))
+increment := (x: I64) => x + 1
 
 step := increment
 twice(step, 40)  # 42
@@ -260,16 +248,16 @@ The parameter and result types must match the signature exactly, including point
 
 ## Propagate or handle exceptions and panics
 
-Declare an ordinary structure for the payload. A named function can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
+Declare an ordinary structure for the payload. A named function or lambda can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
 
 ```text
-structure InvalidPort: value: I64
+struct InvalidPort: value: I64
 
-function port(n: I64) => I64 throws InvalidPort:
+port := (n: I64): I64 throws InvalidPort =>
 	if n < 1 or n > 65535: throw InvalidPort{n}
 	n
 
-function readPort(n: I64) => I64: port(n)?
+readPort := (n: I64): I64 => port(n)?
 
 chosen := readPort(70000) ?:
 	InvalidPort: (err: InvalidPort) => 8080 if err.value > 65535 else 80
@@ -280,8 +268,8 @@ chosen := readPort(70000) ?:
 A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its inferred contract.
 
 ```text
-type Reader = (I64) => I64 throws InvalidPort
-function readWith(read: Reader, n: I64): read(n)?
+type Reader = (I64): I64 throws InvalidPort
+readWith := (read: Reader, n: I64) => read(n)?
 portNumber := readWith(readPort, 70000) ?:
 	InvalidPort: 8080
 ```
@@ -289,11 +277,11 @@ portNumber := readWith(readPort, 70000) ?:
 The same structure can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 
 ```text
-function configuredPort(n: I64) => I64 throws InvalidPort!:
+configuredPort := (n: I64): I64 throws InvalidPort! =>
 	port(n) ?:
 		InvalidPort: (err: InvalidPort) => panic err
 
-function startPort(n: I64) => I64: configuredPort(n)!
+startPort := (n: I64): I64 => configuredPort(n)!
 
 configured := startPort(70000) !:
 	InvalidPort: 8080
@@ -306,7 +294,7 @@ The runtime provides 1024 static exception slots by default. Use `at --exception
 ## Choose a value with `if` or `unless`
 
 ```text
-function portOrDefault(port: I64) => I64:
+portOrDefault := (port: I64): I64 =>
 	if port < 1:
 		8080
 	else:
@@ -331,7 +319,7 @@ Only the selected branch runs. Each branch has its own locals, and its final exp
 The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions use the C scalar rule. Zero (including floating-point `-0.0`) and null pointers are false. Nonzero numbers, `true`, and non-null object or function pointers are true. For example, `if p := findPlayer(name):` tests the pointer and keeps its original type for use inside the branch. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
 
 ```text
-function divides(n: I64, d: I64) => Bool:
+divides := (n: I64, d: I64): Bool =>
 	d != 0 and n % d == 0
 ```
 
@@ -342,7 +330,7 @@ function divides(n: I64, d: I64) => Bool:
 `match` evaluates its subject once and takes the first matching arm whose optional guard succeeds. An `if` guard requires a true condition and an `unless` guard requires a false one. Use `_:` for remaining values. An arm can give a value directly or run a lambda with zero arguments or with the subject as its argument.
 
 ```text
-function popDigit(number: ~I64@) => I64:
+popDigit := (number: ~I64@): I64 =>
 	match @number:
 		0: 0
 		_: (n: I64) => n % 10
@@ -356,35 +344,35 @@ For a number holding `42`, this returns `2` and leaves `4` in the caller’s sto
 A `|` annotation lists the types a value can hold. It works on locals, function parameters, and results. A `match` checks the active type before comparing a value pattern.
 
 ```text
-range Foo from 0 to 10 by 2: Bar; Baz
+enum Foo from 0 to 10 by 2: Bar; Baz
 
 type KeyOrNumber = ordinal | I64
 
-function isBaz(value: KeyOrNumber) => Bool:
+isBaz := (value: KeyOrNumber): Bool =>
 	match value:
 		Baz: true
 		_: false
 
-function keyOrNumber(asKey: Bool):
+keyOrNumber := (asKey: Bool) =>
 	Baz if asKey else Baz + 0
 
 v: KeyOrNumber := keyOrNumber(true)
 42 if isBaz(v) and not isBaz(keyOrNumber(false))
 ```
 
-`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. The file-level alias `KeyOrNumber` names the annotation `ordinal | I64`. In another file, qualify an alias with its import name, as in `trace.EncodeResult`. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed range table can pass directly to a matching variant parameter.
+`keyOrNumber` infers `Foo | I64` from its branches. Both calls produce the number 2. The first carries the ordinal tag and the second carries the `I64` tag. The file-level alias `KeyOrNumber` names the annotation `ordinal | I64`. In another file, qualify an alias with its import name, as in `trace.EncodeResult`. An exact alternative wins over numeric widening. Alternative order makes no difference. A value from a mixed enum table can pass directly to a matching variant parameter.
 
 Use `is` to test one alternative. On a matching path the compiler lets you read a local or parameter of that type directly when its binding is read-only.
 
 ```text
-function numberOr(value: Foo | I64, fallback: I64) => I64:
+numberOr := (value: Foo | I64, fallback: I64): I64 =>
     value if value is I64 else fallback
 ```
 
 ## Repeat with `while` and `do`
 
 ```text
-function gcd(a: ~I64, b: ~I64) => I64:
+gcd := (a: ~I64, b: ~I64): I64 =>
 	while b != 0:
 		remainder := a % b
 		a = b
@@ -399,7 +387,7 @@ This program exits with `42`. Calling `gcd(42, 0)` also returns `42`. The loop t
 Use `do` when the body should run at least once. Its trailing `while` can read bindings from the body of the current iteration.
 
 ```text
-function digits(n: ~I64) => I64:
+digits := (n: ~I64): I64 =>
 	count: ~I64 := 0
 	do:
 		count = count + 1
@@ -424,10 +412,10 @@ This sums the even numbers from `2` through `12` and returns `42`. The stopping 
 
 The loop variable is a read-only `I64` scoped to the body. The header words `from`, `to`, `by`, and `in` remain available as ordinary names, so a bound can be written as `bounds.to`.
 
-## Iterate over a range table
+## Iterate over an enum table
 
 ```text
-range Foo from 0 to 10 by 2:
+enum Foo from 0 to 10 by 2:
 	Bar = "Hello"
 	Baz = 5
 
@@ -477,7 +465,7 @@ row[2]  # 42
 Structure fields require an explicit length for every dimension. Copying a structure copies its array elements. When those elements are pointers, the copies still point to the same objects.
 
 ```text
-structure Pair:
+struct Pair:
 	values: ~I64[2]
 
 pair: ~Pair := {[20, 21]}
@@ -519,7 +507,7 @@ This prints `Port 8080`. Pointer `==` compares addresses. `text.compare(a, b)` c
 ## Pass an array through a read-only pointer
 
 ```text
-function sum(values: I64@, count: I64) => I64:
+sum := (values: I64@, count: I64): I64 =>
 	total: ~I64 := 0
 	for i from 0 to count:
 		total += values[i]
@@ -536,7 +524,7 @@ This returns `42`. Passing a named array to a `T@` parameter passes the address 
 ## Write through a pointer
 
 ```text
-function bump(p: ~I64@):
+bump := (p: ~I64@) =>
 	@p += 1
 
 count: ~I64 := 41
@@ -555,7 +543,7 @@ Placement determines which value you follow. `@slots[i]` dereferences `slots` an
 ## Return a pointer
 
 ```text
-function last(values: I64@, count: I64) => I64@:
+last := (values: I64@, count: I64): I64@ =>
 	&values[count - 1] if values != 0 and count > 0 else 0
 
 numbers := [10, 42]
@@ -582,14 +570,14 @@ The `~` before `@` lets `p = &b` change the address held in `p`. The `~` before 
 `==` and `!=` compare addresses of pointers to the same type, including pointers with different write permissions. The literal `0` on either side tests for null.
 
 ```text
-function readOr(p: I64@, fallback: I64) => I64:
+readOr := (p: I64@, fallback: I64): I64 =>
 	fallback if p == 0 else @p
 ```
 
 ## Redirect a caller’s pointer
 
 ```text
-function redirect(slot: I64~@@, target: I64@):
+redirect := (slot: I64~@@, target: I64@) =>
 	@slot = target
 
 first := 10
@@ -619,14 +607,14 @@ total  # 42
 ## Use a structure by value
 
 ```text
-structure Size:
+struct Size:
 	width: I64
 	height: I64
 
-function makeSize(width: I64, height: I64) => Size:
+makeSize := (width: I64, height: I64): Size =>
 	{width, height}
 
-function area(size: Size) => I64:
+area := (size: Size): I64 =>
 	size.width * size.height
 
 area(makeSize(6, 7))
@@ -637,7 +625,7 @@ This program exits with `42`. The return annotation supplies the type of the pos
 When a function takes separate parameters, `..` spreads a structure into the entire argument list. Here, `multiply` takes the fields of the `Size` returned by `makeSize`.
 
 ```text
-function multiply(a: I64, b: I64) => I64: a * b
+multiply := (a: I64, b: I64): I64 => a * b
 multiply(..makeSize(6, 7))
 ```
 
@@ -646,7 +634,7 @@ multiply(..makeSize(6, 7))
 ## Keep a pointer in a structure
 
 ```text
-structure Buffer:
+struct Buffer:
 	data: ~I64@
 	count: I64
 
@@ -704,7 +692,7 @@ stdlib.abs(-42)  # Exits with 42.
 `lib/stdlib.at` declares the C signature in At.
 
 ```text
-function abs(value: CInt) => CInt
+abs := (value: CInt): CInt
 ```
 
 A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio: fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
@@ -716,7 +704,7 @@ header "device/device.h"
 type Device
 type Packet:
     reading: ~CInt
-function read_packet(device: ~Device@, packet: ~Packet@) => CInt
+read_packet := (device: ~Device@, packet: ~Packet@): CInt
 ```
 
 `type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
@@ -742,7 +730,7 @@ radius := math.hypot(3.0, 4.0)
 
 Both At drivers link the math library when an import reaches `math`. When compiling emitted C yourself on Unix, put `-lm` after the source or objects. C string functions operate on bytes up to the first NUL. For binary data, pass an explicit byte count to `memcmp`, `memcpy`, or `memmove`. Use `memmove` when the buffers overlap.
 
-Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int) => Int` can hold `stdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
+Use `Int`, `Float`, or `Double` for native At values. Today each has the same type as its C counterpart, so an At function pointer of type `(Int): Int` can hold `stdlib.abs`. Write `CInt`, `CFloat`, or `CDouble` in a binding to specify the ABI it requires. Sized names such as `I64` and `F32` express a width requirement. [Full native and C type table](DESIGN.md#primitive-types-and-literals)
 
 ```text
 shortest: Short := -12
@@ -756,7 +744,7 @@ weight: Double := 1.25
 To call your own C function, declare it in any At source file and supply the object that defines it. For example, this entry file expects the C signature `int64_t checksum(const uint8_t *data, int64_t count)`.
 
 ```text
-function checksum(data: U8@, count: I64) => I64
+checksum := (data: U8@, count: I64): I64
 bytes: U8[] := [19, 23]
 checksum(bytes, 2)
 ```
@@ -773,7 +761,7 @@ A C function with result `Void` can be called as a statement. For example, `stdl
 ```text
 import stdlib
 
-function compare(left: Void@, right: Void@) => CInt:
+compare := (left: Void@, right: Void@): CInt =>
     a := I64@(left)@
     b := I64@(right)@
     if a < b: -1
@@ -791,7 +779,7 @@ A cast from `~Void@` can recover a writable or read-only pointer. A cast from `V
 ```text
 import stdio
 
-function readFirst(path: CChar@) => CInt:
+readFirst := (path: CChar@): CInt =>
 	file := stdio.fopen(path, "rb")
 	if file == 0: -1
 	else:

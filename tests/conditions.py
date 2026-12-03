@@ -28,10 +28,10 @@ with TemporaryDirectory() as temp:
     # Test the bound value once. The initializer sees the outer name, both
     # arms see the new one, and the outer binding survives the conditional.
     diagnostics = check("""
-        function probe(value: U8, calls: ~I64@) => U8:
+        probe := (value: U8, calls: ~I64@): U8 =>
             @calls += 1
             value
-        function pick(id: U8, calls: ~I64@) => I64:
+        pick := (id: U8, calls: ~I64@): I64 =>
             if id := probe(id, calls):
                 40 if id is U8 and id == 7
             else:
@@ -44,27 +44,27 @@ with TemporaryDirectory() as temp:
     """)
     assert 'unused local' not in diagnostics
     check("""
-        structure Missing: n: I64
-        function lookup() => I64: throw Missing{42}
-        function use() => I64:
+        struct Missing: n: I64
+        lookup := (): I64 => throw Missing{42}
+        use := (): I64 =>
             if item := lookup()?: item
             else: 1
         use() ?: Missing: (e: Missing) => e.n
     """)
     check("""
-        function count(n: ~I64) => I64:
+        count := (n: ~I64): I64 =>
             if active := (n += 1):
                 n += active
             n
         count(20)
     """)
     check("""
-        structure Failed: n: I64
-        function lookup(p: I64@, calls: ~I64@) => I64@:
+        struct Failed: n: I64
+        lookup := (p: I64@, calls: ~I64@): I64@ =>
             @calls += 1
             if @calls < 0: throw Failed{1}
             p
-        function pick(p: I64@, calls: ~I64@) => I64:
+        pick := (p: I64@, calls: ~I64@): I64 =>
             if binding := lookup(p, calls)?:
                 return @binding
             0
@@ -78,9 +78,9 @@ with TemporaryDirectory() as temp:
         else: 1
     """)
     check("""
-        type Callback = () => I64
-        function answer() => I64: 42
-        function apply(f: Callback, fallback: Callback) => I64:
+        type Callback = (): I64
+        answer := (): I64 => 42
+        apply := (f: Callback, fallback: Callback): I64 =>
             cb := f or fallback
             match 1:
                 _ if cb: cb()
@@ -88,7 +88,7 @@ with TemporaryDirectory() as temp:
         apply(0, answer) if not apply(0, 0)
     """)
     check("""
-        function work(p: I64@, empty: I64@) => I64:
+        work := (p: I64@, empty: I64@): I64 =>
             cursor: I64~@ := p
             n: ~I64 := 0
             while cursor and 0.25:
@@ -102,7 +102,7 @@ with TemporaryDirectory() as temp:
         work(&n, 0)
     """)
     check("""
-        function sample(value: F64, p: I64@) => I64:
+        sample := (value: F64, p: I64@): I64 =>
             if (p if value else 0): return @p
             1 if value
         n := 41
@@ -118,29 +118,29 @@ with TemporaryDirectory() as temp:
         values[1]
     """)
     check("a := [42]; if a: 42", error="condition requires")
-    check("function use(p: I64@) => I64: p", error="unexpected pointer value")
+    check("use := (p: I64@): I64 => p", error="unexpected pointer value")
     for source, error in [
         ('if id := 4: id\nid', 'unknown name'),
         ('if id := 1: id = 2\n0', 'assignment requires writable storage'),
         ('if id := 0: 1\nelse: id := 2\n0', 'duplicate local name'),
-        ('function side() => Void: 1\nif id := side(): 42', 'does not produce a value'),
+        ('side := (): Void => 1\nif id := side(): 42', 'does not produce a value'),
         ('v := a := 42', "cannot be used in an expression"),
-        ('function f(x: ~I64): (x = 2)', 'assignment cannot supply a function result'),
-        ('function f(x: ~I64) => I64: if x: x += 1', 'assignment cannot supply a function result'),
-        ('function f(x: ~I64): match x: _: x -= 1', 'assignment cannot supply a function result'),
-        ('function f(x: I64): match x: _: (): I64 => n: ~I64 := 1; n += 1',
+        ('f := (x: ~I64) => (x = 2)', 'assignment cannot supply a function result'),
+        ('f := (x: ~I64): I64 => if x: x += 1', 'assignment cannot supply a function result'),
+        ('f := (x: ~I64) => match x: _: x -= 1', 'assignment cannot supply a function result'),
+        ('f := (x: I64) => match x: _: (): I64 => n: ~I64 := 1; n += 1',
          'assignment cannot supply a function result'),
         ('f := (x: ~I64) => x += 1\nf(1)', 'assignment cannot supply a function result'),
-        ('structure E: n: I64\nfunction fail() => I64: throw E{}\nfunction f(x: ~I64): fail() ?: E: x = 3',
+        ('struct E: n: I64\nfail := (): I64 => throw E{}\nf := (x: ~I64) => fail() ?: E: x = 3',
          'assignment cannot supply a function result'),
     ]:
         check(source, error=error)
 
     check("""
-        function hasAll(flags: U32, mask: U32) => Bool: (flags & mask) == mask
-        function clearFlags(flags: U32, mask: U32) => U32: flags & !mask
-        function forward(): !byteValue()
-        function byteValue() => U8: 0
+        hasAll := (flags: U32, mask: U32): Bool => (flags & mask) == mask
+        clearFlags := (flags: U32, mask: U32): U32 => flags & !mask
+        forward := () => !byteValue()
+        byteValue := (): U8 => 0
         size := !U8(253)
         bytes: U8[size] := [5, 10]
         combined := bytes[0] | bytes[1]
@@ -157,10 +157,10 @@ with TemporaryDirectory() as temp:
         42 if types and masks and widths and precedence and hasAll(clearFlags(15, 3), 12)
     """)
     check("""
-        structure Device: flags: ~U8
-        function slot(calls: ~I64@): calls@ += 1; calls@ - 1
-        function mask(devices: ~Device@) => U8: devices[0].flags = 99; 5
-        function toggle(p: ~U8@) => U8: p@ ^= 1; p@
+        struct Device: flags: ~U8
+        slot := (calls: ~I64@) => calls@ += 1; calls@ - 1
+        mask := (devices: ~Device@): U8 => devices[0].flags = 99; 5
+        toggle := (p: ~U8@): U8 => p@ ^= 1; p@
         devices: ~Device[] := [{3}]
         calls: ~I64 := 0
         saved := devices[slot(&calls)].flags ^= mask(devices)
@@ -179,12 +179,12 @@ with TemporaryDirectory() as temp:
     check('n: I64 := 1; flags: ~U8 := 0; flags &= n', error="expected type 'U8'")
 
     check("""
-        function scale(x: I64, count: U64): x << count
-        function top(x: U64, count: I8): x >> count
-        function byteBit(n: I64) => U8: 1 << n
-        function narrow(): later() << U64(1)
-        function later() => U8: 128
-        range Bit:
+        scale := (x: I64, count: U64) => x << count
+        top := (x: U64, count: I8) => x >> count
+        byteBit := (n: I64): U8 => 1 << n
+        narrow := () => later() << U64(1)
+        later := (): U8 => 128
+        enum Bit:
             Low
             High
         size := (-3 << 1) + (16 >> 1)
@@ -201,9 +201,9 @@ with TemporaryDirectory() as temp:
         single[0] if signedOK and zeroOK and widths and keys and precedence and top(high, 63) == 1
     """)
     check("""
-        structure Flags: bits: ~U8
-        function slot(calls: ~I64@): calls@ += 1; calls@ - 1
-        function count(items: ~Flags@): items[0].bits = 255; U64(2)
+        struct Flags: bits: ~U8
+        slot := (calls: ~I64@) => calls@ += 1; calls@ - 1
+        count := (items: ~Flags@) => items[0].bits = 255; U64(2)
         flags: ~Flags[] := [{3}]
         calls: ~I64 := 0
         shifted := flags[slot(&calls)].bits <<= count(flags)
@@ -226,7 +226,7 @@ with TemporaryDirectory() as temp:
     check("n := U8(1); n <<= 1", error="assignment requires writable storage")
 
     check("""
-        function portOrDefault(port: I64) => I64:
+        portOrDefault := (port: I64): I64 =>
             if port < 1:
                 8080
             else:
@@ -234,7 +234,7 @@ with TemporaryDirectory() as temp:
         portOrDefault(0) - 8080 + portOrDefault(42)
     """)
     check("""
-        function tick(count: ~I64@): count@ += 1; count@
+        tick := (count: ~I64@) => count@ += 1; count@
         calls: ~I64 := 0
         unless tick(&calls) == 1 or tick(&calls) > 0:
             calls += 100
@@ -246,10 +246,10 @@ with TemporaryDirectory() as temp:
         42 if calls == 12 and skipped == 0 and nested == 42
     """)
     check("""
-        function number(value: U8@ | I64) => I64:
+        number := (value: U8@ | I64): I64 =>
             unless value is I64: value[0]
             else: value + 1
-        function select(value: I64, locked: Bool):
+        select := (value: I64, locked: Bool) =>
             match value:
                 0 unless locked: 1
                 _ unless locked: value
@@ -259,9 +259,9 @@ with TemporaryDirectory() as temp:
     check("unless 1: 42", expected=0)
     check("unless false\n  42", error="expected ':' after unless condition")
     check("unless false:\n42", error="expected an indented unless body")
-    check("structure S: x: I64\n42 unless S{1}", error="condition requires a boolean, number, or pointer")
+    check("struct S: x: I64\n42 unless S{1}", error="condition requires a boolean, number, or pointer")
     check(r'''
-        function classify(value: U8 | I64):
+        classify := (value: U8 | I64) =>
             match value:
                 b"\n", b"\r": (byte) => byte == 10
                 10: false
@@ -283,7 +283,7 @@ with TemporaryDirectory() as temp:
 
     # The condition runs once. Skipped operands include both a call and a mutation.
     check("""
-        function divide(x: I64): 1 / x
+        divide := (x: I64) => 1 / x
         n: ~I64 := 40
         answer := if (n = n + 1) >= 41:
             n + 1
@@ -293,13 +293,13 @@ with TemporaryDirectory() as temp:
         answer + n - 41
     """)
     check("""
-        function sum(n: I64):
+        sum := (n: I64) =>
             if n <= 0: 0
             else: n + sum(n - 1)
         sum(9) - 3
     """)
     check("""
-        function choose(value: I64):
+        choose := (value: I64) =>
             if value:
                 value := value + 2
                 if value == 42:
@@ -318,27 +318,27 @@ with TemporaryDirectory() as temp:
         x
     """)
     check("""
-        structure Port: number: I64
-        function port(n: I64) => Port:
+        struct Port: number: I64
+        port := (n: I64): Port =>
             if n != 0: {n}
-        function fallback(n: I64) => Port:
+        fallback := (n: I64): Port =>
             {42} if n == 0 else {n}
         port(0).number + fallback(0).number
     """)
     check("""
-        function choose(x: Bool, y: Bool):
+        choose := (x: Bool, y: Bool) =>
             1 if x else 42 if y else 0
         cmp: Bool := 2 + 3 * 4 == 14
         choose(3 > 4, cmp)
     """)
     check("""
-        structure Flags: active: ~Bool
+        struct Flags: active: ~Bool
         flags: ~Flags := {false}
         flags.active = 6 * 7 <= 42
         42 if flags.active
     """)
     check("""
-        function combine(a: I64, b: I64): a * 10 + b
+        combine := (a: I64, b: I64) => a * 10 + b
         n: ~I64 := 4
         combine(n, (n = 2) if true else (n = 0))
     """)
@@ -353,18 +353,18 @@ with TemporaryDirectory() as temp:
     check("42 if (42 if true else false) == (false or 42)")
     check("1 + 2 < 3", 0)
     check("""
-        function choose(x: I64): x if x else 42
+        choose := (x: I64) => x if x else 42
         choose(0)
     """)
     check("""
-        structure Answer: value: I64
-        function find(n: I64):
+        struct Answer: value: I64
+        find := (n: I64) =>
             if n > 0: find(n - 1)
             else: Answer{42}
         find(2).value
     """)
     check("""
-        function divides(n: I64, d: I64) => Bool:
+        divides := (n: I64, d: I64): Bool =>
             d != 0 and n % d == 0
         42 if not divides(42, 0) and divides(42, 7) else 0
     """)
@@ -383,14 +383,14 @@ with TemporaryDirectory() as temp:
         taken + skipped
     """)
     check("""
-        function either(a: Bool, b: Bool): a or b
-        structure Flag: value: Bool
+        either := (a: Bool, b: Bool) => a or b
+        struct Flag: value: Bool
         flag := Flag{either(false, not 0)}
         42 if flag.value else 0
     """)
     check("x: I64 := false or 42; x")
     check("""
-        function gcd(a: ~I64, b: ~I64) => I64:
+        gcd := (a: ~I64, b: ~I64): I64 =>
             while b != 0:
                 remainder := a % b
                 a = b
@@ -400,7 +400,7 @@ with TemporaryDirectory() as temp:
     """)
     # Include the final failed test in the count. Its RHS would divide by zero.
     check("""
-        function underThree(n: I64) => Bool: n < 3
+        underThree := (n: I64): Bool => n < 3
         checks: ~I64 := 0
         hits: ~I64 := 0
         while underThree((checks = checks + 1)) and 42 / (3 - checks):
@@ -428,7 +428,7 @@ with TemporaryDirectory() as temp:
     """)
     check("n: ~I64 := 1\nwhile n: n = 0", 0)
     check("""
-        function digits(n: ~I64) => I64:
+        digits := (n: ~I64): I64 =>
             count: ~I64 := 0
             do:
                 count = count + 1
@@ -463,7 +463,7 @@ with TemporaryDirectory() as temp:
     check("do: 42\nwhile false", 0)
     # The subject, eligible guards, selected arm, and cleanup each run once, in order.
     check("""
-        function mark(trail: ~I64@, n: I64): trail[0] = trail[0] * 10 + n; trail[0]
+        mark := (trail: ~I64@, n: I64) => trail[0] = trail[0] * 10 + n; trail[0]
         trail: ~I64 := 0
         value := match mark(&trail, 1):
             2 if mark(&trail, 9): 0
@@ -488,19 +488,19 @@ with TemporaryDirectory() as temp:
         answer + x
     """)
     check("""
-        function choose(flag: Bool) => I64:
+        choose := (flag: Bool): I64 =>
             match flag:
                 false: true
                 true: (flag) => 41 if flag
         choose(false) + choose(true)
     """)
     check("""
-        structure Pair: x: I64; y: I64
-        function pair(n: I64) => Pair:
+        struct Pair: x: I64; y: I64
+        pair := (n: I64): Pair =>
             match n:
                 0: {1, 2}
                 _: (v) => {v, 2}
-        function choose(p: ~I64@, flag: Bool) => I64@:
+        choose := (p: ~I64@, flag: Bool): I64@ =>
             match flag:
                 true: p
                 false: 0
@@ -508,11 +508,11 @@ with TemporaryDirectory() as temp:
         pair(choose(&n, true)@).x + pair(0).y
     """)
     check("""
-        function recursive(n: I64):
+        recursive := (n: I64) =>
             match n:
                 0: () => 0
                 _: (v) => 1 + recursive(v - 1)
-        function choose(n: I64):
+        choose := (n: I64) =>
             match n:
                 -9223372036854775808, 0: (2)
                 _: match true:
@@ -531,8 +531,8 @@ with TemporaryDirectory() as temp:
         n
     """)
     check("""
-        function bump(p: ~I64@): p[0] += 2; p[0]
-        function add(a: I64, b: I64): a + b
+        bump := (p: ~I64@) => p[0] += 2; p[0]
+        add := (a: I64, b: I64) => a + b
         n: ~I64 := 40
         sum := add(n, match bump(&n): _: 2)
         42 if sum == 42 and n == 42
@@ -546,7 +546,7 @@ with TemporaryDirectory() as temp:
         ("match 1:\n  1: 0\n  *: 1\n  _: 2", "cleanup must be the final arm"),
         ("match 1:\n  true: 1\n  _: 0", "pattern must have the subject's type"),
         ("match true:\n  1: 1\n  _: 0", "pattern must have the subject's type"),
-        ("structure S: n: I64\nmatch S{42}: _: 0", "match requires a scalar or variant subject"),
+        ("struct S: n: I64\nmatch S{42}: _: 0", "match requires a scalar or variant subject"),
         ("match 1: _: (a, b) => 0", "zero or one parameter"),
         ("match 1: _: (b: Bool) => b", "expected type 'Bool'"),
         ("x := 10\nmatch 1: _: () => x", "unknown name"),
@@ -555,11 +555,11 @@ with TemporaryDirectory() as temp:
         ("match 1:\n  _: v := 2; v\n  *: v", "unknown name"),
         ("p := match 2: _: (v) => &v\n@p", "address of a local"),
         ("x := match true:\n  true: 42\n  false: false\nx + 1", "expected type 'I64', got 'variant'"),
-        ("function f() => I64@:\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
+        ("f := (): I64@ =>\n  x := 2\n  match false:\n    true: 0\n    false: &x", "address of a local"),
     ]:
         check(source, error=error)
     # Nest a loop in a branch and rebuild the generated code as strict C11.
-    (root / "lib.at").write_text("function enabled(n: I64) => Bool: n != 0\n")
+    (root / "lib.at").write_text("enabled := (n: I64): Bool => n != 0\n")
     check("""
         import lib
         n := 40
@@ -579,8 +579,8 @@ with TemporaryDirectory() as temp:
         ("else: 4", "unexpected else"),
         ("3 < 2 < 1", "chained comparisons"),
         ("1 == not 0", "expected an expression"),
-        ("structure S: x: I64\nnot S{0}", "condition requires a boolean, number, or pointer"),
-        ("structure S: x: I64\na := S{0} or S{1}", "condition requires a boolean, number, or pointer"),
+        ("struct S: x: I64\nnot S{0}", "condition requires a boolean, number, or pointer"),
+        ("struct S: x: I64\na := S{0} or S{1}", "condition requires a boolean, number, or pointer"),
         ("0 and unknownName", "unknown name"),
         ("x := 0 or false\nx", "expected type 'I64', got 'variant'"),
         ("if 1\n  2", "expected ':' after if"),
@@ -590,9 +590,9 @@ with TemporaryDirectory() as temp:
         ("while 1:\n42", "expected an indented while body"),
         ("while 0: inner := 42\ninner", "unknown name"),
         ("n := 1\nwhile n: n = 0", "assignment requires writable storage"),
-        ("structure S: n: I64\nwhile S{1}: 42", "condition requires a boolean, number, or pointer"),
+        ("struct S: n: I64\nwhile S{1}: 42", "condition requires a boolean, number, or pointer"),
         ("x := while false: 42", "expected an expression"),
-        ("function f():\n  while false: 42", "function must end with an expression"),
+        ("f := () =>\n  while false: 42", "function must end with an expression"),
         ("v := if true: while false: 42", "conditional branch must end with a value"),
         ("do 1\nwhile false", "expected ':' after do"),
         ("do:\nwhile false", "expected an indented do body"),
@@ -602,18 +602,18 @@ with TemporaryDirectory() as temp:
         ("do: 1\nwhile false:", "unexpected ':' after trailing while condition"),
         ("do: local := 0\nwhile local\nlocal", "unknown name"),
         ("do: if true: local := 0\nwhile local", "unknown name"),
-        ("structure S: n: I64\ndo: s := S{0}\nwhile s", "condition requires a boolean, number, or pointer"),
-        ("function f():\n  do: 42\n  while false", "function must end with an expression"),
+        ("struct S: n: I64\ndo: s := S{0}\nwhile s", "condition requires a boolean, number, or pointer"),
+        ("f := () =>\n  do: 42\n  while false", "function must end with an expression"),
         ("if 1:\n  2\n   3", "unexpected indentation"),
         ("if 1:\n  x := 3\n  x\nx", "unknown name"),
         ("if 1: x := 3\nelse: x\n0", "unknown name"),
         ("if 1: x := 2; x := 3\n0", "duplicate local name"),
-        ("function f():\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
-        ("structure S: a: I64\nif S{1}: 42", "condition requires a boolean, number, or pointer"),
-        ("structure S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
-        ("structure S: a: I64\nx := 1 if 1 else S{2}\nx", "expected type 'I64', got 'variant'"),
+        ("f := () =>\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
+        ("struct S: a: I64\nif S{1}: 42", "condition requires a boolean, number, or pointer"),
+        ("struct S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
+        ("struct S: a: I64\nx := 1 if 1 else S{2}\nx", "expected type 'I64', got 'variant'"),
         ("b: Bool := 42", "expected type 'Bool', got 'I64'"),
-        ("structure Bool: b: I64", "structure name already in use"),
-        ("function pick() => Bool: b := 1; b", "expected type 'Bool', got 'I64'"),
+        ("struct Bool: b: I64", "structure name already in use"),
+        ("pick := (): Bool => b := 1; b", "expected type 'Bool', got 'I64'"),
     ]:
         check(source, error=error)

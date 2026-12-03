@@ -179,7 +179,6 @@ typedef struct Expr {
     bool contains_assignment;
     bool contains_call, contains_return;
     bool grouped;
-    bool overload_input; /* Bound with its own type before overload selection. */
     size_t temporary;
     size_t array_backing; /* Backing for a borrowed array that outlives the generated expression. */
     size_t known_slot; /* One plus a statically known range-table index. */
@@ -411,9 +410,6 @@ struct Function {
     struct GenericBody *generic;
     Member *type_arguments;
     Function *next_instance;
-    Function *next_overload; /* Other source declarations with this name in the module. */
-    size_t arity; /* Includes compile-time parameters. */
-    bool overloaded, typed_overload;
     size_t instance_id;
     TypeRef result;
     FailureSpec *errors;
