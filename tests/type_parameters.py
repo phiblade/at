@@ -72,7 +72,7 @@ with TemporaryDirectory() as directory:
         ('function f(T: Type): T\nf(I64)', 'runtime value'),
         ('function f(T: Type): 1\ncallback := f', 'requires a direct call'),
         ('function f(T: Type) => I64', 'requires an At body'),
-        ('v: Type := 1', 'only valid as a compile-time parameter'),
+        ('v: Type := 1', 'expected a compile-time type'),
         ('type Cb = (Type) => I64', 'only valid as a compile-time parameter'),
         ('function f(T: ~Type): 1', 'read-only parameter'),
         ('function f(T: Type, x: T) => I64: 1', 'runtime signature'),

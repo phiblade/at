@@ -1,9 +1,13 @@
 project('at', 'c', default_options: ['c_std=c11', 'warning_level=3'])
 
 library_dir = '-DAT_LIBRARY_DIR="' + (meson.current_source_dir() / 'lib') + '"'
+core_args = [library_dir]
+if get_option('phase_timings')
+    core_args += ['-DAT_PHASE_TIMINGS']
+endif
 core = static_library('at-core', 'src/driver.c', 'src/compile.c', 'src/lexer.c',
     'src/emit.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
-    c_args: [library_dir])
+    c_args: core_args)
 at = executable('at', 'src/main.c', 'src/cli_package.c', link_with: core, c_args: [library_dir])
 if not get_option('package_builder').disabled()
     custom_target('at-build launcher', input: 'tools/at-build', output: 'at-build',
@@ -24,6 +28,9 @@ test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('range tables', python, args: [files('tests/tables.py'), at])
 test('explicit variants', python, args: [files('tests/variants.py'), at])
 test('compile-time Type parameters', python, args: [files('tests/type_parameters.py'), at])
+test('compile-time reflection', python, args: [files('tests/reflection.py'), at])
+benchmark('point-demo compile', python,
+    args: [files('tools/time-compile.py'), at, files('examples/point-demo/src/main.at')])
 test('function pointers', python, args: [files('tests/callables.py'), at])
 test('generated C11 bindings', python, args: [files('tools/generate-libc.py'), '--check'])
 test('C interop', python, args: [files('tests/interop.py'), at])

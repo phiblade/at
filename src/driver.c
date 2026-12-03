@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "driver.h"
+#include "timing.h"
 
 #include <errno.h>
 #include <spawn.h>
@@ -212,15 +213,19 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
         goto done;
     }
     bool libm = at_needs_libm(unit);
+    AT_TIMER(timer);
     bool translated = at_write_c(unit, generated);
-    at_free(unit);
-    unit = NULL;
     if (fclose(generated) != 0) {
         perror(c_file);
         goto done;
     }
+    AT_PHASE(timer, "emit and flush C");
+    at_free(unit);
+    unit = NULL;
+    AT_PHASE(timer, "release compiler memory");
     if (!translated || !run_cc(c_file, binary, native, options.profile, libm))
         goto done;
+    AT_PHASE(timer, "native compile and link");
     if (saved_c && !publish(c_file, saved_c))
         goto done;
     success = publish(binary, output);

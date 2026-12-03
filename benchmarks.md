@@ -6,10 +6,20 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | 2026-12-03 | `a091501` | point-demo · `a091501` | 2,238 | 4.02 (3.72–4.79) | 67.12 (63.48–100.83) | 133.36 (123.59–161.67) |
 | 2026-12-03 | `a091501` | warlock-at · `1a6e8de` | 25,185 | 31.48 (28.88–42.85) | 633.99 (607.96–728.22) | 1,671.76 (1,572.22–1,790.46) |
+| 2026-12-03 | `74f0855` | point-demo · `74f0855` | 2,238 | 3.99 (3.69–4.57) | 64.51 (60.42–97.48) | 130.29 (123.53–158.85) |
+| 2026-12-03 | `480e7b4` | point-demo · `74f0855` | 2,238 | 4.58 (3.78–7.22) | 67.02 (61.59–90.63) | 132.61 (127.58–168.43) |
+| 2026-12-03 | `74f0855` | warlock-at · `1a6e8de` | 25,185 | 31.64 (29.10–37.56) | 675.35 (608.18–750.14) | 1,696.15 (1,503.00–1,845.63) |
+| 2026-12-03 | `480e7b4` | warlock-at · `1a6e8de` | 25,185 | 33.58 (30.46–41.55) | 719.50 (623.96–763.38) | 1,698.48 (1,567.90–1,886.14) |
+| 2026-12-03 | `480e7b4` | warlock-at · `ea7e480`, individual writes¹ | 24,407 | 31.22 (28.88–38.91) | 616.01 (587.21–722.65) | 1,543.73 (1,441.33–1,690.37) |
+| 2026-12-03 | `480e7b4` | warlock-at · `5a96f92`, batched writes¹ | 24,466 | 29.95 (28.64–45.42) | 614.52 (588.79–656.86) | 1,512.18 (1,429.62–1,650.11) |
 
-On Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
+In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
 The December baseline used Debian 13 on x86-64 (AMD EPYC 9V74) with GCC 14.2.0. Meson built the At compiler itself in release mode (`-O3`). Warlock used the At bindings pinned in its `ap.lock` and native headers from Flecs 4.2.0, SDL 3.2.10, and SDL_ttf 3.2.2.
+
+The reflection comparison keeps both inputs fixed. The Warlock translation units match byte for byte after normalizing the compiler checkout directory in the C `#line` directives. As a check on host variation, 40 paired front-end runs alternated which compiler ran first after two warm-up pairs. Their median new-minus-old difference was −0.57 ms, compared with +1.94 ms between the independently sampled medians above. The measurements do not establish a consistent direction for that small difference.
+
+¹ To measure the cost of using reflection, both game builds use the dependency revisions from `5a96f92` (Flecs `084f624`, SDL `f8acd92`) and the same source path. Five individual component writes became two calls with distinct structure shapes. Specialization added 59 generated C lines (0.24%). The table measures compilation. Game frame time was outside this experiment.
 
 ## What the clock covers
 
@@ -43,3 +53,19 @@ python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/at" s
 ```
 
 The runner can also time an older compiler when you pass its executable as the first argument. Append a row when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, SDKs, and flags fixed. For point-demo, run the newer compiler from the pinned example checkout. Record changes to those conditions alongside the new rows.
+
+## Compiler changes
+
+The standard compiler check pairs the test suite with a release benchmark. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
+
+```sh
+meson test -C build-bench --benchmark --verbose
+```
+
+For a phase breakdown, build a separate compiler with timing enabled. Each compilation reports elapsed monotonic wall time per phase on standard error. The native backend line includes linking when the normal driver links an executable. The table above measures only object generation for its native columns. A default compiler build compiles out the timing calls.
+
+```sh
+meson setup build-timing --buildtype=release -Dphase_timings=true
+meson compile -C build-timing at
+build-timing/at examples/point-demo/src/main.at -o build-timing/demo
+```

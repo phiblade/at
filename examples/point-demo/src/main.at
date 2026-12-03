@@ -136,8 +136,16 @@ function reportFailure(T: Type, readings: U8@, status: I64) => Bool:
 
 routeOK := blocksToOrigin == expectedBlocks and directBlocks == 5.0 and milesToOrigin == 3.5 and rise == 3 and home
 samplesOK := matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected
-if status := firstFailure(routeOK, samplesOK):
-	reportFailure(Route, readings, status)
+function allPassed(checks: Structure) => Bool:
+	for passed in fieldsof(checks):
+		unless passed:
+			return false
+	true
+
+if not allPassed({route = routeOK, samples = samplesOK}):
+	status := firstFailure(routeOK, samplesOK)
+	RouteType := typeof(route)
+	reportFailure(RouteType, readings, status)
 	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
 	status

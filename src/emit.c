@@ -48,6 +48,8 @@ static void emit_type(FILE *out, const Type *type)
         fprintf(out, "at_callable_%zu", type->callable_id);
     } else if (type->element) {
         fprintf(out, "struct at_array_%zu", type->array_id);
+    } else if (type->record && type->record->shape_id) {
+        fprintf(out, "struct at_shape_%zu", type->record->shape_id);
     } else if (type->record) {
         if (!type->record->native) fprintf(out, "struct at_s%zu_", type->record->file->id);
         name(out, "", type->name);
@@ -301,7 +303,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN:
+    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case TYPE_EQUALITY: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -369,7 +371,8 @@ static void emit_expr(FILE *out, const Expr *expr)
         break;
     case FIELD:
         emit_expr(out, expr->operands.left);
-        name(out, expr->operands.left->type->record->native ? "." : ".at_field_", expr->token);
+        name(out, expr->operands.left->type->record->native ? "." : ".at_field_",
+             expr->operands.field ? expr->operands.field->name : expr->token);
         break;
     case ITER_ELEMENT:
     case INDEX:
@@ -1255,6 +1258,18 @@ static void emit_for(Writer *w, const Loop *loop)
 
 static void emit_loop(Writer *w, const Loop *loop)
 {
+    if (loop->fields) {
+        statement_line(w, loop->keyword);
+        fputs("{\n", w->out);
+        ++w->indent;
+        emit_statements(w, &loop->fields->storage, false);
+        for (FieldBody *field = loop->fields->bodies; field; field = field->next)
+            emit_statements(w, &field->body, false);
+        --w->indent;
+        indent_line(w);
+        fputs("}\n", w->out);
+        return;
+    }
     if (loop->iteration) {
         emit_for(w, loop);
         return;
@@ -1296,6 +1311,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
     Expr *result = use_result ? body_result(body) : NULL;
     Statement *stop = result ? body->last : NULL;
     for (Statement *s = body->first; s != stop; s = s->next) {
+        if (s->type_value) continue;
         if (s->loop) {
             emit_loop(w, s->loop);
             continue;

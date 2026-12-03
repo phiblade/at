@@ -143,7 +143,7 @@ typedef struct Member {
     Token name;
     TypeRef type;
     ArrayDimension *dimensions;
-    bool writable, compile_time;
+    bool writable, compile_time, structure_parameter;
     struct Member *next;
 } Member;
 
@@ -160,6 +160,8 @@ struct Structure {
     Type type;
     SourceFile *file;
     Member *fields;
+    size_t shape_id; /* Private C tag for an inferred structure. */
+    bool positional;
     bool native; /* The C header supplies the layout and field names. */
     bool needs_initializer;
     Structure *next;
@@ -168,7 +170,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, HEADER_VALUE } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, TYPE_EQUALITY, FIELDS_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -219,6 +221,7 @@ typedef struct Expr {
         TypeRef pattern;
         struct { struct Expr *payload; struct FailureScope *scope; } raised;
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
+        struct { Type *left, *right; struct Expr *next; } type_equality;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct { Token spelling; int64_t length; } text;
@@ -233,7 +236,7 @@ typedef struct Expr {
             struct Expr *arguments;
             struct FailureScope *failure_scope;
         } call;
-        struct { struct Expr *left, *right; } operands;
+        struct { struct Expr *left, *right; Member *field; } operands;
     };
 } Expr;
 
@@ -296,6 +299,8 @@ typedef struct Statement {
     bool used;
     TypeRef type;
     bool reassigned;
+    bool field_alias; /* expr is a resolved projection into the loop source. */
+    Member *type_value; /* Read-only compile-time Type binding. */
     bool header_value; /* Read the expression supplied by a native header. */
     ArrayDimension *dimensions;
     bool writable;
@@ -337,10 +342,25 @@ typedef struct {
     bool runtime_step_check;
 } ForLoop;
 
+typedef struct FieldBody {
+    Body body;
+    struct FieldBody *next;
+} FieldBody;
+
+typedef struct {
+    Token first;
+    Lexer lexer;
+    ptrdiff_t indent;
+    Member *type_arguments;
+    Body storage; /* One pointer to the source lvalue, or one owned temporary. */
+    FieldBody *bodies;
+} FieldLoop;
+
 typedef struct Loop {
     Token keyword;
     Expr *precondition; /* For do/while, the body's final expression supplies the test. */
     ForLoop *iteration;
+    FieldLoop *fields;
     Body body;
 } Loop;
 
@@ -399,6 +419,7 @@ struct Function {
     InitDependencies init;
     Statement *init_visit;
     Function *next_init_check;
+    bool body_bound;
     bool address_taken;
     bool unevaluated_lambda;
     bool explicit_throws, infers_failures, waiting_for_call;

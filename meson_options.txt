@@ -1,1 +1,2 @@
 option('package_builder', type: 'feature', value: 'auto', description: 'Provide the at-build compatibility launcher for ap build')
+option('phase_timings', type: 'boolean', value: false, description: 'Report compiler phase wall times on stderr')
