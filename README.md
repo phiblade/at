@@ -193,19 +193,16 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >     current := port(n)?
 >     port(current + 1)?
 >
-> chosen := nextPort(65535) ?:
->     InvalidPort: 8080
+> chosen := nextPort(65535) ?: InvalidPort: 8080
 > ```
 
 > **A panic can be caught.** A bad port in a trusted configuration can signal a broken invariant. Like a Java runtime exception, an At panic can travel up to a handler. The `!` in the contract makes that path visible. Callers use `!` to propagate it or `!:` to recover.
 >
 > ```julia
 > configuredPort := (n: I64): I64 throws InvalidPort! =>
->     port(n) ?:
->         InvalidPort: (err: InvalidPort) => panic err
+>     port(n) ?: InvalidPort: (err: InvalidPort) => panic err
 >
-> fallback := configuredPort(0) !:
->     InvalidPort: 8080
+> fallback := configuredPort(0) !: InvalidPort: 8080
 > ```
 
 ### A small compiler and a short build
@@ -343,7 +340,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > shift := (axis: ~I64@, amount: I64): Void => @axis += amount
 > ```
 
-> **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L108-L112)
+> **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L106-L110)
 >
 > ```julia
 > for step: ~geo.Offset@ in steps:
@@ -438,7 +435,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > replay := trace.replay(code, U32(sampleCount))
 > ```
 
-> **Matching by type.** The hex and octal literals test both ends of `U8`. The `I64` arm binds the packed value to a typed lambda parameter. The `EncodeError` arm covers the other alternative. [main.at](examples/point-demo/src/main.at#L117-L122)
+> **Matching by type.** The hex and octal literals test both ends of `U8`. The `I64` arm binds the packed value to a typed lambda parameter. The `EncodeError` arm covers the other alternative. [main.at](examples/point-demo/src/main.at#L115-L120)
 >
 > ```julia
 > byteLimits: U8[] := [0x00, 0o377]
@@ -459,7 +456,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         *: code[0] /= 100
 > ```
 
-> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L125-L132)
+> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L123-L130)
 >
 > ```julia
 > firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
@@ -493,12 +490,11 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     sampleAt(view, I64(view.count) - 1)?
 > ```
 
-> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `MissingSample` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L81)
+> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `MissingSample` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L80)
 >
 > ```julia
 > readLast: trace.SampleReader := trace.last
-> last := readLast(view) ?:
->     trace.MissingSample: 0
+> last := readLast(view) ?: trace.MissingSample: 0
 > ```
 
 > **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L28-L31)
@@ -510,11 +506,10 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     cursor@@
 > ```
 
-> **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L91-L93)
+> **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L90-L91)
 >
 > ```julia
-> prior := trace.previous(&reverse, newest) !:
->     trace.MissingSample: -1
+> prior := trace.previous(&reverse, newest) !: trace.MissingSample: -1
 > if prior != @reading: verified &= !reverseOK
 > ```
 
@@ -548,7 +543,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     @line.capacity = I64(next)
 > ```
 
-> **Byte-sized flags.** `0b01` sets the low bit. Shifting the `U8` left by one gives the reverse check its own bit, so one byte can record both results. [main.at](examples/point-demo/src/main.at#L82-L84)
+> **Byte-sized flags.** `0b01` sets the low bit. Shifting the `U8` left by one gives the reverse check its own bit, so one byte can record both results. [main.at](examples/point-demo/src/main.at#L81-L83)
 >
 > ```julia
 > forwardOK := U8(0b01)
@@ -556,7 +551,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > verified: ~U8 := forwardOK
 > ```
 
-> **Text and bytes.** The string initializes a writable, NUL-terminated byte array. `b"0"` supplies the ASCII digit zero. Iterating over checkpoint keys and values lets the demo check each sample and write its two decimal digits into the buffer. [main.at](examples/point-demo/src/main.at#L97-L101)
+> **Text and bytes.** The string initializes a writable, NUL-terminated byte array. `b"0"` supplies the ASCII digit zero. Iterating over checkpoint keys and values lets the demo check each sample and write its two decimal digits into the buffer. [main.at](examples/point-demo/src/main.at#L95-L99)
 >
 > ```julia
 > readings: ~U8[] := "00/00/00"
@@ -586,7 +581,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     else: 1 if a > b
 > ```
 
-> **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L103-L104)
+> **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L101-L102)
 >
 > ```julia
 > stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
@@ -604,7 +599,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     false
 > ```
 
-> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L139-L145)
+> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L137-L143)
 >
 > ```julia
 > allPassed := (checks: Structure): Bool =>
@@ -614,7 +609,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     true
 > ```
 
-> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L134-L151)
+> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L132-L149)
 >
 > ```julia
 > reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
