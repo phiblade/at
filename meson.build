@@ -31,7 +31,6 @@ test('compile-time Type parameters', python, args: [files('tests/type_parameters
 test('compile-time reflection', python, args: [files('tests/reflection.py'), at])
 benchmark('point-demo compile', python,
     args: [files('tools/time-compile.py'), at, files('examples/point-demo/src/main.at')])
-test('function overloads', python, args: [files('tests/overloads.py'), at])
 test('function pointers', python, args: [files('tests/callables.py'), at])
 test('generated C11 bindings', python, args: [files('tools/generate-libc.py'), '--check'])
 test('C interop', python, args: [files('tests/interop.py'), at])

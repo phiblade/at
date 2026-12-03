@@ -104,19 +104,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 An explicit `=> Void` runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
-File-scope functions take positional arguments. Functions in the same module can share a name when their positional parameter lists differ in length or type. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
-
-```text
-function squaredLength(x: I64, y: I64) => I64: x * x + y * y
-function squaredLength(delta: Offset) => I64: squaredLength(..delta)
-function squaredLength(p: Point) => I64: squaredLength(..p)
-```
-
-A call first selects by argument count. A `Type` argument counts as one and `..delta` supplies one argument per direct field. For equal counts the compiler compares static argument types. A named `Point` and an `Offset` select different overloads even if both hold two integers. Dispatch on the active alternative of a variant uses an explicit `match`.
-
-An exact type wins over an implicit conversion. A typed pointer wins over conversion to `Void@`, and a concrete structure wins over a `Structure` parameter. A nonempty anonymous literal can supply its inferred shape to `Structure`. To choose between two concrete record types, name the type in the literal. Plain `5` prefers `I64`. If only `U8` and `I32` overloads are available, both accept `5`, and the compiler asks for an explicit type such as `U8(5)`. With several arguments the winner must be at least as good on every argument and better on at least one than each competitor.
-
-Importing a name brings in the entire overload set. To take a function as a value, supply a callable type, as in `metric: Metric := squaredLength`. Its parameter types must match exactly. The compiler then checks the result type and failure contract. Neither can distinguish declarations with identical input types. Type aliases and local write permission on a by-value parameter also preserve its identity. One overload may bind an external C symbol.
+The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 

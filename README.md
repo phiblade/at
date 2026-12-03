@@ -4,7 +4,7 @@
 
 At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
-`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `function overloading` `range tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
+`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `range tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
 
 **Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
@@ -48,7 +48,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 | Run a program | A Python interpreter loads the code. Type annotations support optional static checking. | The compiler checks types, emits C11, and invokes the system C compiler to build a native executable. |
 | Model game state | Classes, dataclasses, lists, tuples, dictionaries, and sets are available out of the box. | Structures hold fields inline. Free functions operate on them. Fixed arrays store repeated values contiguously. Growing a buffer is explicit. |
 | Work with numbers and text | Integers grow as needed. Strings contain Unicode code points, and `bytes` stores binary data. | Choose an integer width or a native type. String literals supply NUL-terminated UTF-8 bytes. A `Rune` holds one Unicode scalar. |
-| Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. One implementation handles the calls. | Calls are positional. One name can have several implementations, selected at compile time by argument count and parameter types. Pass a structure when you want field names at the call site. |
+| Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. One implementation handles the calls. | Calls are positional. Each function name has one signature. Pass a structure when you want field names at the call site. |
 | Choose among cases | A `match` statement can unpack sequences, mappings, and class instances. A subject may match no case. | A `match` expression produces a value. Its arms must cover the subject, so adding a range member can reveal a missing case at compile time. |
 | Handle failure and cleanup | `try`, `except`, `finally`, and `with` can cover a block of operations. Python manages object lifetimes. | Mark a fallible call where it happens. Recover or propagate there, and use `*:` for cleanup. The caller can see where a buffer or file gets released. |
 | Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
@@ -63,7 +63,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 | --- | --- | --- |
 | Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. `alloc(T, n)` counts elements. |
 | Represent alternatives | An `enum` gives names to integers. A tagged union pairs a `union` with a separately maintained discriminator. | A range pairs named ordinals with optional values. A variant carries its active type, which `is` and exhaustive `match` can inspect. |
-| Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Declare multiple functions with one name. The argument count and static types select the overload, including when a structure supplies the arguments. |
+| Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Use distinct names for distinct operations. A `Structure` parameter can accept multiple concrete structure types. |
 | Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |
 | Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Modules share declarations. `Type` and `Structure` specialize functions, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
 | Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. The compiler follows imports and emits one C11 translation unit for the At sources. It can link that with separately compiled C objects. |
@@ -122,15 +122,12 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### Named functions, lambdas, and structure expansion
 
-> **Choose a distance function.** The one-argument overload lets you call `manhattan(step)`. Inside it, `..step` passes the two fields to the coordinate version above. When `measure` takes `manhattan` as a callback, its `Metric` parameter selects that same two-argument version. An inline lambda fits the signature too.
+> **Choose a distance function.** Pass `manhattan` or an inline lambda to `measure`. The callback receives the two fields of `step` in declaration order.
 >
 > ```julia
 > structure Offset:
 >     dx: I64
 >     dy: I64
->
-> function manhattan(step: Offset) => I64:
->     manhattan(..step)
 >
 > type Metric = (I64, I64) => I64
 > function measure(step: Offset, metric: Metric) => I64:
@@ -267,22 +264,17 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > start := position
 > ```
 
-> **Callbacks and overloads.** `measure` spreads the displacement into a two-argument callback. `squaredLength(start)` takes a point, and `squaredLength(delta)` takes an offset. Both spread their fields into the two-coordinate overload. A `Metric` callback selects that overload by its parameter types. [geometry/distance.at](examples/point-demo/src/geometry/distance.at)
+> **Functions as arguments.** `Metric` names a function type. `distanceSquared` passes a named function to `measure`, which reads both points through `@` and spreads the displacement’s fields into the callback with `..`. The last expression supplies the result. [geometry/distance.at](examples/point-demo/src/geometry/distance.at#L5-L12)
 >
 > ```julia
 > type Metric = (I64, I64) => I64
 >
+> function distanceSquared(a: point.Point@, b: point.Point@) => I64:
+>     measure(a, b, squaredLength)
+>
 > function measure(a: point.Point@, b: point.Point@, metric: Metric) => I64:
 >     delta := displacement(@a, @b)
 >     metric(..delta)
->
-> function squaredLength(x: I64, y: I64): x * x + y * y
->
-> function squaredLength(delta: point.Offset) => I64:
->     squaredLength(..delta)
->
-> function squaredLength(p: point.Point) => I64:
->     squaredLength(..p)
 > ```
 
 > **Lambdas and Unicode.** The lambda takes a `Rune` and returns a `geo.Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L34-L39)
@@ -334,7 +326,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > sample: ~I64~@ := samples
 > first: I64@ := sample
 > metric: geo.Metric := geo.squaredLength
-> sample@ = geo.squaredLength(start)
+> sample@ = measure(route.legs[0][0], route.legs[0][1], metric)
 > for step in steps:
 >     geo.translate(&position, step)
 >     sample += 1

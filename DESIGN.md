@@ -488,9 +488,11 @@ Default expressions:
 - Follow ordinary lifetime rules.
 - May call functions and have side effects.
 
-Functions in one module may share a name when their parameter lists differ. Resolution first filters by source argument count, including type arguments and expanded structure fields. For equally long lists, use the static argument types. Exact matches outrank implicit conversions. Conversion to a variant, pointer erasure, and a generic `Structure` match are fallbacks. A candidate must match at least as well as every viable competitor on every argument. Ties and competing preferences are compile errors. A cast or a named constructor can select the intended declaration.
+Multiple `function` declarations can overload a name with distinct parameter signatures. Exact matches are preferred. A candidate wins if its conversions are at least as good for every supplied argument and better for at least one against each other viable candidate. Conversion ranking and its interaction with specialization remain open.
 
-An expected callable type selects an overload by its exact parameter list. Return type, failure contract, parameter names, transparent aliases, and mutability of a by-value local copy do not distinguish declarations. The selected declaration determines the result and failure contract, and one overload in a set can use the external C symbol. Default arguments remain proposed.
+Return types alone do not distinguish overloads. Omitted slots do not supply argument types for disambiguation.
+
+An expected callable type can select an overloaded function. Otherwise taking an ambiguous overloaded function value is an error.
 
 The availability of declaration defaults through callable values remains open.
 
@@ -904,6 +906,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
+- Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structures.
