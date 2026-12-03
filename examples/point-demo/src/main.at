@@ -59,7 +59,7 @@ samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~I64~@ := samples
 first: I64@ := sample
 metric: geo.Metric := geo.squaredLength
-sample@ = measure(route.legs[0][0], route.legs[0][1], metric)
+sample@ = geo.squaredLength(start)
 for step in steps:
 	geo.translate(&position, step)
 	sample += 1

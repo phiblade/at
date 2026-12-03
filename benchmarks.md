@@ -16,6 +16,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-03 | `ac11076` | point-demo · `74f0855` | 2,238 | 3.97 (3.67–6.32) | 63.26 (59.83–98.63) | 124.71 (118.93–139.41) |
 | 2026-12-03 | `cfa7029` | warlock-at · `1a6e8de` | 25,185 | 31.84 (29.06–39.62) | 608.80 (592.99–756.64) | 1,554.58 (1,483.22–1,643.83) |
 | 2026-12-03 | `ac11076` | warlock-at · `1a6e8de` | 25,185 | 33.71 (29.19–37.07) | 639.65 (602.40–776.20) | 1,608.02 (1,454.51–1,676.87) |
+| 2026-12-03 | `28cea48` | point-demo · `28cea48` | 2,298 | 3.96 (3.61–4.42) | 63.56 (61.03–73.49) | 124.16 (115.18–151.78) |
+| 2026-12-03 | `4b3691f` | point-demo · `28cea48` | 2,298 | 4.02 (3.75–4.97) | 65.10 (60.53–71.70) | 124.43 (117.85–167.37) |
+| 2026-12-03 | `28cea48` | warlock-at · `1a6e8de` | 25,185 | 30.08 (27.98–35.94) | 643.55 (609.09–728.57) | 1,597.10 (1,502.72–1,733.61) |
+| 2026-12-03 | `4b3691f` | warlock-at · `1a6e8de` | 25,185 | 35.22 (31.73–49.65) | 648.82 (599.31–768.63) | 1,605.49 (1,520.47–1,854.93) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -26,6 +30,8 @@ The reflection comparison keeps both inputs fixed. The Warlock translation units
 ¹ To measure the cost of using reflection, both game builds use the dependency revisions from `5a96f92` (Flecs `084f624`, SDL `f8acd92`) and the same source path. Five individual component writes became two calls with distinct structure shapes. Specialization added 59 generated C lines (0.24%). The table measures compilation. Game frame time was outside this experiment.
 
 For argument-count overloads (`ac11076`), the fixed Warlock workload emitted identical C after normalizing the compiler checkout in line directives. The median new-minus-old difference was +0.22 ms across 40 paired front-end runs in alternating order after two warm-up pairs.
+
+For same-count overloads (`4b3691f`), the baseline and new compiler built the same pinned sources. These workloads measure the cost to existing code. On Warlock, the independent front-end medians differed by 5.14 ms. Alternating the compilers for 40 pairs gave a median paired difference of +0.23 ms. Both emitted byte-identical C for Warlock.
 
 ## What the clock covers
 
