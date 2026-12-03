@@ -18,6 +18,7 @@ static void function_name(FILE *out, const Function *f) {
         return;
     }
     if (f->instance_id) fprintf(out, "at_inst_%zu_", f->instance_id);
+    if (f->typed_overload) fprintf(out, "at_decl%td_", f->name.text - f->file->text);
     if (f->overloaded) fprintf(out, "at_arity%zu_", f->arity);
     if (f->name.kind == '(') {
         fprintf(out, "at_lambda_%zu_%td", f->file->id, f->name.text - f->file->text);

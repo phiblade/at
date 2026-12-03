@@ -18,3 +18,6 @@ function squaredLength(x: I64, y: I64): x * x + y * y
 
 function squaredLength(delta: point.Offset) => I64:
 	squaredLength(..delta)
+
+function squaredLength(p: point.Point) => I64:
+	squaredLength(..p)
