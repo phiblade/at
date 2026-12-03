@@ -506,7 +506,7 @@ structure Point:
 	y: ~F64 = 0.0
 ```
 
-Braces initialize a structure with a type inferred from context or written explicitly as in `Point{...}`. Entries are either all positional or all labeled. Labeled entries use `name = value` and match unique fields by name.
+Nonempty braces with no contextual type infer an anonymous structure from their ordered field labels and types. Braces can also initialize a structure with a type inferred from context or written explicitly as in `Point{...}`. Entries are either all positional or all labeled. Labeled entries use `name = value` and match unique fields by name.
 
 ```text
 a: Point := {3.0, 4.0}
@@ -891,8 +891,8 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - C macros, native bit-fields, and projections of native array fields.
-- Consider a `--reflection` compiler option to emit runtime type and field metadata for tools such as inspectors. Compile-time `nameof` works in both build profiles and emits a string literal.
-- Compile-time `Type` parameters on named functions specialize direct calls. Dependent parameter and return annotations and explicit generic structures are deferred.
+- Reflection is compile-time. `typeof` yields a static type, `nameof` emits a string literal, and `fieldsof` expands a loop over the direct fields of a concrete structure.
+- `Type` and `Structure` parameters on named functions specialize direct calls. Dependent parameter and return annotations and explicit generic structures are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.

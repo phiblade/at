@@ -43,3 +43,19 @@ python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/at" s
 ```
 
 The runner can also time an older compiler when you pass its executable as the first argument. Append a row when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, SDKs, and flags fixed. For point-demo, run the newer compiler from the pinned example checkout. Record changes to those conditions alongside the new rows.
+
+## Compiler changes
+
+The standard compiler check pairs the test suite with a release benchmark. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
+
+```sh
+meson test -C build-bench --benchmark --verbose
+```
+
+For a phase breakdown, build a separate compiler with timing enabled. Each compilation reports elapsed monotonic wall time per phase on standard error. The native backend line includes linking when the normal driver links an executable. The table above measures only object generation for its native columns. A default compiler build compiles out the timing calls.
+
+```sh
+meson setup build-timing --buildtype=release -Dphase_timings=true
+meson compile -C build-timing at
+build-timing/at examples/point-demo/src/main.at -o build-timing/demo
+```

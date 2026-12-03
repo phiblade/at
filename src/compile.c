@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "compile.h"
 #include "program.h"
+#include "timing.h"
 
 #include <inttypes.h>
 #include <setjmp.h>
@@ -9,6 +10,7 @@
 
 enum { MAX_DEPTH = 256 };
 
+static Type structure_parameter_type = {.name = {.text = "Structure", .length = 9}};
 static Type meta_type = {.name = {.text = "Type", .length = 4}};
 /* Resolution context only. A truth test accepts each scalar in its own type. */
 static Type condition_context;
@@ -109,6 +111,7 @@ typedef struct PointerOrigin {
 
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
+    char identifier[32];
     Type type;
     TypeRef ref;
     NamePart name_part;
@@ -126,6 +129,8 @@ typedef union {
     RangeEntry entry;
     Loop loop;
     ForLoop iteration;
+    FieldLoop field_loop;
+    FieldBody field_body;
     Statement statement;
     Function function;
     Member member;
@@ -172,7 +177,9 @@ typedef struct {
     PendingInput *pending_inputs;
     TypeNameLiteral *type_names;
     Member *parsing_types;
-    size_t next_instance_id;
+    const Scope *type_scope;
+    size_t next_instance_id, next_shape_id;
+    Structure *shapes;
     unsigned instance_depth;
     InitDependencies *init;
     UnusedLocal *unused_locals;
@@ -512,6 +519,12 @@ static Expr *lambda_expression(Parser *p, unsigned depth);
 
 static Member *find_member(Member *members, Token name);
 
+static Member *type_parameter(Parser *p, Token name)
+{
+    Member *member = find_member(p->parsing_types, name);
+    return member && member->compile_time ? member : NULL;
+}
+
 static TypeRef qualified_type_name(Parser *p, Token first)
 {
     TypeRef type = {.name = first};
@@ -522,7 +535,7 @@ static TypeRef qualified_type_name(Parser *p, Token first)
         tail = &(*tail)->next;
         type.name = expect(p, TOK_NAME, "expected a type name after '.'");
     }
-    if (!type.qualifiers) type.type_argument = find_member(p->parsing_types, first);
+    if (!type.qualifiers) type.type_argument = type_parameter(p, first);
     return type;
 }
 
@@ -628,13 +641,19 @@ static Expr *primary(Parser *p, unsigned depth)
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
             if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
-            if (token_is(t, "nameof")) return name_of(p, t);
+            if (token_is(t, "typeof")) return memory_expression(p, TYPE_OF, t, depth);
+            if (token_is(t, "fieldsof")) return memory_expression(p, FIELDS_OF, t, depth);
+            if (token_is(t, "nameof")) {
+                Lexer peek = p->lexer;
+                if (next_token(&peek).kind == ')') fail(p, t, "nameof requires a named type");
+                return memory_expression(p, NAME_OF, t, depth);
+            }
             if (token_is(t, "alignof")) return memory_expression(p, ALIGN_OF, t, depth);
             if (token_is(t, "sizeof")) return memory_expression(p, SIZE_OF, t, depth);
         }
         if (next.kind != '{') {
             Expr *ref = node(p, NAME_REF, t);
-            ref->type_argument = find_member(p->parsing_types, t);
+            ref->type_argument = type_parameter(p, t);
             return ref;
         }
         type = qualified_type_name(p, t);
@@ -871,6 +890,7 @@ static TypeRef parse_result_type(Parser *p)
 static Type *builtin_type(Token name)
 {
     if (token_is(name, "Type")) return &meta_type;
+    if (token_is(name, "Structure")) return &structure_parameter_type;
     if (token_is(name, "Void")) return &void_type;
     if (token_is(name, "CBool")) return &bool_type;
     for (size_t i = 0; i < N_COUNT; ++i) {
@@ -1441,6 +1461,14 @@ static Loop *parse_loop(Parser *p, unsigned depth)
             fail(p, p->token, "expected 'from' or 'in' after loop variable");
         }
         expect(p, ':', "expected ':' after for header");
+        Expr *element = iteration->variable.expr;
+        if (element->kind == ITER_ELEMENT && element->operands.left->kind == FIELDS_OF) {
+            if (iteration->value_variable || iteration->variable.type.name.text)
+                fail(p, iteration->variable.name, "fieldsof takes one inferred loop variable");
+            loop->fields = &allocate(p)->field_loop;
+            *loop->fields = (FieldLoop){.first = p->token, .lexer = p->lexer, .indent = indent,
+                                        .type_arguments = p->parsing_types};
+        }
         parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
     } else if (loop->keyword.kind == TOK_WHILE) {
         loop->precondition = parse_context_expression(p, depth, true);
@@ -1737,11 +1765,14 @@ static void parse_parameters(Parser *p, Function *f)
             (*tail)->name = param;
             (*tail)->type = parse_storage_type(p, &(*tail)->writable);
             TypeRef *type = &(*tail)->type;
-            if (!type->qualifiers && token_is(type->name, "Type") && !type->pointers && !type->next) {
-                if (f->name.kind != TOK_NAME || (*tail)->writable)
+            if (!type->qualifiers && (token_is(type->name, "Type") || token_is(type->name, "Structure")) && !type->pointers && !type->next) {
+                if (f->name.kind != TOK_NAME)
+                    fail(p, param, "Type and Structure parameters require a named function");
+                if (token_is(type->name, "Type") && (*tail)->writable)
                     fail(p, param, "Type requires a read-only parameter of a named function");
                 if (!f->generic) f->generic = &allocate(p)->generic;
-                (*tail)->compile_time = true;
+                (*tail)->compile_time = token_is(type->name, "Type");
+                (*tail)->structure_parameter = !(*tail)->compile_time;
             }
             if (p->token.kind == '[')
                 fail(p, p->token, "array parameters are not supported yet");
@@ -2154,7 +2185,7 @@ static Binding find_binding(Parser *p, const Scope *scope, Token name)
         if (!binding.local && is_function_scope(s))
             binding.parameter = find_member(s->function->parameters, name);
         if (binding.local || binding.parameter) {
-            if (s->function != scope->function)
+            if (s->function != scope->function && !(binding.local && binding.local->type_value))
                 fail(p, name, "lambda cannot capture an enclosing local or parameter");
             return binding;
         }
@@ -2189,12 +2220,20 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
 {
     if (!type->name.text)
         return NULL;
+    if (p->type_scope && !type->qualifiers && !type->type_argument) {
+        Binding binding = find_binding(p, p->type_scope, type->name);
+        if (binding.local && binding.local->type_value) {
+            binding.local->used = true;
+            type->type_argument = binding.local->type_value;
+        }
+    }
     if (type->type_argument) {
         type->resolved = type->type_argument->type.resolved;
         if (declared_name) {
             *declared_name = type->type_argument->type.name;
             if (!declared_name->length) fail(p, type->name, "nameof requires a named type argument");
         } else {
+            if (type->resolved == &meta_type) fail(p, type->name, "Type has no runtime layout");
             use_type_layout(p, type->resolved);
         }
         return NULL;
@@ -2203,8 +2242,10 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
     if (!type->qualifiers) {
         type->resolved = builtin_type(type->name);
         if (type->resolved) {
+            if (type->resolved == &structure_parameter_type)
+                fail(p, type->name, "Structure requires a direct function parameter");
             if (!declared_name) {
-                if (type->resolved == &meta_type) fail(p, type->name, "Type is only valid as a compile-time parameter");
+                if (type->resolved == &meta_type) fail(p, type->name, "Type is only valid as a compile-time parameter or local");
                 use_type_layout(p, type->resolved);
             }
             return NULL;
@@ -2326,6 +2367,15 @@ static void function_reference(Parser *p, Expr *expr, Function *f)
 
 static void bind_storage(Expr *expr, Statement *s)
 {
+    if (s->field_alias) {
+        expr->kind = FIELD;
+        expr->operands.field = s->expr->operands.field;
+        expr->operands.left = s->expr->operands.left;
+        expr->writable = s->writable;
+        expr->type = s->type.resolved;
+        s->used = true;
+        return;
+    }
     /* A qualified reference was parsed as FIELD and still holds its base. */
     expr->kind = s->header_value ? HEADER_VALUE : NAME_REF;
     expr->binding = s;
@@ -2344,6 +2394,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
 {
     Binding binding = find_binding(p, scope, expr->token);
     if (binding.local) {
+        if (binding.local->type_value) fail(p, expr->token, "Type cannot be used as a runtime value");
         bind_storage(expr, binding.local);
         return;
     }
@@ -2486,6 +2537,11 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
         if (!file) return NULL;
     } else if (expr->kind == NAME_REF) {
         Binding binding = find_binding(p, scope, expr->token);
+        if (binding.local && binding.local->type_value && cast_type) {
+            binding.local->used = true;
+            *cast_type = binding.local->type_value->type.resolved;
+            return NULL;
+        }
         if (binding.local || binding.parameter) return NULL;
         if (expr->type_argument) {
             if (cast_type) *cast_type = expr->type_argument->type.resolved;
@@ -2520,6 +2576,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
 
 static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access, Token where)
 {
+    if (pointee == &meta_type) fail(p, where, "Type has no runtime layout");
     if (pointee->pointee && pointee->depth >= MAX_DEPTH)
         fail(p, where, "pointer type is too deeply nested");
     if (pointee == &u8_type && access == READ_POINTER)
@@ -2700,6 +2757,7 @@ static void resolve_alias(Parser *p, TypeAlias *root)
 
 static Type *array_type(Parser *p, Type *element, int64_t length, Token where)
 {
+    if (element == &meta_type) fail(p, where, "Type has no runtime layout");
     if (opaque_type(element))
         fail(p, where, "opaque types can only be used through pointers");
     if (element->element && element->depth >= MAX_DEPTH)
@@ -2739,15 +2797,58 @@ static Type *resolve_dimensions(Parser *p, const Scope *scope, Type *element,
     return element;
 }
 
+static void infer_type(Parser *p, Expr *expr);
+
+/* Reflection needs a settled type during body checking. Preserve the caller's
+   source file across inference, which follows edges into other modules. */
+static Type *reflection_type(Parser *p, Expr *expr)
+{
+    SourceFile *file = p->file;
+    if (!expr->type_known) {
+        if (expr->inference) fail(p, expr->token, "recursive reflection requires an explicit result type");
+        infer_type(p, expr);
+    }
+    p->file = file;
+    if (!expr->type)
+        fail(p, expr->token, "reflection needs a known type; annotate the function result");
+    return expr->type;
+}
+
+static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, bool explicit_type);
+
 static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token *spelling)
 {
     if (spelling) *spelling = expr->token;
+    if (expr->kind == TYPE_OF) {
+        bool outer = p->unevaluated;
+        p->unevaluated = true;
+        Expr *operand = expr->memory.operand;
+        if (!expr->memory.object) {
+            Token unused;
+            Type *named = type_value(p, scope, operand, &unused, false);
+            if (named) expr->memory.object = &meta_type;
+            else {
+                resolve(p, scope, operand, NULL);
+                expr->memory.object = reflection_type(p, operand);
+            }
+        }
+        p->unevaluated = outer;
+        Type *type = expr->memory.object;
+        if (spelling) *spelling = type->record && type->record->shape_id ? (Token){.text = ""} : type->name;
+        return type;
+    }
     SourceFile *file = p->file;
     if (expr->kind == NAME_REF) {
         Binding value = find_binding(p, scope, expr->token);
+        if (value.local && value.local->type_value) {
+            value.local->used = true;
+            if (spelling) *spelling = value.local->type_value->type.name;
+            return value.local->type_value->type.resolved;
+        }
         if (value.local || value.parameter) return NULL;
         Type *type = expr->type_argument ? expr->type_argument->type.resolved : builtin_type(expr->token);
-        if (type == &meta_type) fail(p, expr->token, "Type is only valid as a compile-time parameter");
+        if (type == &structure_parameter_type)
+            fail(p, expr->token, "Structure requires a direct function parameter");
         if (type) {
             if (!spelling) use_type_layout(p, type);
             else if (expr->type_argument) *spelling = expr->type_argument->type.name;
@@ -2782,16 +2883,17 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         return expr->pattern.resolved;
     }
     if (expr->kind == INDEX) {
-        ArrayDimension *dims = NULL, **tail = &dims;
         Expr *base = expr;
-        while (base->kind == INDEX) {
-            *tail = &allocate(p)->dimension;
-            (*tail)->length = base->operands.right;
-            tail = &(*tail)->outer;
-            base = base->operands.left;
-        }
+        while (base->kind == INDEX) base = base->operands.left;
         Type *element = memory_operand_type(p, scope, base);
-        return element ? resolve_dimensions(p, scope, element, dims, base->token) : NULL;
+        if (!element) return NULL;
+        ArrayDimension *dims = NULL, **tail = &dims;
+        for (Expr *part = expr; part != base; part = part->operands.left) {
+            *tail = &allocate(p)->dimension;
+            (*tail)->length = part->operands.right;
+            tail = &(*tail)->outer;
+        }
+        return resolve_dimensions(p, scope, element, dims, base->token);
     }
     if (postfix_dereference(expr)) {
         Type *base = memory_operand_type(p, scope, expr->operands.right);
@@ -2805,6 +2907,7 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         Alternative *list = NULL;
         Type *parts[] = {left, right};
         for (size_t i = 0; i < 2; ++i) {
+            if (parts[i] == &meta_type) fail(p, expr->token, "Type has no runtime layout");
             if (opaque_type(parts[i])) fail(p, expr->token, "opaque types can only be used through pointers");
             if (parts[i]->alternatives)
                 for (Alternative *a = parts[i]->alternatives; a; a = a->next)
@@ -2814,6 +2917,27 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
         return variant_type(p, list);
     }
     return named_type_operand(p, scope, expr, NULL);
+}
+
+/* A bare range name in a value context still denotes the iterable table. */
+static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, bool explicit_type)
+{
+    if (expr->kind == NAME_REF || expr->kind == FIELD || expr->kind == TYPE_OF) {
+        Type *type = named_type_operand(p, scope, expr, name);
+        if (type && type->keys && !explicit_type && expr->kind == NAME_REF &&
+            !expr->type_argument && !find_binding(p, scope, expr->token).local)
+            return NULL;
+        return type;
+    }
+    if (!explicit_type) {
+        Expr *base = expr;
+        while (base->kind == INDEX || postfix_dereference(base) ||
+               (base->kind == BITWISE && base->token.kind == '|'))
+            base = base->kind == DEREFERENCE ? base->operands.right : base->operands.left;
+        if (base != expr && !type_value(p, scope, base, name, false)) return NULL;
+    }
+    *name = (Token){.text = ""};
+    return memory_operand_type(p, scope, expr);
 }
 
 /* T@(arg) casts when T names a type. A value such as callback@(arg)
@@ -2936,8 +3060,6 @@ static Expr *next_source(TypeSources *sources)
 
 static Type *evaluate_type(Parser *p, Expr *expr);
 
-static void infer_type(Parser *p, Expr *expr);
-
 /* Retain lexical bindings until an inferred callee or store target supplies its input types. */
 static const Scope *save_scope(Parser *p, const Scope *scope)
 {
@@ -2946,6 +3068,55 @@ static const Scope *save_scope(Parser *p, const Scope *scope)
     if (scope->parent)
         saved->parent = save_scope(p, scope->parent);
     return saved;
+}
+
+static Type *anonymous_structure(Parser *p, const Scope *scope, Expr *value)
+{
+    Expr *first = value->construct.items;
+    bool positional = !first->label.text;
+    for (Expr *item = first; item; item = item->next_argument) {
+        if ((!item->label.text) != positional)
+            fail(p, item->token, "cannot mix positional and labeled structure fields");
+        if (!positional)
+            for (Expr *prev = first; prev != item; prev = prev->next_argument)
+                if (same_name(prev->label, item->label)) fail(p, item->label, "duplicate field initializer");
+        resolve(p, scope, item, NULL);
+        reflection_type(p, item);
+    }
+    for (Structure *s = p->shapes; s; s = s->next) {
+        if (s->positional != positional) continue;
+        Member *m = s->fields;
+        Expr *item = first;
+        while (item && m && item->type == m->type.resolved && (positional || same_name(item->label, m->name))) {
+            item = item->next_argument;
+            m = m->next;
+        }
+        if (!item && !m) return &s->type;
+    }
+    Structure *s = &allocate(p)->structure;
+    s->file = p->file;
+    s->shape_id = ++p->next_shape_id;
+    s->positional = positional;
+    s->type.record = s;
+    s->type.name = value->token; /* Source location. The generated C tag uses shape_id. */
+    s->next = p->shapes;
+    p->shapes = s;
+    size_t index = 0;
+    Member **tail = &s->fields;
+    for (Expr *item = first; item; item = item->next_argument) {
+        Member *m = *tail = &allocate(p)->member;
+        m->name = item->label;
+        if (positional) {
+            Node *slot = allocate(p);
+            int length = snprintf(slot->identifier, sizeof slot->identifier, "_%zu", index++);
+            m->name = (Token){.text = slot->identifier, .length = (size_t)length, .line = item->token.line};
+        }
+        m->type.resolved = item->type;
+        m->type.name = item->token;
+        s->needs_initializer |= needs_initializer(item->type);
+        tail = &m->next;
+    }
+    return &s->type;
 }
 
 static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
@@ -2961,6 +3132,10 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
                 fail(p, expr->token, "name the structure when several variant alternatives are structures");
             expr->type = a->type;
         }
+    }
+    if (!type->name.text && !expr->expected && expr->construct.items) {
+        expr->type = anonymous_structure(p, scope, expr);
+        return;
     }
     if (!expr->type || !expr->type->record)
         fail(p, expr->token, "initializer needs a structure type");
@@ -3049,7 +3224,8 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member 
     }
     for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) {
         if (!param) fail(p, arg->token, "too many arguments");
-        resolve(p, scope, arg, param->type.resolved);
+        if (!param->structure_parameter)
+            resolve(p, scope, arg, param->type.resolved);
         param = param->next;
     }
     if (param) fail(p, call->token, "too few arguments");
@@ -3166,7 +3342,7 @@ static void check_fixed_signature(Parser *p, Function *f, TypeRef *type)
 static void resolve_signature(Parser *p, Function *f)
 {
     for (Member *m = f->parameters; m; m = m->next) {
-        if (m->compile_time) continue;
+        if (m->compile_time || m->structure_parameter) continue;
         check_fixed_signature(p, f, &m->type);
         resolve_storage_type(p, &m->type);
         check_writable_type(p, &m->type, m->writable);
@@ -3195,18 +3371,26 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
     for (Member *m = definition->parameters; m; m = m->next) {
         Expr *arg = *at;
         if (!arg) fail(p, call->token, "too few arguments");
-        if (m->compile_time) {
+        if (m->compile_time || m->structure_parameter) {
             Token spelling = {.text = ""};
-            Type *type = arg->kind == NAME_REF || arg->kind == FIELD
-                ? named_type_operand(p, scope, arg, &spelling)
-                : memory_operand_type(p, scope, arg);
-            if (!type) fail(p, arg->token, "expected a type for this Type argument");
+            Type *type;
+            if (m->structure_parameter) {
+                resolve(p, scope, arg, NULL);
+                type = reflection_type(p, arg);
+                if (!type->record) fail(p, arg->token, "Structure parameter requires a structure value");
+                at = &arg->next_argument;
+            } else {
+                type = type_value(p, scope, arg, &spelling, true);
+                if (!type) fail(p, arg->token, "expected a type for this Type argument");
+                if (!spelling.text) spelling.text = "";
+                *at = arg->next_argument;
+            }
             Member *bound = *tail = &allocate(p)->member;
             bound->name = m->name;
-            bound->compile_time = true;
+            bound->compile_time = m->compile_time;
+            bound->structure_parameter = m->structure_parameter;
             bound->type = (TypeRef){.name = spelling, .resolved = type};
             tail = &bound->next;
-            *at = arg->next_argument;
         } else {
             at = &arg->next_argument;
         }
@@ -3219,6 +3403,17 @@ static void append_instance(SourceFile *file, Function *f)
 {
     *file->function_tail = f;
     file->function_tail = &f->next;
+}
+
+static void finish_lambdas(Parser *p, size_t instance_id)
+{
+    while (p->lambdas) {
+        Function *lambda = p->lambdas;
+        p->lambdas = lambda->next;
+        lambda->next = NULL;
+        lambda->instance_id = instance_id;
+        append_instance(p->file, lambda);
+    }
 }
 
 static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function *definition)
@@ -3236,6 +3431,8 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     if (++p->instance_depth > MAX_DEPTH)
         fail(p, call->token, "Type instantiation is too deeply nested");
     SourceFile *caller = p->file;
+    const Scope *caller_types = p->type_scope;
+    p->type_scope = NULL;
     p->file = definition->file;
     Function *f = &allocate(p)->function;
     f->file = p->file;
@@ -3253,6 +3450,8 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
         if (m->compile_time) continue;
         *param = &allocate(p)->member;
         **param = *m;
+        if (m->structure_parameter)
+            (*param)->type.resolved = find_member(types, m->name)->type.resolved;
         param = &(*param)->next;
     }
     *param = NULL;
@@ -3271,14 +3470,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", false, NULL);
     p->parsing_types = NULL;
     resolve_type_names(p);
-    while (p->lambdas) {
-        Function *lambda = p->lambdas;
-        p->lambdas = lambda->next;
-        lambda->next = NULL;
-        lambda->instance_id = f->instance_id;
-        resolve_signature(p, lambda);
-        append_instance(p->file, lambda);
-    }
+    finish_lambdas(p, f->instance_id);
 
     FailureScope *outer = p->failures;
     InitDependencies *init = p->init;
@@ -3291,6 +3483,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->init = init;
     p->unevaluated = unevaluated;
     p->file = caller;
+    p->type_scope = caller_types;
     --p->instance_depth;
     return f;
 }
@@ -3359,7 +3552,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (!void_body && !body_result(&block->body))
             fail(p, expr->token, "function must end with an expression that produces a value");
         block->expected = void_body ? &void_type : expected;
+        ReturnBlock *outer_block = p->return_block;
+        p->return_block = block;
         resolve_body(p, &block->body, *scope, block->expected, !void_body);
+        p->return_block = outer_block;
         if (block->expected) expr->type = block->expected;
         else expr->type_source = body_result(&block->body);
         break;
@@ -3390,6 +3586,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             fail(p, expr->token, "unknown range member after '$'");
         constant = expr->kind == LITERAL;
         break;
+    case NAME_OF: {
+        Expr *operand = expr->memory.operand;
+        if (operand->kind != NAME_REF && operand->kind != FIELD && operand->kind != TYPE_OF)
+            fail(p, operand->token, "expected ')' after the named type in nameof");
+        Token spelling;
+        if (!named_type_operand(p, scope, operand, &spelling)) fail(p, operand->token, "unknown type");
+        if (!spelling.length) fail(p, operand->token, "nameof requires a named type argument");
+        expr->kind = TEXT_LITERAL;
+        expr->type = &text_type;
+        expr->text.spelling = spelling;
+        expr->text.length = (int64_t)spelling.length + 1;
+    } /* fall through */
     case TEXT_LITERAL:
         if (expected && expected->element) {
             if (expected->element != &u8_type && expected->element != &native_types[N_CHAR].type)
@@ -3410,6 +3618,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case FUNCTION_REF: {
         /* Bind the body at its declaration, before resolving this function value. */
         Function *f = expr->function;
+        resolve_signature(p, f);
         f->unevaluated_lambda = p->unevaluated;
         Scope lambda = {.function = f, .parent = scope};
         InitDependencies *outer = p->init;
@@ -3428,6 +3637,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expr->kind == ALIGN_OF && !object) fail(p, operand->token, "alignof requires a type");
         expr->memory.object = object;
         expr->memory.typed = object != NULL;
+        if (object == &meta_type) fail(p, operand->token, "Type has no runtime layout");
         if (opaque_type(object)) fail(p, operand->token, "expected a complete object type");
         if (!object) {
             if (expr->kind == ALLOCATE && expr->memory.count)
@@ -3461,6 +3671,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve(p, scope, expr->memory.operand, NULL);
         expr->type = &void_type;
         break;
+    case FIELDS_OF:
+        fail(p, expr->token, "fieldsof requires a for loop");
+    case TYPE_OF:
+        fail(p, expr->token, "Type cannot be used as a runtime value");
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
     case TABLE_REF: case NUMERIC_CAST: case POINTER_CAST: case HEADER_VALUE:
@@ -3487,6 +3701,21 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         constant = resolve(p, scope, expr->operands.right, &condition_context);
         break;
     case COMPARE:
+        if (is_equality(expr->token.kind)) {
+            Expr *left = expr->operands.left, *right = expr->operands.right;
+            Token unused;
+            Type *a = type_value(p, scope, left, &unused, false);
+            if (a) {
+                Type *b = type_value(p, scope, right, &unused, true);
+                if (!b) fail(p, right->token, "Type equality requires two type operands");
+                expr->kind = LITERAL;
+                expr->type = &bool_type;
+                expr->value = (a == b) == (expr->token.kind == TOK_EQ);
+                constant = true;
+                break;
+            }
+        }
+        /* fall through */
     case BITWISE:
     case ARITHMETIC: {
         Expr *left_operand = expr->operands.left, *right_operand = expr->operands.right;
@@ -3713,7 +3942,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *result;
         Member *parameters;
         if (f) {
-            if (f->generic) f = specialize(p, scope, expr, f);
+            if (f->generic) {
+                p->failures = expr->call.failure_scope;
+                f = specialize(p, scope, expr, f);
+                p->failures = outer;
+            }
             expr->call.target = f;
             parameters = f->parameters;
             result = f->result.resolved;
@@ -4008,6 +4241,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == FIELD) {
         if (!type->record)
             fail(p, expr->token, "field access requires a structure");
+        if (type->record->positional) fail(p, expr->token, "positional structure fields have no labels");
         Member *field = find_member(type->record->fields, expr->token);
         if (!field)
             fail(p, expr->token, "unknown structure field");
@@ -4096,6 +4330,30 @@ static void finish_component(Parser *p, Inference *first, Inference *after)
     }
 }
 
+/* A compile-time operand can need an inferred result before the normal
+   source-order walk reaches its definition. Bind each ordinary body once. */
+static void bind_function_body(Parser *p, Function *f)
+{
+    if (f->body_bound) return;
+    f->body_bound = true;
+    SourceFile *file = p->file;
+    InitDependencies *init = p->init;
+    FailureScope *failures = p->failures;
+    ReturnBlock *returns = p->return_block;
+    bool unevaluated = p->unevaluated;
+    p->unevaluated = false;
+    p->return_block = NULL;
+    p->file = f->file;
+    p->init = p->unit->program.initializers ? &f->init : NULL;
+    p->failures = failure_scope(p, f, NULL);
+    resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
+    p->failures = failures;
+    p->init = init;
+    p->file = file;
+    p->return_block = returns;
+    p->unevaluated = unevaluated;
+}
+
 /* Iterative Tarjan traversal. Acyclic dependencies are evaluated once and only
    a strongly connected group needs iteration. Long forward-call chains use no C stack. */
 static void infer_type(Parser *p, Expr *expr)
@@ -4105,6 +4363,11 @@ static void infer_type(Parser *p, Expr *expr)
     size_t index = 0;
     for (;;) {
         if (expr) {
+            if (expr->kind == CALL && expr->call.target && !expr->call.target->instance_id &&
+                !expr->call.target->result.resolved)
+                bind_function_body(p, expr->call.target);
+            if (!expr->file || (!expr->type_source && expr->kind != RESULT_BLOCK))
+                fail(p, expr->token, "reflection needs a known type; annotate the function result");
             Inference *f = &allocate(p)->inference;
             ++index;
             *f = (Inference){.expr = expr, .sources = type_dependencies(expr), .index = index,
@@ -4169,10 +4432,89 @@ static void warn_unused_local(Parser *p, Statement *binding, const char *message
     p->unused_locals = entry;
 }
 
+/* Each copy has fresh locals, lambdas and inferred types. Reuse the parsed
+   body for the first field, including any returns already linked to its owner. */
+static Body repeat_field_body(Parser *p, FieldLoop *fields)
+{
+    p->token = fields->first;
+    p->lexer = fields->lexer;
+    p->parsing_types = fields->type_arguments;
+    ReturnBlock extra = {0};
+    ReturnBlock *owner = p->return_block;
+    p->return_block = owner ? &extra : NULL;
+    Body body = {0};
+    parse_suite(p, &body, fields->indent, 1, "expected an indented for body");
+    p->return_block = owner;
+    p->parsing_types = NULL;
+    while (extra.sites) {
+        Expr *site = extra.sites;
+        extra.sites = site->returned.next;
+        site->returned.target = owner;
+        site->returned.next = owner->sites;
+        owner->sites = site;
+    }
+    if (p->lambdas) finish_lambdas(p, ++p->next_instance_id);
+    return body;
+}
+
+static void resolve_field_loop(Parser *p, const Scope *scope, Loop *loop)
+{
+    FieldLoop *fields = loop->fields;
+    Statement *iterator = &loop->iteration->variable;
+    Expr *source = iterator->expr->operands.left->memory.operand;
+    resolve(p, scope, source, NULL);
+    Type *type = reflection_type(p, source);
+    if (!type->record) fail(p, source->token, "fieldsof requires a structure value");
+
+    Statement *storage = append_statement(p, &fields->storage);
+    storage->name = iterator->name;
+    storage->local_id = ++p->next_local_id;
+    storage->type = (TypeRef){.name = source->token, .resolved = type};
+    storage->expr = source;
+    Expr *base = node(p, NAME_REF, storage->name);
+    Expr *root = storage_base(source);
+    if (root->kind == NAME_REF || root->kind == DEREFERENCE || root->kind == INDEX) {
+        Expr *address = node(p, ADDRESS_OF, source->token);
+        address->operands.right = source;
+        address->type = pointer_type(p, type, source->writable ? WRITE_POINTER : READ_POINTER, source->token);
+        storage->type.resolved = address->type;
+        storage->expr = address;
+        bind_storage(base, storage);
+        Expr *load = node(p, DEREFERENCE, source->token);
+        load->operands.right = base;
+        load->type = type;
+        base = load;
+    } else {
+        bind_storage(base, storage);
+    }
+    FieldBody **tail = &fields->bodies;
+    for (Member *m = type->record->fields; m; m = m->next) {
+        Statement *alias = &allocate(p)->statement;
+        alias->name = iterator->name;
+        alias->local_id = ++p->next_local_id;
+        alias->type = (TypeRef){.name = iterator->name, .resolved = field_type(p, type->record, m)};
+        alias->writable = source->writable && m->writable;
+        alias->field_alias = true;
+        alias->expr = node(p, FIELD, iterator->name);
+        alias->expr->operands.field = m;
+        alias->expr->operands.left = base;
+        alias->expr->type = alias->type.resolved;
+        FieldBody *copy = *tail = &allocate(p)->field_body;
+        copy->body = m == type->record->fields ? loop->body : repeat_field_body(p, fields);
+        Scope nested = {.parent = scope, .function = scope->function, .locals = alias};
+        resolve_body(p, &copy->body, nested, NULL, false);
+        tail = &copy->next;
+    }
+}
+
 static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
 {
     Scope nested = {.parent = scope, .function = scope->function};
     ForLoop *iteration = loop->iteration;
+    if (loop->fields) {
+        resolve_field_loop(p, scope, loop);
+        return;
+    }
     if (iteration) {
         if (iteration->stop)
             resolve_range(p, scope, iteration);
@@ -4209,6 +4551,8 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result)
 {
+    const Scope *outer_types = p->type_scope;
+    p->type_scope = &scope;
     Expr *result = body_result(body);
     bool runtime_result = false;
     for (Statement *s = body->first; s; s = s->next) {
@@ -4224,6 +4568,22 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                                                find_member(scope.function->type_arguments, s->name))))
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
+        }
+        if (s->name.text && !s->init.order && !s->dimensions && !s->type.qualifiers &&
+            !s->type.pointers && !s->type.next && (!s->type.name.text || token_is(s->type.name, "Type"))) {
+            Expr *operand = s->expr;
+            bool explicit_type = s->type.name.text != NULL;
+            Token spelling = {.text = ""};
+            Type *type = type_value(p, &scope, operand, &spelling, explicit_type);
+            if (type) {
+                if (s->writable) fail(p, s->name, "Type bindings are read-only");
+                s->type_value = &allocate(p)->member;
+                s->type_value->type = (TypeRef){.name = spelling, .resolved = type};
+                s->previous_binding = scope.locals;
+                scope.locals = s;
+                continue;
+            }
+            if (explicit_type) fail(p, operand->token, "expected a compile-time type for Type binding");
         }
         if (!s->init.order)
             resolve_storage_type(p, &s->type);
@@ -4265,6 +4625,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     for (Statement *s = body->first; s; s = s->next)
         if (s->name.text && !s->init.order)
             warn_unused_local(p, s, "unused local");
+    p->type_scope = outer_types;
     return runtime_result;
 }
 
@@ -4561,7 +4922,7 @@ static void check_spread(Parser *p, Expr *call)
         arg->writable = source->writable && field->writable;
         arg->expected = param->type.resolved;
         check_value_type(p, arg, arg->expected);
-        arg->token = field->name;
+        arg->operands.field = field;
         tail = &arg->next_argument;
         param = param->next;
     }
@@ -5028,6 +5389,9 @@ static void settle_callbacks(Parser *p, FailureSite *deferred)
         work = work->next;
         mark_waiting_call(p, &work, expr);
     }
+    for (Structure *s = p->shapes; s; s = s->next)
+        for (Member *m = s->fields; m; m = m->next)
+            m->type.resolved = settle_type(p, m->type.resolved, m->type.name);
     for (SourceFile *file = p->unit->program.files; file; file = file->next) {
         p->file = file;
         for (Expr *e = file->checks; e; e = e->next_check) {
@@ -5165,6 +5529,7 @@ static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
     Program *program = &p->unit->program;
+    AT_TIMER(timer);
     bool has_initializers = false;
     /* Parsing an import appends a previously unseen file to this work list. */
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -5175,6 +5540,7 @@ static bool check_files(Parser *p) {
         if (file->package) bind_package_dependencies(p);
         if (file->bindings.first) has_initializers = true;
     }
+    AT_PHASE(timer, "parse and load imports");
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (TypeAlias *a = file->aliases; a; a = a->next)
@@ -5210,10 +5576,10 @@ static bool check_files(Parser *p) {
                     check_writable_type(p, &m->type, m->writable);
             }
         }
-        for (Function *f = file->functions; f; f = f->next) {
-            resolve_signature(p, f);
-        }
+        for (Function *f = file->functions; f; f = f->next)
+            if (f->name.kind == TOK_NAME) resolve_signature(p, f);
     }
+    AT_PHASE(timer, "resolve imports and declarations");
     if (has_initializers) order_initializers(p);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         p->file = file;
@@ -5224,6 +5590,7 @@ static bool check_files(Parser *p) {
     for (SourceFile *file = program->files; file; file = file->next)
         for (Structure *s = file->structures; s; s = s->next)
             tail = resolve_layout(p, &s->type, s->type.name, tail);
+    AT_PHASE(timer, "module initializers and declared layouts");
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         for (Structure *s = file->structures; s; s = s->next)
@@ -5237,12 +5604,8 @@ static bool check_files(Parser *p) {
                 check_c_callbacks(p, m->type.resolved, m->type.name);
         }
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
-            if (!is_external(f) && !f->generic && !f->instance_id) {
-                p->init = has_initializers ? &f->init : NULL;
-                p->failures = failure_scope(p, f, NULL);
-                resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
-                p->failures = NULL;
-            }
+            if (!is_external(f) && !f->generic && !f->instance_id)
+                bind_function_body(p, f);
         p->init = NULL;
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
@@ -5267,8 +5630,10 @@ static bool check_files(Parser *p) {
             resolve(p, input->scope, e->operands.right, assignment_context(p, e));
         }
     }
+    AT_PHASE(timer, "resolve bodies and specialize");
     p->unevaluated = false;
     infer_contracts(p);
+    AT_PHASE(timer, "infer exception contracts");
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)
             source_warning(entry->file->path, entry->binding->name, entry->message);
@@ -5456,6 +5821,7 @@ static bool check_files(Parser *p) {
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
     }
+    AT_PHASE(timer, "check types, calls and escapes");
     check_initializers(p);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         p->file = file;
@@ -5468,11 +5834,14 @@ static bool check_files(Parser *p) {
     remove_pending_types(&program->callables);
     remove_pending_types(&program->arrays);
     remove_pending_types(&program->variants);
+    for (Structure *s = p->shapes; s; s = s->next)
+        tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (Type *v = program->variants; v; v = v->next)
         tail = resolve_layout(p, v, v->name, tail);
     for (Type *t = program->arrays; t; t = t->next)
         if (!unsized_array(t))
             tail = resolve_layout(p, t, t->name, tail);
+    AT_PHASE(timer, "finalize layouts and initialization");
     return true;
 }
 
@@ -5482,11 +5851,13 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
         perror("at: allocating compilation");
         return NULL;
     }
+    AT_TIMER(timer);
     unit->program.exception_slots = exception_slots;
     char *path = strdup(entry_path);
     if (!path) {
         perror("at: allocating entry path");
     } else if (load_source(&unit->program, path, NULL, package)) {
+        AT_PHASE(timer, "read entry source");
         Parser p = {.unit = unit, .import_dirs = import_dirs, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;

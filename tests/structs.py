@@ -227,7 +227,7 @@ with TemporaryDirectory() as temp:
         ("structure Size: a: I64", "structure name already in use"),
         ("structure A: x: Missing", "unknown type"),
         ("structure A: x: I64 = 42", "declared field defaults"),
-        ("s := {6, 7}", "initializer needs a structure type"),
+        ("s := {}", "initializer needs a structure type"),
         ("s := Size{1}", "too few structure initializers"),
         ("s := Size{1, 2, 3}", "too many structure initializers"),
         ("s := Size{width = 6, 7}", "cannot mix"),

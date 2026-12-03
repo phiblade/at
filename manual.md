@@ -200,6 +200,25 @@ At checks the specialized body with the caller’s concrete type. The generated 
 
 Use direct calls for these functions. `Type` parameters have no runtime storage or C ABI. Ordinary parameter types and explicit return types are fixed in the declaration.
 
+### Inspect values and structure fields
+
+`typeof(expression)` yields the static type. At checks the expression without executing it. A read-only local can hold the result, as in `T := typeof(point)` or `T: Type := Point`. Use the local in a type annotation, pass it to a type parameter, or compare types with `==` and `!=`. A type alias compares equal to its underlying type. Passing the alias by name preserves its spelling for `nameof`. Taking the type of a value gives its resolved type.
+
+```text
+function fieldBytes(values: Structure) => I64:
+    total: ~I64 := 0
+    for value in fieldsof(values):
+        total += sizeof(typeof(value))
+    total
+
+sample := {distance = I64(12), tag = U8(3)}
+fieldBytes(sample)  # 9, excluding structure padding
+```
+
+A nonempty brace literal with no expected type infers each field using the same rules as a local binding. Use either labels or positional values. Identical ordered labels and types share a shape. A named structure keeps its own type, even with identical fields. An empty literal `{}` needs a contextual type.
+
+A named function with a `Structure` parameter accepts either kind and specializes once per concrete structure type. The C function receives the ordinary structure value. A `fieldsof` loop evaluates its source once and expands its body once per direct field, in declaration order. Each iteration refers to the field's storage with its own type and write permissions. Nested structures are single fields. A temporary source lives through the loop.
+
 ## Pass a function
 
 A callable type lists its positional parameter types, followed by `=>` and its result type. A named function supplies its address when used as a value.
