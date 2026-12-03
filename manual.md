@@ -104,7 +104,16 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 An explicit `=> Void` runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
+File-scope functions take positional arguments. Functions in the same module can share a name when they take different numbers of arguments. Write `=> Type` before the body’s colon to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
+
+```text
+function squaredLength(x: I64, y: I64) => I64: x * x + y * y
+function squaredLength(delta: Offset) => I64: squaredLength(..delta)
+```
+
+A call selects the declaration by argument count, then checks its parameter types and exception contract. A `Type` argument counts as one. Spreading `..delta` supplies one argument per direct field. Importing a function name brings in its entire overload set. To take an overloaded function as a value, supply a callable type, as in `metric: Metric := squaredLength`. The parameter count in `Metric` selects the declaration.
+
+Parameter types, result types, and `throws` clauses cannot distinguish declarations with equal counts. One overload may bind an external C function. Its At-bodied siblings use separate internal names in the generated C.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 

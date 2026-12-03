@@ -1759,6 +1759,7 @@ static void parse_parameters(Parser *p, Function *f)
     if (!accept(p, ')')) {
         do {
             Token param = expect(p, TOK_NAME, "expected a parameter name");
+            ++f->arity;
             if (find_member(f->parameters, param))
                 fail(p, param, "duplicate parameter name");
             expect(p, ':', "expected ':' after parameter name");
@@ -1828,8 +1829,6 @@ static FailureSpec *parse_throws(Parser *p)
 static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a function name");
-    if (find_function(p->file, name))
-        fail(p, name, "duplicate function name");
     if (find_import(p->file, name))
         fail(p, name, "function name conflicts with an import");
     if (find_structure(p->file, name))
@@ -1875,6 +1874,25 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     }
     f->infers_failures = !f->explicit_throws && p->failure_sites != sites;
     return f;
+}
+
+static void register_overload(Parser *p, Function *f)
+{
+    Function *first = find_function(p->file, f->name);
+    if (!first) return;
+    for (Function *other = first; other; other = other->next_overload) {
+        if (f->arity == other->arity) {
+            char message[128];
+            snprintf(message, sizeof message, "duplicate function name with %zu parameter%s",
+                     f->arity, f->arity == 1 ? "" : "s");
+            fail(p, f->name, message);
+        }
+        if (is_external(f) && is_external(other))
+            fail(p, f->name, "only one overload can declare the external C symbol");
+    }
+    f->next_overload = first->next_overload;
+    first->next_overload = f;
+    first->overloaded = f->overloaded = true;
 }
 
 static char *import_path(Parser *p, const char *root, size_t dir, Token first, Token last, const char *suffix) {
@@ -2133,7 +2151,9 @@ static void parse_file(Parser *p)
             range_definition(p, top_indent);
             line_start = true;
         } else if (p->token.kind == TOK_FUNCTION) {
-            *tail = function_definition(p, top_indent);
+            Function *f = function_definition(p, top_indent);
+            register_overload(p, f);
+            *tail = f;
             tail = &(*tail)->next;
             line_start = end_statement(p);
         } else if (p->token.kind == TOK_STRUCTURE) {
@@ -2354,8 +2374,31 @@ static Type *function_type(Parser *p, Function *f, Type *result)
     return callable_type(p, f->parameters, result, f->errors, pending ? f : NULL);
 }
 
+static size_t member_count(const Member *member)
+{
+    size_t count = 0;
+    for (; member; member = member->next) ++count;
+    return count;
+}
+
+static Function *select_arity(Parser *p, Function *first, size_t arity, Token where)
+{
+    for (Function *f = first; f; f = f->next_overload)
+        if (f->arity == arity) return f;
+    char message[192];
+    snprintf(message, sizeof message, "no overload of '%.*s' accepts %zu argument%s",
+             (int)(first->name.length < 100 ? first->name.length : 100), first->name.text,
+             arity, arity == 1 ? "" : "s");
+    fail(p, where, message);
+}
+
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
+    if (f->overloaded) {
+        if (!expr->expected || !expr->expected->call_result)
+            fail(p, expr->token, "overloaded function value requires an expected callable type");
+        f = select_arity(p, f, member_count(expr->expected->parameters), expr->token);
+    }
     if (f->generic) fail(p, expr->token, "a function with Type parameters requires a direct call");
     if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
@@ -3217,10 +3260,34 @@ static Type *checked_callable(Parser *p, const Expr *callee)
     fail(p, callee->token, "call requires a function value");
 }
 
+/* The expanded count selects an overload before its result and failure
+   contract are known. Keep the checked source for ordinary spread lowering. */
+static Member *spread_fields(Parser *p, const Scope *scope, Expr *call)
+{
+    Expr *source = call->call.arguments;
+    if (!call->call.spread_source) {
+        resolve(p, scope, source, NULL);
+        call->call.spread_source = source;
+    }
+    Type *type = reflection_type(p, source);
+    if (!type->record) fail(p, call->call.spread, "argument spread requires a structure");
+    return type->record->fields;
+}
+
+static Function *call_overload(Parser *p, const Scope *scope, Expr *call, Function *first)
+{
+    size_t count = 0;
+    if (call->call.spread.kind)
+        count = member_count(spread_fields(p, scope, call));
+    else
+        for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) ++count;
+    return select_arity(p, first, count, call->call.callee->token);
+}
+
 static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member *param)
 {
     if (call->call.spread.kind) {
-        resolve(p, scope, call->call.arguments, NULL);
+        if (!call->call.spread_source) resolve(p, scope, call->call.arguments, NULL);
         return;
     }
     for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) {
@@ -3365,26 +3432,29 @@ static void resolve_signature(Parser *p, Function *f)
 /* Keep type operands out of the runtime argument list, preserving value argument order. */
 static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call, Function *definition)
 {
-    if (call->call.spread.kind)
-        fail(p, call->call.spread, "a structure cannot supply compile-time Type arguments");
+    bool spread = call->call.spread.kind != 0;
+    Member *field = spread ? spread_fields(p, scope, call) : NULL;
     Member *types = NULL, **tail = &types;
     Expr **at = &call->call.arguments;
     for (Member *m = definition->parameters; m; m = m->next) {
         Expr *arg = *at;
-        if (!arg) fail(p, call->token, "too few arguments");
+        if (spread ? !field : !arg) fail(p, call->token, "too few arguments");
         if (m->compile_time || m->structure_parameter) {
             Token spelling = {.text = ""};
             Type *type;
-            if (m->structure_parameter) {
-                resolve(p, scope, arg, NULL);
-                type = reflection_type(p, arg);
-                if (!type->record) fail(p, arg->token, "Structure parameter requires a structure value");
-                at = &arg->next_argument;
-            } else {
+            if (m->compile_time) {
+                if (spread) fail(p, call->call.spread, "a structure cannot supply compile-time Type arguments");
                 type = type_value(p, scope, arg, &spelling, true);
                 if (!type) fail(p, arg->token, "expected a type for this Type argument");
                 if (!spelling.text) spelling.text = "";
-                *at = arg->next_argument;
+            } else {
+                if (spread) {
+                    type = field_type(p, arg->type->record, field);
+                } else {
+                    resolve(p, scope, arg, NULL);
+                    type = reflection_type(p, arg);
+                }
+                if (!type->record) fail(p, arg->token, "Structure parameter requires a structure value");
             }
             Member *bound = *tail = &allocate(p)->member;
             bound->name = m->name;
@@ -3392,11 +3462,13 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
             bound->structure_parameter = m->structure_parameter;
             bound->type = (TypeRef){.name = spelling, .resolved = type};
             tail = &bound->next;
-        } else {
-            at = &arg->next_argument;
         }
+        if (spread) field = field->next;
+        else if (m->compile_time) *at = arg->next_argument;
+        else at = &arg->next_argument;
     }
-    if (*at) fail(p, (*at)->token, "too many arguments");
+    if (spread ? field != NULL : *at != NULL)
+        fail(p, spread ? call->call.spread : (*at)->token, "too many arguments");
     return types;
 }
 
@@ -3953,11 +4025,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *result;
         Member *parameters;
         if (f) {
-            if (f->generic) {
-                p->failures = expr->call.failure_scope;
-                f = specialize(p, scope, expr, f);
-                p->failures = outer;
-            }
+            p->failures = expr->call.failure_scope;
+            if (f->overloaded) f = call_overload(p, scope, expr, f);
+            if (f->generic) f = specialize(p, scope, expr, f);
+            p->failures = outer;
             expr->call.target = f;
             parameters = f->parameters;
             result = f->result.resolved;

@@ -488,11 +488,9 @@ Default expressions:
 - Follow ordinary lifetime rules.
 - May call functions and have side effects.
 
-Multiple `function` declarations can overload a name with distinct parameter signatures. Exact matches are preferred. A candidate wins if its conversions are at least as good for every supplied argument and better for at least one against each other viable candidate. Conversion ranking and its interaction with specialization remain open.
+Multiple `function` declarations in one module can share a name when their parameter counts differ. A call selects by its source argument count, including compile-time type arguments. A structure spread contributes its direct field count. The selected declaration supplies parameter types, the result, and the failure contract.
 
-Return types alone do not distinguish overloads. Omitted slots do not supply argument types for disambiguation.
-
-An expected callable type can select an overloaded function. Otherwise taking an ambiguous overloaded function value is an error.
+An expected callable type selects an overloaded function by its parameter count. Taking an overloaded function value without a callable context is an error. Same-count overloads and default arguments are outside the current implementation.
 
 The availability of declaration defaults through callable values remains open.
 
@@ -906,7 +904,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
 - Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
-- Numeric conversion ranking, specialization, qualifier conversions, and overload ambiguity need one precise algorithm.
+- Revisit same-count overloads when a concrete use case needs them.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structures.
