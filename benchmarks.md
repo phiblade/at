@@ -24,6 +24,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-03 | `51fe113` | point-demo · `51fe113` | 2,280 | 4.35 (3.80–4.96) | 69.95 (63.01–100.27) | 138.52 (126.58–208.05) |
 | 2026-12-03 | `c8a8ac2` | warlock-at · `1a6e8de` | 25,185 | 32.13 (29.25–36.89) | 644.17 (597.14–725.84) | 1,571.62 (1,517.97–1,685.36) |
 | 2026-12-03 | `51fe113` | warlock-at · `1a6e8de`, migrated declarations | 25,185 | 36.02 (30.32–58.75) | 678.17 (620.63–748.88) | 1,608.64 (1,523.08–1,770.05) |
+| 2026-12-03 | `d6a67b5` | point-demo · `d6a67b5` | 2,280 | 3.97 (3.70–4.40) | 64.33 (60.27–73.39) | 126.72 (121.94–170.46) |
+| 2026-12-03 | `90dda5d` | point-demo · `d6a67b5` | 2,280 | 3.96 (3.74–7.33) | 63.64 (60.05–88.74) | 125.00 (120.24–168.64) |
+| 2026-12-03 | `d6a67b5` | warlock-at · `bf4a469` | 25,244 | 31.11 (27.71–44.84) | 648.52 (594.35–787.17) | 1,633.73 (1,560.19–1,740.84) |
+| 2026-12-03 | `90dda5d` | warlock-at · `bf4a469` | 25,244 | 30.87 (29.30–34.92) | 644.70 (594.27–731.44) | 1,592.91 (1,485.99–1,720.43) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -38,6 +42,8 @@ For argument-count overloads (`ac11076`), the fixed Warlock workload emitted ide
 For same-count overloads (`4b3691f`), the baseline and new compiler built the same pinned sources. These workloads measure the cost to existing code. On Warlock, the independent front-end medians differed by 5.14 ms. Alternating the compilers for 40 pairs gave a median paired difference of +0.23 ms. Both emitted byte-identical C for Warlock.
 
 For unified declarations (`51fe113`), the baseline is the compiler immediately after reverting both overload changes. The Warlock comparison uses the same game revision and dependency lock in both runs. The new compiler reads copies of the game and bindings with the declaration spellings updated. After normalizing checkout paths, the generated C differs only in the wording of the enum bounds diagnostic. In 40 paired Warlock runs with alternating order, the median front-end difference was +0.20 ms.
+
+For inline single-case handlers (`90dda5d`), both compilers read the same point demo and Warlock sources. The Warlock front-end median went from 31.11 ms to 30.87 ms across the two samples. Both produced 25,244 lines of C.
 
 ## What the clock covers
 
