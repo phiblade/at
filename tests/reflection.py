@@ -33,6 +33,8 @@ with TemporaryDirectory() as directory:
             @n += 1
             {@n, @n + 1}
         function fallible() => I64: throw Fault{1}
+        function attempt() => I64: fallible()?
+        function retry() => I64: fallible()?
         function forward(): bytes(make())
         function make(): {x = 1, y = U8(2)}
         function run() => I64:
@@ -52,6 +54,7 @@ with TemporaryDirectory() as directory:
             a := {x = I64(3), y = U8(4)}
             b := {x = I64(7), y = U8(8)}
             unless typeof(T) == Type and typeof(typeof(n)) == Type: return 7
+            unless typeof(attempt) == typeof(retry): return 9
             names({p, n})
             unless a.x + b.x == 10 and bytes(a) == 9 and bytes(b) == 9: return 4
             unless forward() == 9 and bytes(p) == 16: return 5

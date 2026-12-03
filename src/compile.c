@@ -180,6 +180,7 @@ typedef struct {
     const Scope *type_scope;
     size_t next_instance_id, next_shape_id;
     Structure *shapes;
+    Expr *type_comparisons;
     unsigned instance_depth;
     InitDependencies *init;
     UnusedLocal *unused_locals;
@@ -3671,6 +3672,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve(p, scope, expr->memory.operand, NULL);
         expr->type = &void_type;
         break;
+    case TYPE_EQUALITY:
+        abort(); /* Created during resolution and folded after contract inference. */
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
     case TYPE_OF:
@@ -3708,8 +3711,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             if (a) {
                 Type *b = type_value(p, scope, right, &unused, true);
                 if (!b) fail(p, right->token, "Type equality requires two type operands");
-                expr->kind = LITERAL;
                 expr->type = &bool_type;
+                if (a != b && (a->pending_contract || b->pending_contract)) {
+                    expr->kind = TYPE_EQUALITY;
+                    expr->type_equality.left = a;
+                    expr->type_equality.right = b;
+                    expr->type_equality.next = p->type_comparisons;
+                    p->type_comparisons = expr;
+                    break;
+                }
+                expr->kind = LITERAL;
                 expr->value = (a == b) == (expr->token.kind == TOK_EQ);
                 constant = true;
                 break;
@@ -4552,7 +4563,7 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result)
 {
     const Scope *outer_types = p->type_scope;
-    p->type_scope = &scope;
+    p->type_scope = outer_types && (scope.parent || scope.locals) ? &scope : NULL;
     Expr *result = body_result(body);
     bool runtime_result = false;
     for (Statement *s = body->first; s; s = s->next) {
@@ -4577,6 +4588,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             Type *type = type_value(p, &scope, operand, &spelling, explicit_type);
             if (type) {
                 if (s->writable) fail(p, s->name, "Type bindings are read-only");
+                p->type_scope = &scope;
                 s->type_value = &allocate(p)->member;
                 s->type_value->type = (TypeRef){.name = spelling, .resolved = type};
                 s->previous_binding = scope.locals;
@@ -5633,6 +5645,16 @@ static bool check_files(Parser *p) {
     AT_PHASE(timer, "resolve bodies and specialize");
     p->unevaluated = false;
     infer_contracts(p);
+    while (p->type_comparisons) {
+        Expr *e = p->type_comparisons;
+        p->type_comparisons = e->type_equality.next;
+        p->file = e->file;
+        Type *a = settle_type(p, e->type_equality.left, e->token);
+        Type *b = settle_type(p, e->type_equality.right, e->token);
+        e->kind = LITERAL;
+        e->value = (a == b) == (e->token.kind == TOK_EQ);
+        e->c_constant = true;
+    }
     AT_PHASE(timer, "infer exception contracts");
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)

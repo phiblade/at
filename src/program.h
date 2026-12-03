@@ -170,7 +170,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, TYPE_EQUALITY, FIELDS_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -221,6 +221,7 @@ typedef struct Expr {
         TypeRef pattern;
         struct { struct Expr *payload; struct FailureScope *scope; } raised;
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
+        struct { Type *left, *right; struct Expr *next; } type_equality;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct { Token spelling; int64_t length; } text;

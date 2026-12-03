@@ -303,7 +303,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
+    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case TYPE_EQUALITY: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
