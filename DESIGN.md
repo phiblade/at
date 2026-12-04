@@ -922,6 +922,8 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
 - Consider C++-style closures. A directly called local helper could receive its captures as hidden arguments. For a callback that outlives its defining call, use a retained Flecs observer as the test case. Which values are copied or borrowed, who owns their storage, and how would the binding pass that state through the C callback's context pointer? Ordinary noncapturing lambdas already fit a C function pointer.
 - Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
+- Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.
+- Discuss whether `pat` should alphabetize imports by default and offer an opt-out. Independent imports currently initialize in written order. For example, moving a module that reads a registry before one that registers its entries changes startup behavior. Decide which imports a formatter can safely move.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
 - Consider `elif condition:` for successive branches aligned with a block `if`.
