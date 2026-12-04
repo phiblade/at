@@ -205,7 +205,7 @@ with TemporaryDirectory() as tmp:
         type Combine = (I64, I64): Pair throws Empty
         struct Empty: count: I64
         struct Pair: x: I64; y: I64
-        combine := (x: I64, y: I64): Pair =>
+        combine := (x: I64, y: I64): Pair throws Empty =>
             if x == 0: throw Empty{y}
             {x, y}
         apply := (f: Combine, pair: Pair) =>

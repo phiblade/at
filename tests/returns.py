@@ -76,7 +76,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct E: n: I64
-        bad := (): Void => throw E{1}
+        bad := (): Void throws E => throw E{1}
         f := (): Void =>
             match 1:
                 _: (): Void => return
@@ -88,10 +88,10 @@ with TemporaryDirectory() as temp:
     # A protected call starts its cleanup scope before evaluating its arguments.
     check("""
         struct E: n: I64
-        may := (n: I64): I64 =>
+        may := (n: I64): I64 throws E =>
             if n == 0: throw E{n}
             n
-        f := (p: ~I64@): I64 =>
+        f := (p: ~I64@): I64 throws E =>
             may(if p@: return p@
             else: 1) ?:
                 *: p@ += 10
@@ -115,7 +115,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct E: n: I64
-        fail := (n: I64): I64 => throw E{n}
+        fail := (n: I64): I64 throws E => throw E{n}
         inner := (p: ~I64@): I64 =>
             fail(20) ?:
                 E: return p@ * 2
@@ -132,7 +132,7 @@ with TemporaryDirectory() as temp:
     # An inline handler lambda exits just its arm. The calling function continues.
     check("""
         struct E: n: I64
-        fail := (): I64 => throw E{40}
+        fail := (): I64 throws E => throw E{40}
         f := (): I64 =>
             value := fail() ?:
                 E: (e: E): I64 => return e.n
@@ -141,8 +141,8 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct E: n: I64
-        fail := (n: I64): I64 => throw E{n}
-        f := (): I64 =>
+        fail := (n: I64): I64 throws E => throw E{n}
+        f := (): I64 throws E =>
             match 0:
                 _: return 4
                 *: fail(42)?
@@ -152,8 +152,8 @@ with TemporaryDirectory() as temp:
     # exception keeps priority and can be recovered outside the cleanup.
     check("""
         struct E: n: I64
-        fail := (): I64 => throw E{22}
-        f := (): I64 =>
+        fail := (): I64 throws E => throw E{22}
+        f := (): I64 throws E =>
             fail() ?:
                 *: return 0
         g := (): I64 =>

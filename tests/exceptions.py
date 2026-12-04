@@ -32,11 +32,11 @@ with TemporaryDirectory() as temp:
         read := (x: I64): I64 throws InvalidPort =>
             if x > 65535: throw InvalidPort{x}
             x
-        relay := (x: I64) => read(x)?
+        relay := (x: I64) throws InvalidPort => read(x)?
     """))
     build("""
         import ports
-        readAgain := (x: I64) => ports.relay(x)?
+        readAgain := (x: I64) throws ports.InvalidPort => ports.relay(x)?
         recovered := (x: I64) =>
             readAgain(x) ?:
                 ports.InvalidPort: (e) => e.value
@@ -95,7 +95,7 @@ with TemporaryDirectory() as temp:
         type Reader = (I64): I64 throws Broken!, Issue
         struct Source: read: Reader
         select := (flag: Bool) => relay if flag else read
-        use := (s: Source, n: I64) => s.read(n)!
+        use := (s: Source, n: I64) throws Broken!, Issue => s.read(n)!
         r: Reader := select(false)
         s := Source{r}
         a := use(s, 0) !:
@@ -109,7 +109,7 @@ with TemporaryDirectory() as temp:
         import ports
         type Failure = ports.InvalidPort
         type Reader = (I64): I64 throws Failure
-        readWith := (f: Reader, n: I64) => f(n)?
+        readWith := (f: Reader, n: I64) throws ports.InvalidPort => f(n)?
         next: Reader := ports.relay
         n := readWith(next, 70000) ?:
             Failure: (e: Failure) => e.value - 69960
@@ -122,14 +122,14 @@ with TemporaryDirectory() as temp:
     build("""
         struct Fault: code: I64
         type Task = (~I64@, Bool): Void throws Fault
-        step := (count: ~I64@, fail: Bool): Void =>
+        step := (count: ~I64@, fail: Bool): Void throws Fault =>
             if fail: throw Fault{40}
             @count += 1
         relay := (f: Task, count: ~I64@, fail: Bool): Void throws Fault =>
             f(count, fail) ?:
                 *: @count += 1
-        perform := (): I64 =>
-            task: Task := (count: ~I64@, bad: Bool): Void => step(count, bad)?
+        perform := (): I64 throws Fault =>
+            task: Task := (count: ~I64@, bad: Bool): Void throws Fault => step(count, bad)?
             n: ~I64 := 0
             relay(task, &n, false)?
             relay(step, &n, true) ?:
@@ -138,22 +138,22 @@ with TemporaryDirectory() as temp:
         perform()?
     """)
     run()
-    void_panic = 'struct Fault: n: I64\nstop := (): Void => panic Fault{1}\n'
+    void_panic = 'struct Fault: n: I64\nstop := (): Void throws Fault! => panic Fault{1}\n'
     build(void_panic + 'stop()!\n0')
     run(1, 'uncaught panic Fault')
     build(void_panic + 'stop()?\n0', error="call that can panic requires '!'")
     build(void_panic + 'v := stop()!\n0', error='does not produce a value')
 
-    # Inferred effects travel through indirect recursion and a forward-returned
+    # Declared effects travel through indirect recursion and a forward-returned
     # lambda. The callee and its arguments are inside the cleanup boundary.
     build("""
         struct Fault: n: I64
         type Reader = (I64): I64 throws Fault
-        repeat := (n: I64): I64 =>
+        repeat := (n: I64): I64 throws Fault =>
             again := repeat
             if n > 0: again(n - 1)?
             else: throw Fault{40}
-        factory := () => (n: I64) => repeat(n)?
+        factory := () => (n: I64) throws Fault => repeat(n)?
         choose := (calls: ~I64@): Reader throws Fault! =>
             @calls += 1
             if @calls > 1: panic Fault{1}
@@ -162,7 +162,7 @@ with TemporaryDirectory() as temp:
         a := choose(&calls)!(2) ?:
             Fault: (e: Fault) => e.n
             *: calls += 1
-        tryAgain := (calls: ~I64@): I64 =>
+        tryAgain := (calls: ~I64@): I64 throws Fault! =>
             choose(calls)!(0) ?:
                 _: 0
                 *: @calls += 1
@@ -189,16 +189,15 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
-    # The negative arm narrows an inferred variant after both functions acquire
-    # their contracts. Only the checked callback can contribute to run's contract.
+    # The negative arm narrows a variant of functions with distinct contracts. Only the checked callback can contribute to run's contract.
     build("""
         struct Fault: n: I64
         type Checked = (I64): I64 throws Fault
         type Panics = (I64): I64 throws Fault!
-        read := (n: I64): I64 =>
+        read := (n: I64): I64 throws Fault =>
             if n == 0: throw Fault{42}
             n
-        risky := (n: I64): I64 =>
+        risky := (n: I64): I64 throws Fault! =>
             if n == 0: panic Fault{1}
             n
         pick := (flag: Bool) => read if flag else risky
@@ -218,14 +217,14 @@ with TemporaryDirectory() as temp:
         struct Fault: n: I64
         struct Broken: n: I64
         type Reader = (I64): I64 throws Fault
-        read := (n: I64): I64 =>
+        read := (n: I64): I64 throws Fault =>
             if n < 0: throw Fault{n}
             n
-        switchOn := (flag: Bool): I64 =>
+        switchOn := (flag: Bool): I64 throws Broken! =>
             if flag: panic Broken{0}
             42
         choose := (flag: Bool) => read if flag else switchOn
-        apply := (flag: Bool): I64 =>
+        apply := (flag: Bool): I64 throws Fault, Broken! =>
             f := choose(flag)
             if f is Reader: f(42)?
             else: f(false)!
@@ -233,7 +232,7 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
-    # A type test can select the callback whose own contract is being inferred.
+    # A type test can select a recursive callback using its declared contract.
     cyclic_test = dedent("""
         struct Fault: n: I64
         type Panics = (I64): I64 throws Fault!
@@ -244,7 +243,7 @@ with TemporaryDirectory() as temp:
             else: f(0)!
         probe(1)?
     """)
-    build(cyclic_test.replace("{contract}", ""), error="recursive callback type test")
+    build(cyclic_test.replace("{contract}", ""), error="exception suffix requires a fallible function")
     build(cyclic_test.replace("{contract}", " throws Fault"))
     run()
 
@@ -267,7 +266,7 @@ with TemporaryDirectory() as temp:
             checked := (n: I64, count: ~I64@): I64 throws Issue =>
                 @count += 100
                 n
-            protected := (count: ~I64@): I64 =>
+            protected := (count: ~I64@): I64 throws Broken! =>
                 checked(read(-1)!, count) ?:
                     LABEL: 0
                     *: @count += 1
@@ -315,7 +314,7 @@ with TemporaryDirectory() as temp:
         struct Secondary: n: I64
         first := (): I64 throws Primary => throw Primary{41}
         cleanup := (): I64 throws Secondary => throw Secondary{2}
-        both := (): I64 =>
+        both := (): I64 throws Primary, Secondary =>
             first() ?:
                 *: cleanup()?
     """)
@@ -368,10 +367,10 @@ with TemporaryDirectory() as temp:
             first(n) !:
                 Fault: (e: Fault) => 20 - e.n
                 Broken: (e: Broken) => 20 - e.n
-        first := (n: I64): I64 =>
+        first := (n: I64): I64 throws Broken!, Fault =>
             if n == 0: throw Fault{0}
             second(n - 1)!
-        second := (n: I64): I64 =>
+        second := (n: I64): I64 throws Broken!, Fault =>
             if n < 0: panic Broken{n}
             first(n)!
     """)
@@ -402,7 +401,7 @@ with TemporaryDirectory() as temp:
         count := (n: I64) =>
             fetch(n) ?:
                 Bad: (e: Bad) => {e.n}
-        fetch := (n: I64): Count =>
+        fetch := (n: I64): Count throws Bad =>
             if n < 0: throw failure(n)
             Count{n}
         failure := (n: I64) => Bad{-n}
@@ -599,9 +598,14 @@ with TemporaryDirectory() as temp:
 
     defs = "struct Bad: n: I64\nbad := (): I64 throws Bad => throw Bad{1}\n"
     for source, diagnostic in [
+        (defs + "caller := () => bad()?", "checked exception 'Bad' must be handled or declared"),
+        (defs + "caller := (): Void => panic Bad{1}", "panic 'Bad' must be handled or declared"),
+        (defs + "make := () => () => bad()?", "checked exception 'Bad' must be handled or declared"),
+        (defs + "loose := (): I64 => bad() ?:\n  _: 1\n  *: bad()?", "checked exception 'Bad'"),
+
         (defs + "f := (): I64 throws Bad, Bad! => 42", "both checked and panic"),
         (defs + "type Alias = Bad\ntype Reader = (): I64 throws Bad!, Alias", "both checked and panic"),
-        (defs + "f := (x: Bool): I64 =>\n    if x: panic Bad{2}\n    bad()?", "both checked and panic"),
+        (defs + "f := (x: Bool): I64 throws Bad! =>\n    if x: panic Bad{2}\n    bad()?", "checked exception 'Bad'"),
         (defs + "f := (): I64 throws Bad => bad() ?: Bad: throw Bad{1}", "wrapper outcome"),
         (defs + "f := (): I64 throws Bad! => bad() ?: _: (e) => panic e", "typed handler"),
         (defs + "f := (): I64 throws Bad! => bad() ?: Bad: (e) => panic e", "wrapper outcome"),
@@ -619,9 +623,9 @@ with TemporaryDirectory() as temp:
         (mixed + "f := (): I64 => panic 5", "structure payload"),
         ("f := (): I64 => 42\nf()!", "requires a fallible function"),
         (defs + "bad()", "requires '?'"),
-        (defs + "forward := () => bad()?\nforward()", "requires '?'"),
-        (defs + "forward := () => bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
-        (defs + "forward := () => throw Bad{2}", "declare a result type"),
+        (defs + "forward := () throws Bad => bad()?\nforward()", "requires '?'"),
+        (defs + "forward := () throws Bad => bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
+        (defs + "forward := () throws Bad => throw Bad{2}", "declare a result type"),
         (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "declare a result type"),
         (defs + "type Plain = (): I64\nf: Plain := bad", "incompatible function signature"),
         (defs + "type Reader = (): I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),

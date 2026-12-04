@@ -45,8 +45,8 @@ with TemporaryDirectory() as temp:
     assert 'unused local' not in diagnostics
     check("""
         struct Missing: n: I64
-        lookup := (): I64 => throw Missing{42}
-        use := (): I64 =>
+        lookup := (): I64 throws Missing => throw Missing{42}
+        use := (): I64 throws Missing =>
             if item := lookup()?: item
             else: 1
         use() ?: Missing: (e: Missing) => e.n
@@ -60,11 +60,11 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Failed: n: I64
-        lookup := (p: I64@, calls: ~I64@): I64@ =>
+        lookup := (p: I64@, calls: ~I64@): I64@ throws Failed =>
             @calls += 1
             if @calls < 0: throw Failed{1}
             p
-        pick := (p: I64@, calls: ~I64@): I64 =>
+        pick := (p: I64@, calls: ~I64@): I64 throws Failed =>
             if binding := lookup(p, calls)?:
                 return @binding
             0
@@ -131,7 +131,7 @@ with TemporaryDirectory() as temp:
         ('f := (x: I64): I64 => match x: _: (): I64 => n: ~I64 := 1; n += 1',
          'assignment cannot supply a function result'),
         ('f := (x: ~I64) => x += 1\nf(1)', 'assignment cannot supply a function result'),
-        ('struct E: n: I64\nfail := (): I64 => throw E{}\nf := (x: ~I64) => fail() ?: E: x = 3',
+        ('struct E: n: I64\nfail := (): I64 throws E => throw E{}\nf := (x: ~I64) => fail() ?: E: x = 3',
          'assignment cannot supply a function result'),
     ]:
         check(source, error=error)

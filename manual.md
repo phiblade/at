@@ -261,7 +261,7 @@ The parameter and result types must match the signature exactly, including point
 
 ## Propagate or handle exceptions and panics
 
-Declare an ordinary structure for the payload. A named function or lambda can list its failures after `throws` or omit the clause and let the compiler infer them. A single-expression body can infer its result with either spelling. Use `?` to propagate a checked exception or `?:` to handle it.
+Declare an ordinary structure for the payload. Named functions and lambdas list every failure that can escape after `throws`. Omitting the clause promises an empty failure set. A single-expression body can infer its result with either spelling. Use `?` to propagate a checked exception or `?:` to handle it.
 
 ```text
 struct InvalidPort: value: I64
@@ -276,13 +276,13 @@ chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
 	8080 if err.value > 65535 else 80
 ```
 
-`readPort` declares `InvalidPort` and infers `I64` from the call to `port`. Handling a failure removes it from the inferred contract. Cleanup can contribute additional failures. Writing an explicit clause makes the compiler report any escaping failure outside that list.
+`readPort` declares `InvalidPort` and infers `I64` from the call to `port`. Include failures that can escape from arguments, unmatched handler cases, and cleanup. A failure recovered inside the body needs no entry. A wrapper outcome exposes the wrapper in the caller’s contract and preserves the original as its cause.
 
 A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its declared contract.
 
 ```text
 type Reader = (I64): I64 throws InvalidPort
-readWith := (read: Reader, n: I64) => read(n)?
+readWith := (read: Reader, n: I64) throws InvalidPort => read(n)?
 portNumber := readWith(readPort, 70000) ?: InvalidPort: 8080
 ```
 
@@ -292,7 +292,7 @@ The same structure can describe a broken invariant. Raise it with `panic` and li
 configuredPort := (n: I64): I64 throws InvalidPort! =>
 	port(n) ?: InvalidPort: InvalidPort((err) => {value = err.value})
 
-startPort := (n: I64): I64 => configuredPort(n)!
+startPort := (n: I64): I64 throws InvalidPort! => configuredPort(n)!
 
 configured := startPort(70000) !: InvalidPort: 8080
 ```

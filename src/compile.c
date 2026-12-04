@@ -41,11 +41,6 @@ typedef struct FailureScope {
     struct FailureScope *outer;
 } FailureScope;
 
-typedef struct FailureSite {
-    Expr *expr;
-    struct FailureSite *next;
-} FailureSite;
-
 typedef struct PendingInput {
     FailureScope *failures;
     Expr *operation;
@@ -136,7 +131,6 @@ typedef union {
     Function function;
     Member member;
     FailureSpec failure_spec;
-    FailureSite failure_caller;
     ArrayDimension dimension;
     Structure structure;
     Import import;
@@ -170,7 +164,7 @@ typedef struct {
     Token token;
     ReturnBlock *return_block;
     Function *lambdas; /* Appended after the named functions of the current file. */
-    size_t next_local_id, escape_check, failure_sites;
+    size_t next_local_id, escape_check;
     Type *pointers;
     Type *range_values[RANGE_ALL + 1];
     unsigned next_tag;
@@ -181,15 +175,12 @@ typedef struct {
     const Scope *type_scope;
     size_t next_instance_id, next_shape_id;
     Structure *shapes;
-    Expr *type_comparisons;
     unsigned instance_depth;
     InitDependencies *init;
     UnusedLocal *unused_locals;
     FailureScope *failures;
-    FailureSpec *pending_failures;
     bool header_expression;
     bool unevaluated;
-    bool has_pending_contracts, contracts_settled;
     jmp_buf failed;
 } Parser;
 
@@ -724,7 +715,6 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             include_child(p, call, base);
             call->call.arguments = items(p, call, ')', depth);
             if (p->token.kind == '?' || p->token.kind == '!') {
-                ++p->failure_sites;
                 call->call.failure_suffix = take(p).kind;
                 if (!p->header_expression && accept(p, ':')) {
                     call->call.handlers = &allocate(p)->match;
@@ -1117,7 +1107,6 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         return;
     }
     if (accept(p, TOK_THROW) || accept(p, TOK_PANIC)) {
-        ++p->failure_sites;
         s->expr = node(p, RAISE, keyword);
         s->expr->raised.payload = parse_context_expression(p, depth + 1, false);
         include_child(p, s->expr, s->expr->raised.payload);
@@ -1183,7 +1172,6 @@ static void add_alternative(Parser *p, Alternative **list, Type *type)
 
 static void include_type_depth(Parser *p, Type *container, const Type *member)
 {
-    container->pending_contract |= member->pending_contract;
     if (container->depth <= member->depth)
         container->depth = member->depth + 1;
     if (p->max_type_depth < container->depth)
@@ -1806,7 +1794,6 @@ static void callable_signature(Parser *p, Function *f)
     parse_parameters(p, f);
     f->result = optional_result(p);
     f->errors = parse_throws(p);
-    f->explicit_throws = f->errors != NULL;
 }
 
 static Expr *lambda_expression(Parser *p, unsigned depth)
@@ -1819,7 +1806,6 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     p->lambdas = f;
     callable_signature(p, f);
     expect(p, TOK_ARROW, "expected '=>' before lambda body");
-    size_t sites = p->failure_sites;
     bool indented = p->token.kind == TOK_NEWLINE;
     ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
     parse_callable_body(p, &f->body, opening, indent, depth + 1,
@@ -1829,8 +1815,6 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
         if (next == ',' || next == ')' || next == ']' || next == '}')
             newlines(p);
     }
-    f->infers_failures = !f->explicit_throws && p->failure_sites != sites;
-    p->failure_sites = sites; /* Constructing a lambda does not call it. */
     Expr *value = node(p, FUNCTION_REF, opening);
     value->function = f;
     include_body(p, value, &f->body);
@@ -1863,7 +1847,6 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         return f;
     }
     expect(p, TOK_ARROW, "expected '=>' before function body");
-    size_t sites = p->failure_sites;
     Function *outer_lambdas = p->lambdas;
     TypeNameLiteral *outer_names = p->type_names;
     if (f->generic) {
@@ -1876,7 +1859,6 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         p->lambdas = outer_lambdas;
         p->type_names = outer_names;
     }
-    f->infers_failures = !f->explicit_throws && p->failure_sites != sites;
     return f;
 }
 
@@ -2373,12 +2355,11 @@ static bool resolve_table_constant(Parser *p, Expr *expr)
     return true;
 }
 
-static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureSpec *errors, Function *owner);
+static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureSpec *errors);
 
 static Type *function_type(Parser *p, Function *f, Type *result)
 {
-    bool pending = f->infers_failures && (!p->contracts_settled || f->waiting_for_call);
-    return callable_type(p, f->parameters, result, f->errors, pending ? f : NULL);
+    return callable_type(p, f->parameters, result, f->errors);
 }
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
@@ -2719,23 +2700,20 @@ static void check_declared_failures(Parser *p, FailureSpec *errors)
 
 /* Parameter names and the mutability of a by-value parameter's local copy
    do not affect a positional call. Pointee permissions are part of its type. */
-static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureSpec *errors, Function *owner)
+static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureSpec *errors)
 {
     Type **tail = &p->unit->program.callables;
     size_t id = 1;
     for (; *tail; tail = &(*tail)->next, ++id) {
         Type *t = *tail;
-        if (t->contract_owner == owner && t->call_result == result &&
-            (owner || same_failures(t->errors, errors)) && same_parameters(t->parameters, parameters))
+        if (t->call_result == result &&
+            same_failures(t->errors, errors) && same_parameters(t->parameters, parameters))
             return t;
     }
     Type *t = *tail = &allocate(p)->type;
     t->name = (Token){.text = "function", .length = 8};
     t->call_result = result;
     t->errors = errors;
-    t->contract_owner = owner;
-    t->pending_contract = owner != NULL;
-    if (owner) p->has_pending_contracts = true;
     t->parameters = parameters;
     t->callable_id = id;
     include_type_depth(p, t, result);
@@ -2777,7 +2755,7 @@ static void resolve_alias(Parser *p, TypeAlias *root)
                 for (Member *m = a->parameters; m; m = m->next)
                     finish_storage_type(p, &m->type, STORAGE_TYPE);
                 check_declared_failures(p, a->errors);
-                a->resolved = callable_type(p, a->parameters, a->resolved, a->errors, NULL);
+                a->resolved = callable_type(p, a->parameters, a->resolved, a->errors);
             }
             a = a->parent;
         }
@@ -3219,25 +3197,10 @@ static void defer_inputs(Parser *p, Expr *operation, const Scope *scope)
     p->pending_inputs = input;
 }
 
-/* A choice between functions can acquire one signature after contract inference.
-   All parameters have declared types, so they already supply argument context. */
-static Type *call_shape(Type *type)
-{
-    if (type->call_result) return type;
-    if (!type->pending_contract || !type->alternatives) return NULL;
-    Type *first = type->alternatives->type;
-    if (!first->call_result) return NULL;
-    for (Alternative *a = type->alternatives->next; a; a = a->next) {
-        if (!a->type->call_result || !same_parameters(first->parameters, a->type->parameters))
-            return NULL;
-    }
-    return first;
-}
-
 static Type *checked_callable(Parser *p, const Expr *callee)
 {
-    Type *type = call_shape(callee->type);
-    if (type) return type;
+    Type *type = callee->type;
+    if (type->call_result) return type;
     if (callee->kind == NAME_REF && callee->binding && callee->binding->init.order)
         fail(p, callee->token, "module binding cannot be called");
     if (callee->kind == NAME_REF)
@@ -3269,15 +3232,6 @@ static FailureScope *failure_scope(Parser *p, Function *function, Expr *protecte
     return scope;
 }
 
-/* Publish each (function, payload, kind) once, including the explicit promises.
-   Drain after all call sites are bound so recursive and forward edges are complete. */
-static void queue_failure(Parser *p, Function *owner, FailureSpec *error)
-{
-    error->owner = owner;
-    error->next_pending = p->pending_failures;
-    p->pending_failures = error;
-}
-
 static void record_failure(Parser *p, FailureScope *scope, Type *type, bool panic, Token where)
 {
     for (; scope; scope = scope->outer) {
@@ -3297,17 +3251,6 @@ static void record_failure(Parser *p, FailureScope *scope, Type *type, bool pani
         } else {
             Function *f = scope->function;
             if (has_failure(f->errors, type, panic)) return;
-            if (!f->explicit_throws) {
-                if (has_failure(f->errors, type, !panic))
-                    fail(p, where, "one contract cannot expose an exception as both checked and panic");
-                FailureSpec *error = &allocate(p)->failure_spec;
-                error->type.resolved = type;
-                error->panic = panic;
-                error->next = f->errors;
-                f->errors = error;
-                queue_failure(p, f, error);
-                return;
-            }
             char message[192];
             snprintf(message, sizeof message, "%s '%.*s' must be handled or declared in throws%s",
                      panic ? "panic" : "checked exception",
@@ -3324,19 +3267,6 @@ static void propagate_call_failure(Parser *p, Expr *call, FailureSpec *error)
     if (error->panic && call->call.failure_suffix == '?')
         fail(p, call->token, "call that can panic requires '!' or '!:'");
     record_failure(p, call->call.failure_scope, error->type.resolved, error->panic, call->token);
-}
-
-static void propagate_contracts(Parser *p)
-{
-    while (p->pending_failures) {
-        FailureSpec *error = p->pending_failures;
-        p->pending_failures = error->next_pending;
-        for (FailureSite *edge = error->owner->failure_callers; edge; edge = edge->next) {
-            Expr *call = edge->expr;
-            p->file = call->file;
-            propagate_call_failure(p, call, error);
-        }
-    }
 }
 
 static void check_call_contract(Parser *p, Expr *call)
@@ -3391,9 +3321,7 @@ static void resolve_signature(Parser *p, Function *f)
         resolve_type(p, &m->type, NULL);
     }
     check_declared_failures(p, f->errors);
-    if (f->generic) return;
-    for (FailureSpec *m = f->errors; m; m = m->next)
-        queue_failure(p, f, m);
+
 }
 
 /* Keep type operands out of the runtime argument list, preserving value argument order. */
@@ -3475,8 +3403,6 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     f->type_arguments = types;
     f->instance_id = ++p->next_instance_id;
     f->result = definition->result;
-    f->explicit_throws = definition->explicit_throws;
-    f->infers_failures = definition->infers_failures;
     f->next_instance = body->instances;
     body->instances = f; /* Recursive calls reuse this specialization. */
     append_instance(p->file, f);
@@ -3490,14 +3416,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
         param = &(*param)->next;
     }
     *param = NULL;
-    FailureSpec **error = &f->errors;
-    for (FailureSpec *e = definition->errors; e; e = e->next) {
-        *error = &allocate(p)->failure_spec;
-        (*error)->type = e->type;
-        (*error)->panic = e->panic;
-        queue_failure(p, f, *error);
-        error = &(*error)->next;
-    }
+    f->errors = definition->errors;
 
     p->token = body->first;
     p->lexer = body->lexer;
@@ -3535,7 +3454,7 @@ static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
     if (!type || !type->record) return NULL;
     FailureScope *owner = p->failures;
     while (owner && !owner->function) owner = owner->outer;
-    FailureSpec *errors = owner && owner->function->explicit_throws ? owner->function->errors : NULL;
+    FailureSpec *errors = owner ? owner->function->errors : NULL;
     bool panic = has_failure(errors, type, true);
     if (!panic && !has_failure(errors, type, false))
         fail(p, target->token, "declare the wrapper in the enclosing callable's throws clause");
@@ -3772,8 +3691,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve(p, scope, expr->memory.operand, NULL);
         expr->type = &void_type;
         break;
-    case TYPE_EQUALITY:
-        abort(); /* Created during resolution and folded after contract inference. */
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
     case TYPE_OF:
@@ -3812,14 +3729,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 Type *b = type_value(p, scope, right, &unused, true);
                 if (!b) fail(p, right->token, "Type equality requires two type operands");
                 expr->type = &bool_type;
-                if (a != b && (a->pending_contract || b->pending_contract)) {
-                    expr->kind = TYPE_EQUALITY;
-                    expr->type_equality.left = a;
-                    expr->type_equality.right = b;
-                    expr->type_equality.next = p->type_comparisons;
-                    p->type_comparisons = expr;
-                    break;
-                }
                 expr->kind = LITERAL;
                 expr->value = (a == b) == (expr->token.kind == TOK_EQ);
                 constant = true;
@@ -4174,21 +4083,6 @@ static void collect_sources(Parser *p, BranchTypes *types, Expr *expr)
         add_branch_type(p, types, source->type, expr->token);
 }
 
-/* While the failure set is unknown, differing parameter or result types
-   already prove that a function cannot match a particular callable pattern. */
-static bool could_match_callable(Type *pattern, Type *subject)
-{
-    if (type_pattern_covers(pattern, subject)) return true;
-    if (!subject->pending_contract || !subject->call_result) return false;
-    if (pattern->alternatives) {
-        for (Alternative *a = pattern->alternatives; a; a = a->next)
-            if (could_match_callable(a->type, subject)) return true;
-        return false;
-    }
-    return pattern->call_result && same_parameters(pattern->parameters, subject->parameters) &&
-           (pattern->call_result == subject->call_result || subject->call_result->pending_contract);
-}
-
 /* Keep a more specific type when a general ordinal or range pattern succeeds.
    On failure a partial ordinal range can leave other keys under the same tag. */
 static Type *refined_type(Parser *p, Expr *expr, Type *source)
@@ -4213,13 +4107,6 @@ static Type *refined_type(Parser *p, Expr *expr, Type *source)
         return types.first ? joined_type(p, &types) : source;
     }
     if (!source->alternatives) return source;
-    if (!matched && source->pending_contract) {
-        BranchTypes remaining = {0};
-        for (Alternative *a = source->alternatives; a; a = a->next)
-            if (!could_match_callable(tested, a->type))
-                add_branch_type(p, &remaining, a->type, expr->token);
-        if (remaining.first) return joined_type(p, &remaining);
-    }
     Type *fallback = matched ? tested : source;
     Type *remaining = NULL;
     for (Alternative *a = source->alternatives; a; a = a->next) {
@@ -4233,12 +4120,6 @@ static Type *refined_type(Parser *p, Expr *expr, Type *source)
 static Type *evaluate_type(Parser *p, Expr *expr)
 {
     p->file = expr->file;
-    if (p->has_pending_contracts) {
-        TypeSources inputs = type_sources(expr);
-        expr->pending_type_test = false;
-        for (Expr *source; (source = next_source(&inputs)); )
-            expr->pending_type_test |= source->pending_type_test;
-    }
     if (expr->kind == RESULT_BLOCK || infers_branch_type(expr)) {
         BranchTypes types = {0};
         collect_sources(p, &types, expr);
@@ -4270,16 +4151,10 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = function_type(p, expr->function, type);
     } else if (expr->kind == CALL && !expr->call.target) {
         Type *signature = checked_callable(p, expr->call.callee);
-        if (type->alternatives) {
-            BranchTypes results = {0};
-            for (Alternative *a = type->alternatives; a; a = a->next)
-                add_branch_type(p, &results, a->type->call_result, expr->token);
-            type = joined_type(p, &results);
-        } else type = signature->call_result;
+        type = signature->call_result;
         if (type == &void_type && !expr->discarded)
             fail(p, expr->token, "a Void call does not produce a value");
     } else if (expr->kind == NAME_REF && expr->tested) {
-        expr->pending_type_test |= type->pending_contract;
         type = refined_type(p, expr, type);
     } else if (expr->kind == ARITHMETIC || expr->kind == BITWISE) {
         type = arithmetic_type(p, expr);
@@ -4944,11 +4819,6 @@ static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right)
     if (left->type->call_result || right->type->call_result) {
         if (is_zero_literal(left)) return right->type;
         if (is_zero_literal(right) || left->type == right->type) return left->type;
-        if (left->type->pending_contract || right->type->pending_contract) {
-            BranchTypes choices = {.first = left->type};
-            add_branch_type(p, &choices, right->type, op);
-            return joined_type(p, &choices);
-        }
         fail(p, op, "expected matching function signatures or the literal 0");
     }
     if (left->type->pointee || right->type->pointee) {
@@ -5360,7 +5230,7 @@ static void queue_init_targets(Parser *p, Function **pending, Expr *call, Statem
     }
     for (SourceFile *file = p->unit->program.files; file; file = file->next)
         for (Function *f = file->functions; f; f = f->next)
-            if (f->address_taken && callable_type(p, f->parameters, f->result.resolved, f->errors, NULL) == call->call.callee->type)
+            if (f->address_taken && callable_type(p, f->parameters, f->result.resolved, f->errors) == call->call.callee->type)
                 queue_init_call(pending, f, s);
 }
 
@@ -5418,166 +5288,33 @@ static void bind_package_dependencies(Parser *p)
     }
 }
 
-/* An inferred function value carries its declaration until the worklist has
-   its complete contract. Then intern its ordinary structural type, including
-   when the value is nested in a pointer, array, variant or returned callback. */
-static Type *settle_type(Parser *p, Type *type, Token where)
+static void check_escaping_failures(Parser *p)
 {
-    if (!type || !type->pending_contract) return type;
-    if (type->settled) return type->settled;
-    Type *resolved;
-    if (type->call_result) {
-        Function *owner = type->contract_owner;
-        FailureSpec *errors = owner ? owner->errors : type->errors;
-        Type *result = settle_type(p, type->call_result, where);
-        resolved = callable_type(p, type->parameters, result, errors, owner && owner->waiting_for_call ? owner : NULL);
-    } else if (type->element) {
-        resolved = array_type(p, settle_type(p, type->element, where), type->length, where);
-    } else if (type->pointee) {
-        resolved = pointer_type(p, settle_type(p, type->pointee, where), type->pointer_access, where);
-    } else {
-        BranchTypes types = {0};
-        for (Alternative *a = type->alternatives; a; a = a->next)
-            add_branch_type(p, &types, settle_type(p, a->type, where), where);
-        resolved = joined_type(p, &types);
-    }
-    if (!resolved->pending_contract) type->settled = resolved;
-    return resolved;
-}
-
-static void add_failure_site(Parser *p, FailureSite **list, Expr *expr)
-{
-    FailureSite *edge = &allocate(p)->failure_caller;
-    edge->expr = expr;
-    edge->next = *list;
-    *list = edge;
-}
-
-static void observe_callback(Parser *p, Expr *call)
-{
-    Type *type = checked_callable(p, call->call.callee);
-    Alternative single = {.type = type};
-    Alternative *choices = call->call.callee->type->alternatives;
-    for (Alternative *a = choices ? choices : &single; a; a = a->next) {
-        Function *owner = a->type->contract_owner;
-        if (owner) add_failure_site(p, &owner->failure_callers, call);
-        FailureSpec *errors = owner ? owner->errors : a->type->errors;
-        for (FailureSpec *m = errors; m; m = m->next)
-            propagate_call_failure(p, call, m);
-    }
-}
-
-/* Calls whose target depends on testing an inferred signature need the
-   producer's contract first. Its downstream callers must wait with it. */
-static void mark_waiting_call(Parser *p, FailureSite **work, Expr *expr)
-{
-    bool raised = expr->kind == RAISE;
-    bool checked_only = raised ? expr->token.kind == TOK_THROW : expr->call.failure_suffix == '?';
-    FailureScope *scope = raised ? expr->raised.scope : expr->call.failure_scope;
-    while (scope && scope->protected_call) {
-        Expr *protected = scope->protected_call;
-        if (protected->call.failure_suffix == '!' || checked_only)
-            for (MatchArm *arm = protected->call.handlers->arms; arm; arm = arm->next)
-                if (!arm->labels) return;
-        scope = scope->outer;
-    }
-    Function *f = scope ? scope->function : NULL;
-    if (!f || f->explicit_throws || f->waiting_for_call) return;
-    f->waiting_for_call = true;
-    for (FailureSite *edge = f->failure_callers; edge; edge = edge->next)
-        add_failure_site(p, work, edge->expr);
-}
-
-static void settle_callbacks(Parser *p, FailureSite *deferred)
-{
-    p->contracts_settled = true;
-    if (!p->has_pending_contracts) return;
-    for (SourceFile *file = p->unit->program.files; file; file = file->next)
-        for (Function *f = file->functions; f; f = f->next)
-            f->waiting_for_call = false;
-    FailureSite *work = deferred;
-    while (work) {
-        Expr *expr = work->expr;
-        work = work->next;
-        mark_waiting_call(p, &work, expr);
-    }
-    for (Structure *s = p->shapes; s; s = s->next)
-        for (Member *m = s->fields; m; m = m->next)
-            m->type.resolved = settle_type(p, m->type.resolved, m->type.name);
-    for (SourceFile *file = p->unit->program.files; file; file = file->next) {
-        p->file = file;
-        for (Expr *e = file->checks; e; e = e->next_check) {
-            e->expected = settle_type(p, e->expected, e->token);
-            if (e->pending_type_test || (e->type && e->type->pending_contract)) {
-                e->type = settle_type(p, e->type, e->token);
-                if (e->type_source) e->type_known = false;
-            }
-            if (e->kind == ALLOCATE)
-                e->memory.object = settle_type(p, e->memory.object, e->token);
-        }
-    }
-}
-
-static bool observe_failure_site(Parser *p, Expr *expr)
-{
-    bool raised = expr->kind == RAISE;
-    Expr *source = raised ? expr->raised.payload : expr->call.callee;
-    infer_type(p, source);
-    p->file = expr->file;
-    if (source->pending_type_test) return false;
-    if (raised) {
-        Type *error = source->type;
-        if (!error->record) fail(p, expr->token, "exception requires a structure payload");
-        if (!expr->unevaluated) {
-            record_failure(p, expr->raised.scope, error, expr->token.kind == TOK_PANIC, expr->token);
-            register_exception(p, error);
-        }
-    } else {
-        observe_callback(p, expr);
-    }
-    return true;
-}
-
-static void infer_contracts(Parser *p)
-{
-    FailureSite *deferred = NULL;
     for (SourceFile *file = p->unit->program.files; file; file = file->next) {
         for (Expr *e = file->checks; e; e = e->next_check) {
-            if (e->kind != RAISE) {
-                if (e->kind != CALL || !e->call.failure_suffix || e->unevaluated) continue;
-                if (e->call.target) {
-                    add_failure_site(p, &e->call.target->failure_callers, e);
-                    continue;
+            if (e->kind == RAISE) {
+                infer_type(p, e->raised.payload);
+                p->file = file;
+                Type *type = e->raised.payload->type;
+                if (!type->record) fail(p, e->token, "exception requires a structure payload");
+                if (!e->unevaluated) {
+                    record_failure(p, e->raised.scope, type, e->token.kind == TOK_PANIC, e->token);
+                    register_exception(p, type);
                 }
-            }
-            if (!observe_failure_site(p, e)) add_failure_site(p, &deferred, e);
-        }
-    }
-    for (;;) {
-        propagate_contracts(p);
-        settle_callbacks(p, deferred);
-        if (!deferred) return;
-        bool progress = false;
-        for (FailureSite **link = &deferred; *link; ) {
-            if (observe_failure_site(p, (*link)->expr)) {
-                *link = (*link)->next;
-                progress = true;
-            } else {
-                link = &(*link)->next;
+            } else if (e->kind == CALL && e->call.failure_suffix && !e->unevaluated) {
+                FailureSpec *errors;
+                if (e->call.target) {
+                    errors = e->call.target->errors;
+                } else {
+                    infer_type(p, e->call.callee);
+                    p->file = file;
+                    errors = checked_callable(p, e->call.callee)->errors;
+                }
+                p->file = file;
+                for (FailureSpec *m = errors; m; m = m->next)
+                    propagate_call_failure(p, e, m);
             }
         }
-        if (!progress) {
-            p->file = deferred->expr->file;
-            fail(p, deferred->expr->token, "recursive callback type test needs an explicit throws contract");
-        }
-    }
-}
-
-static void remove_pending_types(Type **types)
-{
-    while (*types) {
-        if ((*types)->pending_contract) *types = (*types)->next;
-        else types = &(*types)->next;
     }
 }
 
@@ -5744,18 +5481,8 @@ static bool check_files(Parser *p) {
     }
     AT_PHASE(timer, "resolve bodies and specialize");
     p->unevaluated = false;
-    infer_contracts(p);
-    while (p->type_comparisons) {
-        Expr *e = p->type_comparisons;
-        p->type_comparisons = e->type_equality.next;
-        p->file = e->file;
-        Type *a = settle_type(p, e->type_equality.left, e->token);
-        Type *b = settle_type(p, e->type_equality.right, e->token);
-        e->kind = LITERAL;
-        e->value = (a == b) == (e->token.kind == TOK_EQ);
-        e->c_constant = true;
-    }
-    AT_PHASE(timer, "infer exception contracts");
+    check_escaping_failures(p);
+    AT_PHASE(timer, "check exception contracts");
     for (UnusedLocal *entry = p->unused_locals; entry; entry = entry->next)
         if (!entry->binding->used)
             source_warning(entry->file->path, entry->binding->name, entry->message);
@@ -5959,9 +5686,6 @@ static bool check_files(Parser *p) {
                 check_pointer_escape(p, s->expr, MODULE_STORE, 0);
         }
     }
-    remove_pending_types(&program->callables);
-    remove_pending_types(&program->arrays);
-    remove_pending_types(&program->variants);
     for (Structure *s = p->shapes; s; s = s->next)
         tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (Type *v = program->variants; v; v = v->next)

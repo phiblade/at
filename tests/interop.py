@@ -291,7 +291,7 @@ with TemporaryDirectory() as tmp:
         struct E: seed: CUInt
         type Seed = (CUInt): Void
         seedWith := (seed: Seed, n: CUInt): Void
-        reject := (n: CUInt): Void => throw E{n}
+        reject := (n: CUInt): Void throws E => throw E{n}
     """)
     build(seed_api + dedent("""
         import stdio

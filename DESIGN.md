@@ -410,7 +410,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-A function with a `: Void` result executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. The compiler checks each return and the fallthrough value against the declared result. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
+A function with a `: Void` result executes its body for side effects. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. The compiler checks each return and the fallthrough value against the declared result. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 
@@ -439,11 +439,11 @@ Direct calls and calls through function pointers support checked exceptions and 
 
 An exception payload is an ordinary structure. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same structure can travel either way. Plain values as exception payloads are deferred.
 
-A named function or lambda can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Each payload type has one failure kind per callable contract. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
+Named functions and lambdas list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Each payload type has one failure kind per callable contract. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
 
-The current compiler infers the failures that escape a body with no clause, including from call arguments and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
+Omitting `throws` promises that no checked exception or panic escapes. The compiler checks that promise on direct, indirect, and recursive calls, including argument evaluation and cleanup. Inline match arms contribute to the enclosing callable’s contract. At the executable entry point, an explicitly propagated failure reaches the default reporter. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
-A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract. If inferring a recursive function’s contract depends on a type test of that same contract, supply an explicit `throws` clause to resolve the cycle.
+A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract.
 
 ```text
 type Reader = (I64): I64 throws ReadError

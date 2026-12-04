@@ -30,9 +30,6 @@ typedef struct Type {
     struct Type *call_result; /* Non-null for a function pointer. */
     struct Member *parameters;
     struct FailureSpec *errors; /* Checked and panic entries of a callable type. */
-    Function *contract_owner; /* Until this function's inferred failures settle. */
-    bool pending_contract;
-    struct Type *settled;
     size_t callable_id;
     size_t variant_id;
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
@@ -151,9 +148,6 @@ typedef struct FailureSpec {
     TypeRef type;
     bool panic;
     struct FailureSpec *next;
-    /* Each new contract entry is propagated to its owner's direct callers once. */
-    Function *owner;
-    struct FailureSpec *next_pending;
 } FailureSpec;
 
 struct Structure {
@@ -170,7 +164,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, TYPE_EQUALITY, FIELDS_OF, HEADER_VALUE } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
@@ -195,7 +189,7 @@ typedef struct Expr {
     bool module_init; /* Evaluated in the startup code, outside a function body. */
     bool unevaluated; /* Inside a sizeof operand. */
     bool discarded;
-    bool type_known, pending_type_test;
+    bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
     bool writable;
@@ -225,7 +219,6 @@ typedef struct Expr {
             Type *wrapper; /* Selected by a handler, with the caught exception as its cause. */
         } raised;
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
-        struct { Type *left, *right; struct Expr *next; } type_equality;
         struct { TypeRef type; struct Expr *items; } construct;
         struct { struct Expr *items; int64_t length; } array;
         struct { Token spelling; int64_t length; } text;
@@ -418,7 +411,6 @@ struct Function {
     size_t instance_id;
     TypeRef result;
     FailureSpec *errors;
-    struct FailureSite *failure_callers;
     Body body;
     struct Function *next;
     InitDependencies init;
@@ -427,7 +419,6 @@ struct Function {
     bool body_bound;
     bool address_taken;
     bool unevaluated_lambda;
-    bool explicit_throws, infers_failures, waiting_for_call;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }

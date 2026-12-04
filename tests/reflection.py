@@ -32,9 +32,9 @@ with TemporaryDirectory() as directory:
         bump := (n: ~I64@): Pair =>
             @n += 1
             {@n, @n + 1}
-        fallible := (): I64 => throw Fault{1}
-        attempt := (): I64 => fallible()?
-        retry := (): I64 => fallible()?
+        fallible := (): I64 throws Fault => throw Fault{1}
+        attempt := (): I64 throws Fault => fallible()?
+        retry := (): I64 throws Fault => fallible()?
         forward := () => bytes(make())
         make := () => {x = 1, y = U8(2)}
         run := (): I64 =>

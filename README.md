@@ -191,7 +191,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >     if n < 1 or n > 65535: throw InvalidPort{n}
 >     n
 >
-> nextPort := (n: I64): I64 =>
+> nextPort := (n: I64): I64 throws InvalidPort =>
 >     current := port(n)?
 >     port(current + 1)?
 >

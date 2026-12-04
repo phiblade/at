@@ -27,7 +27,7 @@ with TemporaryDirectory() as directory:
         checked := (T: Type, n: I64): I64 throws Err =>
             if n < 0: throw Err{sizeof(T)}
             n
-        propagated := (T: Type) => checked(T, -1)?
+        propagated := (T: Type) throws Err => checked(T, -1)?
         scratch := (T: Type): I64 =>
             data: U8[sizeof(T)] := "x"
             sizeof(data)
