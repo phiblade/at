@@ -36,6 +36,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-05 | `1c5a4be` | point-demo · `d6a67b5` | 2,288 | 4.06 (3.81–6.92) | 68.92 (64.41–118.07) | 133.82 (126.48–166.38) |
 | 2026-12-05 | `26c4a78` | warlock-at · `bf4a469` | 25,244 | 35.18 (30.08–44.47) | 727.81 (632.17–839.72) | 1,809.98 (1,688.40–1,997.16) |
 | 2026-12-05 | `1c5a4be` | warlock-at · `bf4a469` | 25,252 | 34.88 (30.19–93.54) | 673.77 (619.21–802.65) | 1,674.89 (1,592.08–1,800.43) |
+| 2026-12-05 | `517b07c` | point-demo · `d6a67b5`, annotated² | 2,288 | 4.37 (3.96–7.61) | 71.07 (65.06–80.49) | 142.08 (129.64–189.87) |
+| 2026-12-05 | `f1827cc` | point-demo · `d6a67b5`, annotated² | 2,288 | 4.72 (4.13–6.36) | 72.96 (64.80–115.73) | 127.62 (124.58–154.82) |
+| 2026-12-05 | `517b07c` | warlock-at · `bf4a469`, annotated² | 25,261 | 31.93 (29.40–46.26) | 672.03 (610.03–781.39) | 1,660.14 (1,506.71–1,717.64) |
+| 2026-12-05 | `f1827cc` | warlock-at · `bf4a469`, annotated² | 25,261 | 34.56 (30.81–48.71) | 694.64 (614.76–757.90) | 1,725.76 (1,605.36–1,919.24) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -44,6 +48,8 @@ The December baseline used Debian 13 on x86-64 (AMD EPYC 9V74) with GCC 14.2.0. 
 The reflection comparison keeps both inputs fixed. The Warlock translation units match byte for byte after normalizing the compiler checkout directory in the C `#line` directives. As a check on host variation, 40 paired front-end runs alternated which compiler ran first after two warm-up pairs. Their median new-minus-old difference was −0.57 ms, compared with +1.94 ms between the independently sampled medians above. The measurements do not establish a consistent direction for that small difference.
 
 ¹ To measure the cost of using reflection, both game builds use the dependency revisions from `5a96f92` (Flecs `084f624`, SDL `f8acd92`) and the same source path. Five individual component writes became two calls with distinct structure shapes. Specialization added 59 generated C lines (0.24%). The table measures compilation. Game frame time was outside this experiment.
+
+² Both release compilers read the same temporary copies of the pinned sources and dependencies. Callables that require an explicit result under the new rule used their previously inferred types. The generated C matched byte for byte on each workload. Across 40 additional paired runs with alternating compiler order, the median front-end difference was +0.11 ms for point-demo and −0.24 ms for Warlock.
 
 For argument-count overloads (`ac11076`), the fixed Warlock workload emitted identical C after normalizing the compiler checkout in line directives. The median new-minus-old difference was +0.22 ms across 40 paired front-end runs in alternating order after two warm-up pairs.
 
