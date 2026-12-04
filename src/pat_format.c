@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 80, INDENT = 4 };
+enum { WIDTH = 100, INDENT = 4 };
 
 typedef struct {
     Token token;

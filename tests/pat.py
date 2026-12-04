@@ -63,12 +63,12 @@ if value == 3:
     call = "    operate(" + ", ".join(args) + ")?\n"
     lines = layout(call).splitlines()
     assert lines[1].startswith(" " * len("    operate(") + "argument_")
-    assert all(len(line) <= 80 for line in lines)
+    assert all(len(line) <= 100 for line in lines)
     parameters = ["argument_" + letter * 8 + ": I64" for letter in "abcdefghijkl"]
     declaration = "build := (" + ", ".join(parameters) + "): I64 =>\n"
     lines = layout(declaration).splitlines()
     assert lines[0] == "build := (" and lines[-1] == "): I64 =>"
-    assert all(line.startswith("    ") and len(line) <= 80 for line in lines[1:-1])
+    assert all(line.startswith("    ") and len(line) <= 100 for line in lines[1:-1])
 
     compact = "    bodyShapes.staticBody(world, actor, {kind = ShapeRectangle, density = 1, rectangle = {width, height}})?\n"
     vertical = '''    bodyShapes.staticBody(world, actor, {
@@ -80,9 +80,9 @@ if value == 3:
     assert layout(compact) == vertical
     assert layout(compact.replace(" rectangle", "\n                                         rectangle")) == vertical
 
-    field = "x" * 68
+    field = "x" * 88
     exact = "    use({" + field + "})?\n"
-    assert len(exact.rstrip()) == 80
+    assert len(exact.rstrip()) == 100
     assert layout(exact) == exact
     assert layout(exact.replace("use(", "uses(")) == "    uses({\n        " + field + "\n    })?\n"
     nested = "shape := {rect = {" + ", ".join(args) + "}, point = {1, 2},}\n"
@@ -94,7 +94,7 @@ if value == 3:
     long_call = "operate(" + ", ".join(args) + ", {" + ", ".join(args) + "})\n"
     lines = layout(long_call).splitlines()
     assert "    {" in lines and lines[-2:] == ["    }", ")"]
-    assert all(len(line) <= 80 for line in lines)
+    assert all(len(line) <= 100 for line in lines)
 
     grouped = "    value := (" + " + ".join(args) + ")\n"
     assert layout(grouped) == grouped

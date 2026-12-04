@@ -42,17 +42,17 @@ A comma-separated list can continue on the next line after a comma. A delimited 
 ### Source formatting
 
 The `pat` formatter uses the same wrapping rule for call arguments and declaration parameters.
-Keep the whole line together through column 80, counting indentation and
+Keep the whole line together through column 100, counting indentation and
 everything after the closing parenthesis.
 
 If a natural group fits beside the opening `(` and the rest fits on one
 continuation line, break after the comma and align under the first argument.
-In this Warlock call, the slot's two screen coordinates stay together.
+In this Warlock call, the projectile’s direction and speed stay together.
 
 ```text
-for control in [ButtonB, ButtonA, ButtonY, ButtonX]:
-    slot(r, atlas, world, spells[control], control,
-         94 + CFloat(control) * 94, y)?
+        if archer.timer <= 0:
+            projectiles.launch(world, room, actor, bullet, origin,
+                               archer.direction, constants.tileSize * 7.5)?
 ```
 
 Otherwise, break immediately after `(`, indent the arguments or parameters
@@ -60,14 +60,13 @@ one level, and align the closing `)` with the start of the statement. Related
 items can share a line. Keep the comma between groups across the line break.
 
 ```text
-draw := (
-    r: ~sdl.Renderer@, atlas: ~sdl.Texture@,
-    world: ~World@, gear: readied.Equipment,
-    slots: spellHud.Slots, scene: loadout.Scene, menu: inventory.Menu
-): Bool =>
+padControls := (
+    f: ~fights.Fight@, e: ~tower.Explorer@, gear: Equipment, menu: ~inventory.Menu@, v: Canvas,
+    previous: gamepads.State@, now: gamepads.State@, random: ~dungeon.Random@
+): Void =>
 ```
 
-Keep a struct literal on one line when it fits within 80 columns. When it
+Keep a struct literal on one line when it fits within 100 columns. When it
 wraps, leave `{` at the call or assignment, indent each field one level, and
 align `}` with the start of the statement. The same layout works for positional
 fields. A nested literal can stay compact on its field's line.
