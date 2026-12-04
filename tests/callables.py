@@ -34,7 +34,7 @@ with TemporaryDirectory() as tmp:
         import ops
         type AlsoStep = (I64): I64
         pick := (useLocal: Bool) => local if useLocal else ops.increment
-        local := (x: ~I64) => x += 2; x
+        local := (x: ~I64): I64 => x += 2; x
         first: AlsoStep := pick(false)
         second := pick(true)
         42 if ops.twice(first, 40) == 42 and second(40) == 42
@@ -96,7 +96,7 @@ with TemporaryDirectory() as tmp:
     # shadow an outer name, and its address argument can be writable.
     check("""
         n: ~I64 := 40
-        bump := (n: ~I64@) =>
+        bump := (n: ~I64@): I64 =>
             n[0] += 2
             n[0]
         42 if n == 40 and bump(&n) == 42 and n == 42
@@ -111,7 +111,7 @@ with TemporaryDirectory() as tmp:
     # The loop and final if are part of the callback. Forming it leaves n alone.
     check("""
         n: ~I64 := 40
-        bump := (p: ~I64@) =>
+        bump := (p: ~I64@): I64 =>
             for i from 0 to 2:
                 p[0] += 1
             if p[0] == 42:
@@ -126,12 +126,12 @@ with TemporaryDirectory() as tmp:
         import ops
         start := ((
             n: I64,
-        ) =>
+        ): I64 =>
             base := n * 2
             base
         )(20)
         ops.twice(
-            (n: I64) =>
+            (n: I64): I64 =>
                 next := n + 1
                 next
             , start)
@@ -140,7 +140,7 @@ with TemporaryDirectory() as tmp:
     # A lambda returned by a function gets its own locals, with nested scopes
     # free to shadow a parameter.
     check("""
-        make := () => (x: ~I64) =>
+        make := () => (x: ~I64): I64 =>
             step := if x > 0:
                 x := 2
                 x
@@ -154,7 +154,7 @@ with TemporaryDirectory() as tmp:
         type Factory = (): Reader
         type Reader = (Point): I64
         struct Point: x: I64
-        use := () =>
+        use := (): I64 =>
             f := choose()
             f({40})
         choose := () => read
@@ -168,7 +168,7 @@ with TemporaryDirectory() as tmp:
         type Step = (I64): I64
         add := (x: I64) => x + 1
         double := (x: I64) => x * 2
-        replace := (slot: ~Step@) =>
+        replace := (slot: ~Step@): I64 =>
             slot@ = double
             41
         f: ~Step := add
@@ -188,8 +188,9 @@ with TemporaryDirectory() as tmp:
     # callback accepts an unnamed structure initializer and a scalar in order.
     check("""
         struct Box: n: I64
-        bump := (p: ~I64@) => p[0] += 1; p[0]
-        select := (p: ~I64@) =>
+        bump := (p: ~I64@): I64 => p[0] += 1; p[0]
+        type Combine = (Box, I64): I64
+        select := (p: ~I64@): Combine =>
             bump(p)
             combine
         evaluate := (p: ~I64@) => select(p)({bump(p)}, bump(p))
@@ -268,7 +269,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     for source, message in [
-        ('f := () => 42\nf := (x: I64) => x', 'duplicate function name'),
+        ('f := (): I64 => 42\nf := (x: I64) => x', 'duplicate function name'),
         ('f := (x: I64) => x\nf := (x: Bool) => x', 'duplicate function name'),
         ('function f() => I64: 42', 'unexpected text after expression'),
         ('range Old: Answer = 42', 'unexpected text after expression'),
@@ -286,12 +287,12 @@ with TemporaryDirectory() as tmp:
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
         ('type F = (): I64\nf: F := () =>\n42', 'expected an indented lambda body'),
         ('type F = (): I64\nf: F := () =>\n  # empty', 'expected an indented lambda body'),
-        ('f := () =>\n  x := 42', 'function must end with an expression'),
-        ('f := () =>\n  while false: 42', 'function must end with an expression'),
-        ('f := (x: I64) =>\n  x := 1\n  x', 'duplicate local name'),
-        ('f := () =>\n  n := 42\n  &n', 'cannot return the address of a local'),
-        ('f := () =>\n  x := 42\n  () =>\n    x', 'lambda cannot capture'),
-        ('f := () =>\n  n := 42\n  n\nn', 'unknown name'),
+        ('f := (): I64 =>\n  x := 42', 'function must end with an expression'),
+        ('f := (): I64 =>\n  while false: 42', 'function must end with an expression'),
+        ('f := (x: I64): I64 =>\n  x := 1\n  x', 'duplicate local name'),
+        ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
+        ('type Getter = (): I64\nf := (): Getter =>\n  x := 42\n  () =>\n    x', 'lambda cannot capture'),
+        ('f := (): I64 =>\n  n := 42\n  n\nn', 'unknown name'),
         ('type F = (): I64\nn := 42\nf: F := () => n', 'lambda cannot capture'),
         ('outer := (n: I64) => () => n', 'lambda cannot capture'),
         ('f := () => 0\nouter := (f: I64) => () => f()', 'lambda cannot capture'),
@@ -310,7 +311,7 @@ with TemporaryDirectory() as tmp:
         ('type Factory = (F): I64\ntype F = (): Factory', 'cyclic type alias'),
         ('type F = (): I64\nbad := (f: F) => f + 1', "expected type 'I64'"),
         ('type F = (): I64\nbad := (f: F) => f = 0', 'assignment requires writable storage'),
-        ('bad := () => op := later(); op()\nlater := () => ops.increment\nimport ops', 'too few arguments'),
+        ('bad := (): I64 => op := later(); op()\nlater := () => ops.increment\nimport ops', 'too few arguments'),
         ('self := () => self', 'cannot infer recursive type'),
     ]:
         check(source, message)

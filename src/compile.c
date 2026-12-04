@@ -1399,14 +1399,16 @@ static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
             continue;
         }
         if (!indented || p->token.kind != TOK_NEWLINE)
-            return;
+            break;
         Token next = after_newlines(p);
         if (next.kind == TOK_END || column(next) < indent)
-            return;
+            break;
         if (column(next) > indent)
             fail(p, next, "unexpected indentation in block");
         newlines(p);
     }
+    if (p->return_block && (body->first != body->last || !body_result(body)))
+        p->return_block->needs_result_annotation = true;
 }
 
 static Loop *parse_loop(Parser *p, unsigned depth)
@@ -1597,7 +1599,7 @@ static bool starts_lambda(Token first, Lexer peek)
         while (t.kind == TOK_NAME || t.kind == '.' || t.kind == '@' || t.kind == '~' || t.kind == '|')
             t = next_token(&peek);
     }
-    return t.kind == TOK_ARROW;
+    return t.kind == TOK_ARROW || t.kind == TOK_THROWS;
 }
 
 static TypeRef optional_result(Parser *p)
@@ -1626,15 +1628,19 @@ static void mark_result_context(Expr *value, Expr *wrapper)
 }
 
 static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t indent,
-                                unsigned depth, const char *missing, TypeRef *declared)
+                                unsigned depth, const char *missing, const TypeRef *result, bool arm)
 {
     ReturnBlock *outer = p->return_block;
     ReturnBlock block = {0};
     p->return_block = &block;
     parse_suite(p, body, indent, depth, missing);
     p->return_block = outer;
-    if (!block.sites && !declared) return;
-    if (declared) block.declared = *declared;
+    bool needs_result = block.sites || block.needs_result_annotation;
+    if (arm && outer && needs_result) outer->needs_result_annotation = true;
+    if (!result->name.text && needs_result)
+        fail(p, name, "declare a result type for this callable; inference requires one expression without return");
+    if (!block.sites && !(arm && result->name.text)) return;
+    if (arm) block.declared = *result;
     Expr *wrapper = node(p, RESULT_BLOCK, name);
     block.body = *body;
     wrapper->result_block = &allocate(p)->return_block;
@@ -1704,6 +1710,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
             fallback = !arm->labels && !arm->guard;
             expect(p, ':', "expected ':' after match pattern");
             ptrdiff_t body_header = indent;
+            Token opening = label;
             TypeRef result = {0};
             if (starts_lambda(p->token, p->lexer)) {
                 arm->lambda = true;
@@ -1713,7 +1720,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                     if (body_header <= indent)
                         fail(p, p->token, "expected an indented match arm body");
                 }
-                take(p);
+                opening = take(p);
                 newlines(p);
                 if (p->token.kind == TOK_NAME) {
                     arm->parameter = &allocate(p)->statement;
@@ -1728,8 +1735,8 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
                 expect(p, TOK_ARROW, "expected '=>' before lambda body");
             }
             if (arm->lambda) {
-                parse_callable_body(p, &arm->body, label, body_header, depth + 1,
-                                    "expected a match arm body", result.name.text ? &result : NULL);
+                parse_callable_body(p, &arm->body, opening, body_header, depth + 1,
+                                    "expected a match arm body", &result, true);
                 arm->lambda_result = body_result(&arm->body);
             } else {
                 parse_suite(p, &arm->body, body_header, depth + 1, "expected a match arm body");
@@ -1798,8 +1805,6 @@ static void callable_signature(Parser *p, Function *f)
 {
     parse_parameters(p, f);
     f->result = optional_result(p);
-    if (!f->result.name.text && p->token.kind == TOK_THROWS)
-        fail(p, p->token, "declare the function result before throws");
     f->errors = parse_throws(p);
     f->explicit_throws = f->errors != NULL;
 }
@@ -1818,7 +1823,7 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     bool indented = p->token.kind == TOK_NEWLINE;
     ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
     parse_callable_body(p, &f->body, opening, indent, depth + 1,
-                        "expected an indented lambda body", NULL);
+                        "expected an indented lambda body", &f->result, false);
     if (indented) {
         int next = after_newlines(p).kind;
         if (next == ',' || next == ')' || next == ']' || next == '}')
@@ -1866,7 +1871,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         f->generic->lexer = p->lexer;
         f->generic->indent = top_indent;
     }
-    parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", NULL);
+    parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", &f->result, false);
     if (f->generic) {
         p->lambdas = outer_lambdas;
         p->type_names = outer_names;
@@ -3497,7 +3502,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->token = body->first;
     p->lexer = body->lexer;
     p->parsing_types = types;
-    parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", NULL);
+    parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", &f->result, false);
     p->parsing_types = NULL;
     resolve_type_names(p);
     finish_lambdas(p, f->instance_id);
@@ -3606,7 +3611,9 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
         p->failures = failure_scope(p, NULL, NULL);
         p->failures->outer = outer;
         p->failures->handler_arm = true;
-        resolve_body(p, &arm->body, nested, result, !call->discarded);
+        /* A lambda needs its own result even when the caller discards recovery. */
+        resolve_body(p, &arm->body, nested, call->discarded ? NULL : result,
+                     arm->lambda || !call->discarded);
         p->failures = outer;
         if (mapper && (mapper->parameters->type.resolved != arm->input_type ||
                        mapper->result.resolved != body_result(&arm->body)->raised.wrapper))
@@ -5887,6 +5894,8 @@ static bool check_files(Parser *p) {
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;
+            if (!f->result.name.text && f->result.resolved == &void_type)
+                fail(p, f->name, "declare ': Void' on a callable without a result value");
             if (f->result.resolved != &void_type) check_implicit_result(p, result);
             if (f->result.resolved == &never_type)
                 fail(p, f->name, "declare a result type when the function has no successful result to infer");
@@ -5918,9 +5927,13 @@ static bool check_files(Parser *p) {
                     fail(p, e->token, message);
                 }
             }
-            Match *arms = e->discarded && e->kind == CALL ? NULL : result_arms(e);
-            for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
-                check_implicit_result(p, arm->lambda_result);
+            Match *arms = result_arms(e);
+            for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next) {
+                Expr *value = arm->lambda_result;
+                if (value && value->type == &void_type && value->kind != RESULT_BLOCK)
+                    fail(p, arm->token, "declare ': Void' on a callable without a result value");
+                if (!(e->discarded && e->kind == CALL)) check_implicit_result(p, value);
+            }
             if (e->kind == RAISE && !e->unevaluated)
                 check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);
             if (e->kind == CALL && e->call.handlers && !e->unevaluated) {

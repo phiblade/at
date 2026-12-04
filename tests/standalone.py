@@ -193,14 +193,14 @@ match I64(bytes[0x0]):
 
     for source, status in [
         ("4\n2", 2),
-        ("f := () => x: I64 := 5; x * x\nf()", 25),
+        ("f := (): I64 => x: I64 := 5; x * x\nf()", 25),
         ("f := (): I64 => x := 5; x * x\nf()", 25),
         ("a: I64 := f(\r\n  4,\r\n); b := a + 1\r\n"
-         "f := (n: I64) =>\r\n  a := n * n; b := a + 1\r\n"
+         "f := (n: I64): I64 =>\r\n  a := n * n; b := a + 1\r\n"
          "  # keep the same block\r\n\r\n  b\r\nb", 18),
         ("box := () => 21\nbox := box(); box + box", 42),
         ("square := (x: I64): I64 => result := x * x; result\nsquare(5)", 25),
-        ("bump := () => n: ~I64 := 40; n = n + 2; n\nbump()", 42),
+        ("bump := (): I64 => n: ~I64 := 40; n = n + 2; n\nbump()", 42),
         ("bump := (n: ~I64): I64 =>\n  n = n + 2\n  n\nn := 40\nbump(n) + n", 82),
         ("n: ~I64 := 40; n = 41; n = n + 1", 42),
         ("n: ~I64 := 1; a := (n = 5); a + n", 10),
@@ -209,7 +209,7 @@ match I64(bytes[0x0]):
         ("n: ~I64 := 45; n -= 3; n", 42),
         ("n: ~I64 := -6; saved := n *= -7; saved + n", 84),
         ("n: ~I64 := -85; n /= 2; -n", 42),
-        ("rem := (n: ~I64) => n %= 5; n\n40 - rem(-7)", 42),
+        ("rem := (n: ~I64): I64 => n %= 5; n\n40 - rem(-7)", 42),
         ("n: ~I64 := 41; n += true if n else 2", 42),
         ("n: ~I64 := 14; n + (n += n)", 42),
         ("n: ~I64 := 13; (n += 1) + (n *= 2)", 42),
@@ -221,7 +221,7 @@ match I64(bytes[0x0]):
         run(root, at)
         run(root, root / "main", status=status)
 
-    entry.write_text("f := () =>\n  42\n  unused := 9\n  0\nf()")
+    entry.write_text("f := (): I64 =>\n  42\n  unused := 9\n  0\nf()")
     warning = run(root, at)
     assert "main.at:3:3: warning: unused local" in warning.stderr
     run(root, root / "main")
@@ -231,12 +231,12 @@ match I64(bytes[0x0]):
 
     for source, location, message in [
         ("a := later\nlater := 2", "1:6", "local used before its declaration"),
-        ("f := () => a := a; a", "1:17", "local used before its declaration"),
-        ("f := () =>\n  a\n  a := 1", "2:3", "local used before its declaration"),
-        ("f := () => x := 5", "1:12", "function must end with an expression that produces a value"),
+        ("f := (): I64 => a := a; a", "1:22", "local used before its declaration"),
+        ("f := (): I64 =>\n  a\n  a := 1", "2:3", "local used before its declaration"),
+        ("f := (): I64 => x := 5", "1:17", "function must end with an expression that produces a value"),
         ("square := (x: I64): I64 =>\n  result := x * x\n  # end\n",
          "2:3", "function must end with an expression that produces a value"),
-        ("f := () => answer: ~I64 := 1", "1:12", "function must end with an expression"),
+        ("f := (): I64 => answer: ~I64 := 1", "1:17", "function must end with an expression"),
         ("x := y := 5", "1:8", "':=' starts a declaration"),
         ("x: ~I64 := 1; x = x = 9", "1:21", "assignments cannot be nested"),
         ("x: ~I64 := 1; x = (x = 9) + 2", "1:17", "assignments cannot be nested"),
@@ -252,15 +252,15 @@ match I64(bytes[0x0]):
         ("1 = 2", "1:3", "expected a writable name"),
         ("f := (a: I64) => a\nx: ~I64 := 1; f(x = 2)", "2:17", "function arguments are positional"),
         ("a := 1; a := 2", "1:9", "duplicate local name"),
-        ("f := (x: I64) => x := 1; x", "1:18", "duplicate local name"),
+        ("f := (x: I64): I64 => x := 1; x", "1:23", "duplicate local name"),
         ("x := 1\nf := () => x", "2:12", "unknown name"),
-        ("f := () => x := 1; x\nx", "2:1", "unknown name"),
+        ("f := (): I64 => x := 1; x\nx", "2:1", "unknown name"),
         ("x := 1; x = 2", "1:9", "assignment requires writable storage"),
         ("f := () => 1\nf := f()\nf()", "3:1", "local cannot be called"),
         ("a: Foo := 1", "1:4", "unknown type"),
         ("a := 1; # trailing separator\na", "1:7", "expected a statement after ';'"),
         ("f := () =>\n  a := 1\n   a", "3:4", "unexpected indentation"),
-        ("f := () =>\n    a := 1\n  a", "3:3", "unexpected indentation"),
+        ("f := (): I64 =>\n    a := 1\n  a", "3:3", "unexpected indentation"),
     ]:
         entry.write_text(source)
         failure = run(root, at, status=1, env={**os.environ, "CC": str(root / "absent-cc")})

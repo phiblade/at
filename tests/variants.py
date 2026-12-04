@@ -174,7 +174,7 @@ with TemporaryDirectory() as tmp:
     check("""
         load := (v: ~I64@ | I64@ | Bool): I64 =>
             match v:
-                ~I64@: (p) =>
+                ~I64@: (p): I64 =>
                     p[0] += 2
                     p[0]
                 I64@: (p) => p[0]
@@ -275,7 +275,7 @@ with TemporaryDirectory() as tmp:
     # Already-tagged inputs can have different C layouts and overlapping sets.
     check("""
         struct Box: n: I64
-        choose := (i: I64) =>
+        choose := (i: I64): I64 | Bool | Box =>
             a: Bool | I64 := 10
             b: Box | Bool := Box{22}
             match i:
@@ -326,7 +326,7 @@ with TemporaryDirectory() as tmp:
     """)
     check("""
         side := (p: ~I64@): Bool => (p[0] += 1) > 0
-        fallback := (b: Bool, p: ~I64@) => value := b or (p[0] += 10); value
+        fallback := (b: Bool, p: ~I64@): I64 | Bool => value := b or (p[0] += 10); value
         score := (v: Bool | I64): I64 =>
             match v:
                 Bool: (b) => 1 if b
@@ -338,7 +338,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        set := (p: ~I64@, b: Bool) => p[0] = false if b else 42; p[0]
+        set := (p: ~I64@, b: Bool): I64 => p[0] = false if b else 42; p[0]
         answer: ~I64 := 0
         set(&answer, false)
         answer
@@ -351,7 +351,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        f := (n: I64) =>
+        f := (n: I64): Bool | U8@ =>
             v := g(n - 1) if n else true
             p := &v
             @p
@@ -388,7 +388,7 @@ with TemporaryDirectory() as tmp:
                 v := 1
                 old + v
             else: 0
-        forward := () =>
+        forward := (): I64 =>
             x := later()
             x.x if x is geo.Point else x
         later := () => 1 if false else geo.Point{40}
@@ -614,9 +614,9 @@ with TemporaryDirectory() as tmp:
         ("f := (v: Bool | I64): I64 => x := v if v is I64 else 0; v", "expected type 'I64'"),
         ("f := (v: Bool | I64): I64@ => &v if v is I64 else 0", "address of a value parameter"),
         ("f := (v: Bool | I64) => if v is I64: v = 2", "requires writable storage"),
-        ("bad := (b: Bool) =>\n  n := 1\n  &n if b else false", "cannot return the address of a local"),
-        ("grow := (b: Bool) =>\n  v := grow(false)\n  &v if b else 0", "recursive storage type"),
-        ("f := (b: Bool) => x := [1] if b else 0; 42", "mixed array result types"),
+        ("bad := (b: Bool): I64@ | Bool =>\n  n := 1\n  &n if b else false", "cannot return the address of a local"),
+        ("grow := (b: Bool) => if v := grow(false): &v if b else 0", "recursive storage type"),
+        ("f := (b: Bool): I64 => x := [1] if b else 0; 42", "mixed array result types"),
         ('v: I64@ | Bool := [3, "no"]', "same type"),
         ("f := (): I64@ | Bool => [1]", "local array storage"),
         ("v: I64@ | U8@ := 0", "null matches several variant alternatives"),

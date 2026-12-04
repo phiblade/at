@@ -303,7 +303,7 @@ with TemporaryDirectory() as temp:
         "value := add(reader())\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64) => slot = &n; 0\nvalue := 42\n")
+    (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64): I64 => slot = &n; 0\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
     (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"
                                  "  local := 42\n  View{&local}\nelse:\n  View{0}\n")

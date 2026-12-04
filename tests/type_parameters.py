@@ -43,7 +43,7 @@ with TemporaryDirectory() as directory:
         import motion: Velocity as V
         import layout as l
         import stdio
-        bump := (p: ~I64@) => @p += 1; @p
+        bump := (p: ~I64@): I64 => @p += 1; @p
         first := l.forward(V)
         alias := l.layout(m.Speed)
         stdio.puts(first.name)

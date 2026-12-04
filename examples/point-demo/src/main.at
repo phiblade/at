@@ -38,7 +38,7 @@ offset := (mark: Rune): geo.Offset =>
 		_: {}
 steps: ~geo.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 
-manhattan: geo.Metric := (dx: I64, dy: I64) =>
+manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
 	x + y

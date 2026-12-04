@@ -128,7 +128,7 @@ with TemporaryDirectory() as temp:
         ('f := (x: ~I64) => (x = 2)', 'assignment cannot supply a function result'),
         ('f := (x: ~I64): I64 => if x: x += 1', 'assignment cannot supply a function result'),
         ('f := (x: ~I64) => match x: _: x -= 1', 'assignment cannot supply a function result'),
-        ('f := (x: I64) => match x: _: (): I64 => n: ~I64 := 1; n += 1',
+        ('f := (x: I64): I64 => match x: _: (): I64 => n: ~I64 := 1; n += 1',
          'assignment cannot supply a function result'),
         ('f := (x: ~I64) => x += 1\nf(1)', 'assignment cannot supply a function result'),
         ('struct E: n: I64\nfail := (): I64 => throw E{}\nf := (x: ~I64) => fail() ?: E: x = 3',
@@ -158,7 +158,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Device: flags: ~U8
-        slot := (calls: ~I64@) => calls@ += 1; calls@ - 1
+        slot := (calls: ~I64@): I64 => calls@ += 1; calls@ - 1
         mask := (devices: ~Device@): U8 => devices[0].flags = 99; 5
         toggle := (p: ~U8@): U8 => p@ ^= 1; p@
         devices: ~Device[] := [{3}]
@@ -202,8 +202,8 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Flags: bits: ~U8
-        slot := (calls: ~I64@) => calls@ += 1; calls@ - 1
-        count := (items: ~Flags@) => items[0].bits = 255; U64(2)
+        slot := (calls: ~I64@): I64 => calls@ += 1; calls@ - 1
+        count := (items: ~Flags@): U64 => items[0].bits = 255; U64(2)
         flags: ~Flags[] := [{3}]
         calls: ~I64 := 0
         shifted := flags[slot(&calls)].bits <<= count(flags)
@@ -234,7 +234,7 @@ with TemporaryDirectory() as temp:
         portOrDefault(0) - 8080 + portOrDefault(42)
     """)
     check("""
-        tick := (count: ~I64@) => count@ += 1; count@
+        tick := (count: ~I64@): I64 => count@ += 1; count@
         calls: ~I64 := 0
         unless tick(&calls) == 1 or tick(&calls) > 0:
             calls += 100
@@ -299,7 +299,7 @@ with TemporaryDirectory() as temp:
         sum(9) - 3
     """)
     check("""
-        choose := (value: I64) =>
+        choose := (value: I64): I64 =>
             if value:
                 value := value + 2
                 if value == 42:
@@ -463,7 +463,7 @@ with TemporaryDirectory() as temp:
     check("do: 42\nwhile false", 0)
     # The subject, eligible guards, selected arm, and cleanup each run once, in order.
     check("""
-        mark := (trail: ~I64@, n: I64) => trail[0] = trail[0] * 10 + n; trail[0]
+        mark := (trail: ~I64@, n: I64): I64 => trail[0] = trail[0] * 10 + n; trail[0]
         trail: ~I64 := 0
         value := match mark(&trail, 1):
             2 if mark(&trail, 9): 0
@@ -531,7 +531,7 @@ with TemporaryDirectory() as temp:
         n
     """)
     check("""
-        bump := (p: ~I64@) => p[0] += 2; p[0]
+        bump := (p: ~I64@): I64 => p[0] += 2; p[0]
         add := (a: I64, b: I64) => a + b
         n: ~I64 := 40
         sum := add(n, match bump(&n): _: 2)
@@ -592,7 +592,7 @@ with TemporaryDirectory() as temp:
         ("n := 1\nwhile n: n = 0", "assignment requires writable storage"),
         ("struct S: n: I64\nwhile S{1}: 42", "condition requires a boolean, number, or pointer"),
         ("x := while false: 42", "expected an expression"),
-        ("f := () =>\n  while false: 42", "function must end with an expression"),
+        ("f := (): I64 =>\n  while false: 42", "function must end with an expression"),
         ("v := if true: while false: 42", "conditional branch must end with a value"),
         ("do 1\nwhile false", "expected ':' after do"),
         ("do:\nwhile false", "expected an indented do body"),
@@ -603,12 +603,12 @@ with TemporaryDirectory() as temp:
         ("do: local := 0\nwhile local\nlocal", "unknown name"),
         ("do: if true: local := 0\nwhile local", "unknown name"),
         ("struct S: n: I64\ndo: s := S{0}\nwhile s", "condition requires a boolean, number, or pointer"),
-        ("f := () =>\n  do: 42\n  while false", "function must end with an expression"),
+        ("f := (): I64 =>\n  do: 42\n  while false", "function must end with an expression"),
         ("if 1:\n  2\n   3", "unexpected indentation"),
         ("if 1:\n  x := 3\n  x\nx", "unknown name"),
         ("if 1: x := 3\nelse: x\n0", "unknown name"),
         ("if 1: x := 2; x := 3\n0", "duplicate local name"),
-        ("f := () =>\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
+        ("f := (): I64 =>\n  if 1: x := 1\n  else: 2", "conditional branch must end with a value"),
         ("struct S: a: I64\nif S{1}: 42", "condition requires a boolean, number, or pointer"),
         ("struct S: a: I64\nS{1} < 4", "expected type 'I64', got 'S'"),
         ("struct S: a: I64\nx := 1 if 1 else S{2}\nx", "expected type 'I64', got 'variant'"),

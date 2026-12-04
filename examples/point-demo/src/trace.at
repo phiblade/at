@@ -23,7 +23,7 @@ sampleAt := (view: Samples, index: I64): I64@ throws MissingSample =>
 	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 	&view.data[index]
 
-last := (view: Samples): I64@ throws UnreadableTrace =>
+last := (view: Samples) throws UnreadableTrace =>
 	sampleAt(view, I64(view.count) - 1) ?: MissingSample: UnreadableTrace({count = view.count})
 
 # Step the caller's pointer back one element and read the sample there.
@@ -33,7 +33,7 @@ previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
 	cursor@@
 
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
-encode := (samples: I64@, count: I64) =>
+encode := (samples: I64@, count: I64): EncodeResult =>
 	if samples == 0 or count <= 0 or count > 9:
 		InvalidInput
 	else:

@@ -56,7 +56,7 @@ with TemporaryDirectory() as temp:
         v
     """)
     check("""
-        bump := (x: ~I64@) => @x += 1; @x
+        bump := (x: ~I64@): I64 => @x += 1; @x
         x: ~I64 := 40
         p := alloc(bump(&x))
         q := alloc(bump(&x))
@@ -111,11 +111,11 @@ with TemporaryDirectory() as temp:
         value
     """)
     check("""
-        redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@) =>
+        redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@): I64 =>
             @slot = other
             @calls += 1
             2
-        counted := (p: ~I64@, calls: ~I64@) => @calls += 1; p
+        counted := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; p
         calls: ~I64 := 0
         first: ~I64~@ := alloc(40)
         other := alloc(2)
@@ -166,7 +166,7 @@ with TemporaryDirectory() as temp:
 
     # Force allocator failure. An initializer still runs once, and its value is never stored through null.
     check("""
-        bump := (p: ~I64@) => @p += 1; @p
+        bump := (p: ~I64@): I64 => @p += 1; @p
         n: ~I64 := 0
         p := alloc(bump(&n))
         live := p != 0
@@ -223,13 +223,13 @@ with TemporaryDirectory() as temp:
         ("p := alloc(1); realloc(p, 2, 3)", "expected ')'"),
         ("realloc(0, 2)", "pointer to a complete object type"),
         ("realloc([1, 2], 3)", "pointer to a complete object type"),
-        ("f := () => 42\nrealloc(f, 3)", "pointer to a complete object type"),
+        ("f := (): I64 => 42\nrealloc(f, 3)", "pointer to a complete object type"),
         ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
         ("import cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
         ("p := alloc(1); realloc(p, true)", "allocation count must be an integer"),
         ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
-        ("f := () => x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
-        ("f := () => x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
+        ("f := (): I64@ => x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
+        ("f := (): I64@ => x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
         ("struct S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
     ]:
         check(source, error=message)

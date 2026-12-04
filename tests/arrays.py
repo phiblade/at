@@ -46,7 +46,7 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([root / "strict"]).returncode == 42
 
     check("""
-        index := (calls: ~I64@) => @calls += 1; @calls
+        index := (calls: ~I64@): I64 => @calls += 1; @calls
         cols := 3
         grid: ~I64[][cols] := [[1, 2, 3], [4, 5, 6]]
         calls: ~I64 := -1
@@ -64,7 +64,7 @@ with TemporaryDirectory() as temp:
         42 if copy.cells[1][2] == 6 and board.cells[1][2] == 255 and blank.cells[1][2] == 0
     """)
     check("""
-        total := () =>
+        total := (): I64 =>
             blocks := [[[one(), 2], [3, 4]], [[5, 6], [7, 14]]]
             sum: ~I64 := 0
             for block in blocks:
@@ -85,7 +85,7 @@ with TemporaryDirectory() as temp:
         40 + numbers[(i += 1)] + i + numbers[0]
     """)
     check("""
-        answer := () => flags: Bool[] := [false, true]; 42 if flags[1]
+        answer := (): I64 => flags: Bool[] := [false, true]; 42 if flags[1]
         answer()
     """)
     check("""
@@ -102,11 +102,11 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         pick := (): I64 => arr := [forward(), forward()]; arr[1]
-        forward := () => p := 42; p
+        forward := (): I64 => p := 42; p
         pick()
     """)
     check("""
-        second := (flag: Bool) =>
+        second := (flag: Bool): I64 =>
             a: I64[] := [true, 42] if flag else [false, 0]
             b: ~I64[] := a
             b[0] = b[1]
@@ -161,7 +161,7 @@ with TemporaryDirectory() as temp:
         check(source, error)
     check("""
         import lib
-        get := () => boxes: lib.Box[2] := [lib.Box{1}, {20}]; boxes[1].n
+        get := (): I64 => boxes: lib.Box[2] := [lib.Box{1}, {20}]; boxes[1].n
         boxes: ~lib.Box[] := [{1}, {20}]
         boxes[1].n += 2
         boxes[1].n + get()
@@ -182,7 +182,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Box: n: ~I64
-        sum := () =>
+        sum := (): I64 =>
             total: ~I64 := 0
             for box in [makeBox(12), makeBox(30)]: total += box.n
             total
@@ -238,7 +238,7 @@ with TemporaryDirectory() as temp:
         observed + pick(a, 1)
     """)
     check("""
-        forward := (p: Bool@) => saved := p; score(saved)
+        forward := (p: Bool@): I64 => saved := p; score(saved)
         score := (flags: Bool@) => 42 if @flags
         flags := [true]
         forward(flags)
@@ -264,7 +264,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         read := (p: I64@) => @p
-        update := (p: ~I64@, q: I64@) =>
+        update := (p: ~I64@, q: I64@): I64 =>
             alias := p
             stored := alias@ = read(p) + 1
             p[1] += stored
@@ -274,29 +274,29 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         import lib
-        update := (p: ~lib.Box@) =>
+        update := (p: ~lib.Box@): I64 =>
             p[1].n += p[0].n
             lib.read(p)
         boxes: ~lib.Box[] := [{10}, {22}]
         update(boxes) + boxes[1].n
     """)
     check("""
-        set := (flag: ~Bool@) => flag@ = true; flag@
+        set := (flag: ~Bool@): Bool => flag@ = true; flag@
         flags: ~Bool[] := [false]
         42 if set(flags) and flags[0]
     """)
     # The target index runs once, before the RHS overwrites that same element.
     check("""
-        index := (calls: ~I64@) => calls[0] += 1; calls[0]
-        replace := (p: ~I64@) => p[1] = 99; 2
-        update := (p: ~I64@, calls: ~I64@) => stored := p[index(calls)] += replace(p); stored
+        index := (calls: ~I64@): I64 => calls[0] += 1; calls[0]
+        replace := (p: ~I64@): I64 => p[1] = 99; 2
+        update := (p: ~I64@, calls: ~I64@): I64 => stored := p[index(calls)] += replace(p); stored
         values: ~I64[] := [0, 18]
         calls: ~I64[] := [0]
         stored := update(values, calls)
         stored + values[1] + calls[0] * 2
     """)
     check("""
-        bump := (p: ~I64@) => p@ = @p + 1; p@
+        bump := (p: ~I64@): I64 => p@ = @p + 1; p@
         count: ~I64 := 40
         alias := &count
         bump(alias)
@@ -315,7 +315,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         import lib
-        read := (box: lib.Box@) => view: lib.Box@ := box; @view.n
+        read := (box: lib.Box@): I64 => view: lib.Box@ := box; @view.n
         boxes: ~lib.Box[] := [{0}, {21}]
         cursor: ~lib.Box~@ := 0
         cursor = boxes
@@ -357,7 +357,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         import lib
-        index := (calls: ~I64@) => calls[0] += 1; calls[0]
+        index := (calls: ~I64@): I64 => calls[0] += 1; calls[0]
         boxes: ~lib.Box[] := [{1}, {1}]
         calls: ~I64 := -1
         distinct := &boxes[index(&calls)] != &boxes[index(&calls)]
@@ -367,7 +367,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Pair: x: I64; y: ~I64
-        step := (calls: ~I64@) => calls[0] += 1; 1
+        step := (calls: ~I64@): I64 => calls[0] += 1; 1
         pairs: ~Pair[] := [{1, 10}, {2, 20}, {3, 12}]
         p: ~Pair~@ := pairs
         start: Pair@ := p
@@ -390,8 +390,8 @@ with TemporaryDirectory() as temp:
         42 if chosen == p and @chosen == 21 and (p + -1)@ == 10
     """)
     check("""
-        span := (p: I64@, q: I64@) => advanced := p + stride(); advanced - q
-        stride := () => amount := 2; amount
+        span := (p: I64@, q: I64@): I64 => advanced := p + stride(); advanced - q
+        stride := (): I64 => amount := 2; amount
         values := [10, 20, 42]
         p: I64@ := values
         fromEnd := (0 if false else p) + (true if false else 2)
@@ -399,7 +399,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         set := (p: ~Bool@): Void => p@ = true
-        change := (flag: ~Bool) => set(&flag); flag
+        change := (flag: ~Bool): Bool => set(&flag); flag
         read := (p: Bool@) => @p
         original := (flag: Bool) => read(&flag)
         flag := false
@@ -408,15 +408,15 @@ with TemporaryDirectory() as temp:
     check("""
         import lib
         struct Outer: box: ~lib.Box
-        bump := (p: ~I64@) => p[0] += 1; p[0]
+        bump := (p: ~I64@): I64 => p[0] += 1; p[0]
         update := (p: ~Outer@) => bump(&(@p).box.n)
         obj: ~Outer := {{41}}
         update(&obj)
         lib.read(&obj.box)
     """)
     check("""
-        nextIndex := (calls: ~I64@) => calls[0] += 1; calls[0]
-        bump := (p: ~I64@) => p@ = @p + 1; p@
+        nextIndex := (calls: ~I64@): I64 => calls[0] += 1; calls[0]
+        bump := (p: ~I64@): I64 => p@ = @p + 1; p@
         update := (p: ~I64@) => bump(&p[0])
         calls: ~I64 := 0
         values: ~I64[] := [0, 40, 0]
@@ -426,7 +426,7 @@ with TemporaryDirectory() as temp:
     # A later call can now mutate a named operand or initializer through its address.
     check("""
         struct Pair: a: I64; b: I64
-        set := (p: ~I64@) => p@ = 1; p@
+        set := (p: ~I64@): I64 => p@ = 1; p@
         sum := (a: I64, b: I64) => a + b
         n: ~I64 := 41
         a := n + set(&n)
@@ -461,7 +461,7 @@ with TemporaryDirectory() as temp:
         boxes[1].n
     """)
     check("""
-        relay := (p: Bool@) => alias: Bool@ := p; &@alias
+        relay := (p: Bool@): Bool@ => alias: Bool@ := p; &@alias
         absent := (): Bool@ => 0
         flag := true
         42 if relay(&flag)@ and absent() == 0
@@ -487,8 +487,8 @@ with TemporaryDirectory() as temp:
     # Both spellings name writable storage. A computed target runs once and
     # a compound update captures its old value before the RHS writes to it.
     check("""
-        select := (p: ~I64@, calls: ~I64@) => @calls += 1; p
-        replace := (p: ~I64@) => p@=100; 2
+        select := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; p
+        replace := (p: ~I64@): I64 => p@=100; 2
         x: ~I64 := 0
         calls: ~I64 := 0
         p := &x
@@ -583,7 +583,7 @@ with TemporaryDirectory() as temp:
     # Borrow the selected field before the next argument redirects the base.
     check("""
         struct Row: data: ~I64[1]
-        redirect := (slot: ~Row~@@, other: ~Row@) => slot@ = other; 21
+        redirect := (slot: ~Row~@@, other: ~Row@): I64 => slot@ = other; 21
         put := (data: ~I64@, n: I64): Void => data[0] = n
         a: ~Row := {}; b: ~Row := {}
         p: ~Row~@ := &a
@@ -594,17 +594,17 @@ with TemporaryDirectory() as temp:
     local_address = "cannot return the address of a local"
     param_address = "cannot return the address of a value parameter"
     for source, error in [
-        ("f := () => n := 1; &n", local_address),
+        ("f := (): I64@ => n := 1; &n", local_address),
         ("f := (p: I64@) => &p", param_address),
-        ("f := (p: I64@) => copy := p; &copy", local_address),
-        ("f := () => n := 1; p := &n; slot := &p; slot@", local_address),
-        ("f := () => n := 1; p := &n; slot := &p; triple := &slot; triple[0][0]", local_address),
+        ("f := (p: I64@): I64@@ => copy := p; &copy", local_address),
+        ("f := (): I64@ => n := 1; p := &n; slot := &p; slot@", local_address),
+        ("f := (): I64@ => n := 1; p := &n; slot := &p; triple := &slot; triple[0][0]", local_address),
         ("f := (n: ~I64): ~I64@ => &n", param_address),
         ("import lib\nf := (b: lib.Box) => &b.n", param_address),
-        ("f := () => a := [1]; p := &a[0]; 0 + p", local_address),
+        ("f := (): I64@ => a := [1]; p := &a[0]; 0 + p", local_address),
         ("f := (p: I64@, yes: Bool): I64@ => n := 1; p if yes else &n", local_address),
         ("f := (): I64@ => [1, 2]", "cannot return a pointer to local array storage"),
-        ("f := () => a := [1]; p: I64@ := a; p", "cannot return a pointer to local array storage"),
+        ("f := (): I64@ => a := [1]; p: I64@ := a; p", "cannot return a pointer to local array storage"),
         ("f := (p: I64@): ~I64@ => p", "requires writable storage"),
         ("f := (p: I64@): Bool@ => p", "expected pointer of type 'Bool@'"),
         ("f := (p: ~I64@): I64@ => p\nn: ~I64 := 1; f(&n)@ = 2", "requires writable storage"),

@@ -47,10 +47,10 @@ with TemporaryDirectory() as temp:
     # A single handler on the call line may have an indented body of its own.
     build("""
         import ports
-        recover := (n: I64) =>
+        recover := (n: I64): I64 =>
             ports.read(
                 n
-            ) ?: ports.InvalidPort: (err: ports.InvalidPort) =>
+            ) ?: ports.InvalidPort: (err: ports.InvalidPort): I64 =>
                 value := err.value
                 value - 69964
         count: ~I64 := 0
@@ -179,7 +179,7 @@ with TemporaryDirectory() as temp:
         type Plain = (I64): I64
         clean := (x: I64) => x
         choose := (flag: Bool) => ports.relay if flag else clean
-        apply := (flag: Bool) =>
+        apply := (flag: Bool): I64 =>
             f := choose(flag)
             if f is Reader:
                 f(70000) ?:
@@ -225,7 +225,7 @@ with TemporaryDirectory() as temp:
             if flag: panic Broken{0}
             42
         choose := (flag: Bool) => read if flag else switchOn
-        apply := (flag: Bool) =>
+        apply := (flag: Bool): I64 =>
             f := choose(flag)
             if f is Reader: f(42)?
             else: f(false)!
@@ -402,7 +402,7 @@ with TemporaryDirectory() as temp:
         count := (n: I64) =>
             fetch(n) ?:
                 Bad: (e: Bad) => {e.n}
-        fetch := (n: I64) =>
+        fetch := (n: I64): Count =>
             if n < 0: throw failure(n)
             Count{n}
         failure := (n: I64) => Bad{-n}
@@ -516,16 +516,30 @@ with TemporaryDirectory() as temp:
     assert [line.split(": ", 1)[1] for line in lines] == [
         "uncaught LoadFault", "caused by panic InvalidSave", "caused by InvalidPort"], lines
     build(wrappers + dedent("""
-        one := () => start() ?: LoadFault: (error) => return error.code
+        one := (): I64 => start() ?: LoadFault: (error): I64 => return error.code
         two := () => load() !: InvalidSave: (error) => error.code
         three := () => blank() ?: LoadFault: (error) => error.code
-        early := () =>
+        early := (): I64 =>
             start() ?: LoadFault: return 42
         42 if one() == 42 and early() == 42 and two() == 40 and three() == 0 and one() == 42
     """), slots=3)
     run()
     build(wrappers + "start()?", slots=2)
     run(1, "exception pool exhausted raising LoadFault")
+
+    mapped = dedent("""
+        import ports
+        struct InvalidSave: code: I64
+        load := () throws InvalidSave =>
+            ports.read(70000) ?: ports.InvalidPort: InvalidSave((err): InvalidSave =>
+                code := err.value - 69958
+                {code}
+            )
+        load() ?: InvalidSave: (err) => err.code
+    """)
+    build(mapped, slots=2)
+    run()
+    build(mapped.replace("(err): InvalidSave =>", "(err) =>"), error="declare a result type")
 
     # A cleanup error attached to the original and one attached to the wrapper survive.
     wrapped_cleanup = wrappers + dedent("""
@@ -559,6 +573,30 @@ with TemporaryDirectory() as temp:
     build(nested, slots=1)
     run(1, "exception pool exhausted raising InvalidPort")
 
+    # An explicit failure contract and an inferred successful result work together
+    # on forward calls, standalone lambdas, match bodies, and callback types.
+    inferred = dedent("""
+        struct Bad: code: I64
+        type Reader = (I64): I64 throws Bad
+        forward := (n: I64) throws Bad => read(n)?
+        read := (n: I64): I64 throws Bad =>
+            if n < 0: throw Bad{-n}
+            n
+        callback: Reader := (n: I64) throws Bad =>
+            match n:
+                0: 0
+                _: forward(n)?
+    """)
+    build(inferred + "callback(-42) ?: Bad: (err) => err.code")
+    run()
+    build(inferred + "callback(42)", error="requires '?'")
+    build(inferred + "wrong := () throws Bad => x := 42; x", error="declare a result type")
+    build(inferred + "sink := (): Void => return\nread(-1) ?: Bad: () => sink()",
+          error="Void")
+    build(inferred + "broken := () throws Bad! => read(1)?", error="checked exception 'Bad'")
+    build("struct Bad: code: I64\nmayPanic := () throws Bad! => 42\nmayPanic()!", slots=0)
+    run()
+
     defs = "struct Bad: n: I64\nbad := (): I64 throws Bad => throw Bad{1}\n"
     for source, diagnostic in [
         (defs + "f := (): I64 throws Bad, Bad! => 42", "both checked and panic"),
@@ -584,7 +622,7 @@ with TemporaryDirectory() as temp:
         (defs + "forward := () => bad()?\nforward()", "requires '?'"),
         (defs + "forward := () => bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
         (defs + "forward := () => throw Bad{2}", "declare a result type"),
-        (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "recovery value"),
+        (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "declare a result type"),
         (defs + "type Plain = (): I64\nf: Plain := bad", "incompatible function signature"),
         (defs + "type Reader = (): I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
         (defs + "type Reader = (): I64 throws Bad, Bad", "duplicate exception type"),

@@ -117,7 +117,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 An explicit `: Void` result runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Bind a lambda with `name := (parameters) => body`. Add `: Type` before `=>` to declare the result, or omit it to infer the type. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
+The compiler accepts uniquely named file-scope functions with positional parameters. Bind a lambda with `name := (parameters) => body`. Omit the result type for one value-producing expression, including a multiline `match` with one expression per arm. Write `: Type` when the body has multiple statements or an explicit `return`. Write `: Void` when it returns no value. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -246,12 +246,12 @@ step := increment
 twice(step, 40)  # 42
 ```
 
-A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. The compiler infers the result type from explicit returns and the fallthrough expression, combining alternatives as it does for a `match`. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. A single expression can supply the result type. A body with several statements or an explicit `return` requires a declared result. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
 
 ```text
 twice((x: I64) => x + 1, 40)  # 42
 
-advance: Transform := (x: I64) =>
+advance: Transform := (x: I64): I64 =>
 	doubled := x * 2
 	doubled + 1
 advance(20)  # 41
@@ -261,7 +261,7 @@ The parameter and result types must match the signature exactly, including point
 
 ## Propagate or handle exceptions and panics
 
-Declare an ordinary structure for the payload. A named function or lambda can list its failures after `throws` or omit the clause and let the compiler infer them. Use `?` to propagate a checked exception or `?:` to handle it.
+Declare an ordinary structure for the payload. A named function or lambda can list its failures after `throws` or omit the clause and let the compiler infer them. A single-expression body can infer its result with either spelling. Use `?` to propagate a checked exception or `?:` to handle it.
 
 ```text
 struct InvalidPort: value: I64
@@ -270,15 +270,15 @@ port := (n: I64): I64 throws InvalidPort =>
 	if n < 1 or n > 65535: throw InvalidPort{n}
 	n
 
-readPort := (n: I64): I64 => port(n)?
+readPort := (n: I64) throws InvalidPort => port(n)?
 
 chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
 	8080 if err.value > 65535 else 80
 ```
 
-`readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Cleanup can contribute additional failures. Writing an explicit clause makes the compiler report any escaping failure outside that list.
+`readPort` declares `InvalidPort` and infers `I64` from the call to `port`. Handling a failure removes it from the inferred contract. Cleanup can contribute additional failures. Writing an explicit clause makes the compiler report any escaping failure outside that list.
 
-A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its inferred contract.
+A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its declared contract.
 
 ```text
 type Reader = (I64): I64 throws InvalidPort
@@ -536,7 +536,7 @@ This returns `42`. Passing a named array to a `T@` parameter passes the address 
 ## Write through a pointer
 
 ```text
-bump := (p: ~I64@) =>
+bump := (p: ~I64@): Void =>
 	@p += 1
 
 count: ~I64 := 41
@@ -589,7 +589,7 @@ readOr := (p: I64@, fallback: I64): I64 =>
 ## Redirect a caller’s pointer
 
 ```text
-redirect := (slot: I64~@@, target: I64@) =>
+redirect := (slot: I64~@@, target: I64@): Void =>
 	@slot = target
 
 first := 10

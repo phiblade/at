@@ -68,7 +68,7 @@ with TemporaryDirectory() as temp:
     """)
     run()
     build("""
-        count := (start: I64, stop: I64, step: I64) =>
+        count := (start: I64, stop: I64, step: I64): I64 =>
             hits: ~I64 := 0
             for i from start to stop by step: hits = hits + 1
             hits
@@ -87,7 +87,7 @@ with TemporaryDirectory() as temp:
     run(0)
 
     # The range is empty, but a dynamic zero step must still fail before the body.
-    (root / "lib.at").write_text("count := (by: I64) =>\n  for i from 0 to 0 by by: i\n  42\n")
+    (root / "lib.at").write_text("count := (by: I64): I64 =>\n  for i from 0 to 0 by by: i\n  42\n")
     build("import lib\nlib.count(0)")
     run(1, "lib.at:2: range step must be nonzero")
 
@@ -108,7 +108,7 @@ with TemporaryDirectory() as temp:
         ("for i from 0 to 3: i := 1", "duplicate local name"),
         ("for i from i to 3: i", "unknown name"),
         ("for i from 0 to 3: i\ni", "unknown name"),
-        ("f := () => for i from 0 to 3: i", "function must end with an expression"),
+        ("f := (): I64 => for i from 0 to 3: i", "function must end with an expression"),
         ("struct S: n: I64\nfor i from S{1} to 3: i", "expected type 'I64', got 'S'"),
         ("struct S: n: I64\nfor i from 0 to S{1}: i", "expected type 'I64', got 'S'"),
         ("struct S: n: I64\nfor i from 0 to 3 by S{1}: i", "expected type 'I64', got 'S'"),

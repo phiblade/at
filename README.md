@@ -290,7 +290,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Conditional expressions.** Each `if … else` selects a coordinate’s absolute value. The lambda returns their sum, so it fits the same `Metric` type as `squaredLength`. [main.at](examples/point-demo/src/main.at#L41-L44)
 >
 > ```julia
-> manhattan: geo.Metric := (dx: I64, dy: I64) =>
+> manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
 >     x := -dx if dx < 0 else dx
 >     y := -dy if dy < 0 else dy
 >     x + y
@@ -352,10 +352,10 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     geo.translate(&position, steps[j])
 > ```
 
-> **Pre-test loops and inferred results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. With no declared result type, At infers `I64 | EncodeError` from the packed number and the two error ordinals. [trace.at](examples/point-demo/src/trace.at#L36-L48)
+> **Pre-test loops and variant results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. The declared result, `EncodeResult`, holds either the packed number or an error ordinal. [trace.at](examples/point-demo/src/trace.at#L36-L48)
 >
 > ```julia
-> encode := (samples: I64@, count: I64) =>
+> encode := (samples: I64@, count: I64): EncodeResult =>
 >     if samples == 0 or count <= 0 or count > 9:
 >         InvalidInput
 >     else:
@@ -490,7 +490,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 >     &view.data[index]
 >
-> last := (view: Samples): I64@ throws UnreadableTrace =>
+> last := (view: Samples) throws UnreadableTrace =>
 >     sampleAt(view, I64(view.count) - 1) ?: MissingSample: UnreadableTrace({count = view.count})
 > ```
 

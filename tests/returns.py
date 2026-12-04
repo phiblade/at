@@ -36,11 +36,11 @@ with TemporaryDirectory() as temp:
         42 if n == 0 and scan(3) == 3 and scan(11) == -1
     """)
     check("""
-        identity := (T: Type) => return sizeof(T)
-        next := (n: I64) =>
+        identity := (T: Type): I64 => return sizeof(T)
+        next := (n: I64): I64 =>
             if n: return next(n - 1)
             42
-        value := (flag: Bool) =>
+        value := (flag: Bool): I64 | Bool =>
             if flag: return next(2)
             false
         v := value(true)
@@ -50,20 +50,20 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Point: x: I64
-        point := (flag: Bool) => if flag: return Point{42}
+        point := (flag: Bool): Point => if flag: return Point{42}
         point(true).x + point(false).x
     """)
     check("""
-        projected := (flag: Bool) => 2 * (if flag: return 42
+        projected := (flag: Bool): I64 => 2 * (if flag: return 42
         else: 10)
         projected(true) + projected(false) - 20
     """)
     check("""
-        proc := () => return
-        f := (x: I64) => return x + 1
+        proc := (): Void => return
+        f := (x: I64): I64 => return x + 1
         matched := (x: I64): I64 =>
             v := match x:
-                _: (i: I64) =>
+                _: (i: I64): I64 =>
                     if i: return i
                     0
             v + 1
@@ -71,7 +71,7 @@ with TemporaryDirectory() as temp:
         matched(f(40))
     """)
     check("""
-        descend := (n: I64) => if n: return descend(n - 1)
+        descend := (n: I64): I64 => if n: return descend(n - 1)
         42 + descend(3)
     """)
     check("""
@@ -135,7 +135,7 @@ with TemporaryDirectory() as temp:
         fail := (): I64 => throw E{40}
         f := (): I64 =>
             value := fail() ?:
-                E: (e: E) => return e.n
+                E: (e: E): I64 => return e.n
             value + 2
         f()
     """)
@@ -167,10 +167,43 @@ with TemporaryDirectory() as temp:
         ("return 42", "return requires a function or lambda"),
         ("f := (): Void => return 42", "requires a bare return"),
         ("f := (): I64 => return", "return requires a value"),
-        ("f := (n: I64) =>\n    if n: return\n    1", "bare return"),
+        ("f := (n: I64): I64 =>\n    if n: return\n    1", "return requires a value"),
         ("f := (): I64 => return \"wrong\"", "expected"),
-        ("f := () => return\nv := f()", "Void call"),
-        ("f := (p: ~I64@) => return p@ += 1", "assignment cannot supply"),
+        ("f := (): Void => return\nv := f()", "Void call"),
+        ("f := (p: ~I64@): I64 => return p@ += 1", "assignment cannot supply"),
         ("f := (x: I64): I64@ =>\n    if x: return &x\n    0", "value parameter"),
     ]:
         check(source, error=error)
+
+    # Result visibility is lexical. Wrapping a single expression across lines
+    # or returning a separately annotated lambda keeps the outer result inferable.
+    check("""
+        select := (n: I64) =>
+            match n:
+                0: 0
+                _: (v) => v + 1
+        factory := () => (): I64 =>
+            base := 40
+            return select(base)
+        add := (x: I64, y: I64) => x + y
+        total := () => add(
+            factory()(),
+            1,
+        )
+        total()
+    """)
+    needs_result = "declare a result type"
+    for source in [
+        "f := () => x := 42; x",
+        "f := () => return 42",
+        "f := () => return",
+        "f := () => if true: return 42",
+        "f := () => match 1:\n  _: x := 42; x",
+        "f := () => 2 + (if true: x := 40; x\nelse: 0)",
+        "type F = (): I64\nf: F := () => x := 42; x",
+        "f := (): I64 => match 1: _: () => x := 42; x",
+        "g := (T: Type) => x := sizeof(T); x",
+    ]:
+        check(source, error=needs_result)
+    check("sink := (): Void => return\nf := () => sink()", error="Void")
+    check("f := () => match 1: _: (): Void => return", error=needs_result)

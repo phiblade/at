@@ -329,6 +329,7 @@ typedef struct {
 /* Collect callable exits and apply the result conversion at the lexical boundary. */
 typedef struct ReturnBlock {
     Body body;
+    bool needs_result_annotation;
     Expr *sites;
     TypeRef declared; /* Optional result annotation on an inline arm lambda. */
     Type *expected;

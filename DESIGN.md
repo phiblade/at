@@ -363,12 +363,12 @@ foo(..g)  # Same arguments as foo(g.a, g.b).
 
 ## Functions and callable values
 
-Bind a lambda directly to a file-scope name with `:=` to declare a function. The optional `: Type` gives its result. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
+Bind a lambda directly to a file-scope name with `:=` to declare a function. A result annotation follows the parameter list. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
 
 **Declare helpers in the narrowest scope that uses them.** Use an inline lambda when a short callback reads naturally at the call site. Give it a local name when the name explains its purpose or the enclosing function uses it more than once. Move a helper to file scope when several functions share it or another module needs to import it.
 
 ```text
-distanceSquared := (dx: I64, dy: I64) =>
+distanceSquared := (dx: I64, dy: I64): I64 =>
     square := (n: I64) => n * n
     square(dx) + square(dy)
 ```
@@ -379,7 +379,7 @@ Let the final expression supply the value and use `return` when a path needs to 
 squared := (x: I64) => x * x
 ```
 
-The agreed declaration style permits an inferred result for a single expression, including a `match` with a single result expression per arm. Write the result type on multi-statement bodies and always write `: Void` for a callable that returns no value. Declare each escaping checked exception or panic. At present the compiler also accepts inferred contracts and multi-statement result inference. Requiring these declarations across existing programs is a separate migration. Bodyless C declarations and callable type aliases require an explicit result.
+The compiler infers the result of a single value-producing expression, including a `match` with a single result expression per arm. Physical line breaks do not affect inference. Write the result type on a callable with multiple statements or an explicit `return`, and always write `: Void` for a callable that returns no value. These rules apply to named functions, standalone lambdas and inline arm lambdas. A single-expression function can declare its failures independently, as in `readPort := (file: File) throws InvalidPort => parsePort(file)?`. Bodyless C declarations and callable type aliases require an explicit result.
 
 ```text
 clear := (value: ~I64@): Void =>
@@ -410,7 +410,7 @@ square := (x: I64) => x * x
 
 Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-A function with a `: Void` result executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. Explicit results and the fallthrough result participate in the same type inference as alternative match arms. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
+A function with a `: Void` result executes its body for side effects. Its exception contract can be declared or inferred. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. The compiler checks each return and the fallthrough value against the declared result. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
 
 Reference parameters are explicit:
 
