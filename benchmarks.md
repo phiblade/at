@@ -28,6 +28,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-03 | `90dda5d` | point-demo · `d6a67b5` | 2,280 | 3.96 (3.74–7.33) | 63.64 (60.05–88.74) | 125.00 (120.24–168.64) |
 | 2026-12-03 | `d6a67b5` | warlock-at · `bf4a469` | 25,244 | 31.11 (27.71–44.84) | 648.52 (594.35–787.17) | 1,633.73 (1,560.19–1,740.84) |
 | 2026-12-03 | `90dda5d` | warlock-at · `bf4a469` | 25,244 | 30.87 (29.30–34.92) | 644.70 (594.27–731.44) | 1,592.91 (1,485.99–1,720.43) |
+| 2026-12-04 | `744a980` | point-demo · `d6a67b5` | 2,280 | 4.07 (3.84–11.96) | 67.74 (62.75–145.90) | 130.99 (126.52–179.07) |
+| 2026-12-04 | `744a980` | warlock-at · `bf4a469` | 25,244 | 32.93 (30.45–43.20) | 674.27 (598.05–773.74) | 1649.30 (1574.58–1810.72) |
+| 2026-12-04 | `52c91a1` | point-demo · `d6a67b5` | 2,280 | 4.39 (3.90–7.30) | 66.10 (63.38–91.30) | 142.28 (123.99–209.23) |
+| 2026-12-04 | `52c91a1` | warlock-at · `bf4a469` | 25,244 | 36.37 (31.84–53.04) | 685.21 (626.90–764.52) | 1752.64 (1609.34–2009.36) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -50,6 +54,8 @@ For inline single-case handlers (`90dda5d`), both compilers read the same point 
 The runner discards one warm-up for each stage. Each measured iteration starts a fresh At process, resolves imports, checks the program, and writes C to disk. At’s `--emit-c` driver expects its backend to create an output file, so the runner supplies a shell stub that creates an empty placeholder. The At time includes that handoff and publication of the C file.
 
 The runner then invokes the real C compiler twice on that file, once with `-std=c11 -O0 -g -c` and once with `-std=c11 -O2 -g0 -c`. Both stop at the object file. Linking, package installation, SDK flag discovery, and building At itself are outside the measurements. [Timing runner](tools/time-compile.py)
+
+For the project alias resolver (`52c91a1`), both compilers used the same pinned workloads. Warlock's emitted C matched byte-for-byte after normalizing the path to the compiler checkout. Across 40 additional paired front-end runs in alternating order, the median new-minus-old difference was −1.39 ms.
 
 ## Repeat the measurements
 
