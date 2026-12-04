@@ -353,6 +353,14 @@ foo(..g)  # Same arguments as foo(g.a, g.b).
 
 Bind a lambda directly to a file-scope name with `:=` to declare a function. The optional `: Type` gives its result. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
 
+**Declare helpers in the narrowest scope that uses them.** Use an inline lambda when a short callback reads naturally at the call site. Give it a local name when the name explains its purpose or the enclosing function uses it more than once. Move a helper to file scope when several functions share it or another module needs to import it.
+
+```text
+distanceSquared := (dx: I64, dy: I64) =>
+    square := (n: I64) => n * n
+    square(dx) + square(dy)
+```
+
 **Idiomatic At omits what the compiler can infer.** Let the final expression supply the value and use `return` when a path needs to exit early. Let the compiler infer the result type and the exceptions propagated by calls. In the point demo, this one call supplies both the `I64@` result and the checked `MissingSample` contract.
 
 ```text
@@ -913,6 +921,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Chained comparisons are optional and low priority.
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
 - Consider lexical closures for callbacks that capture enclosing locals. Use a Flecs callback to work out what it may capture and how long those values must live.
+- Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
 - Consider `elif condition:` for successive branches aligned with a block `if`.
