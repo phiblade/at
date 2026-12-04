@@ -26,3 +26,31 @@ with TemporaryDirectory() as tmp:
     ]:
         result = subprocess.run([at, "game/main.at", *graph, *extra], cwd=root, text=True, capture_output=True)
         assert result.returncode and diagnostic in result.stderr, result
+
+    # Each alias belongs to its own package. A dependency can use a different name
+    # for itself, and unrelated source files can share a dependency's name.
+    graph = ["--package", "app", "game", "--as", "game",
+             "--dep", "app", "scores", "outer", "--package", "outer", "outer", "--as", "stats"]
+    (root / "game/nested").mkdir()
+    (root / "game/scores.at").write_text("baseline := 1\n")
+    (root / "game/nested/scores.at").write_text("bonus := 2\n")
+    nested = root / "game/nested/round.at"
+    nested.write_text("import game.scores: baseline\nimport game.nested.scores: bonus\n"
+                      "import scores: score\nresult := () => baseline + bonus + score()\n")
+    (root / "game/index.at").write_text("import game.nested.round: result\n")
+    (root / "game/main.at").write_text("import game: result\n0 if result() == 42 else 1\n")
+    (root / "outer/index.at").write_text("import stats.values: score\n")
+    (root / "outer/values.at").write_text("score := () => 39\n")
+    subprocess.run([at, "game/main.at", *graph], cwd=root, check=True)
+    subprocess.run([root / "main"], cwd=root, check=True)
+    for alias, diagnostic in [("scores", "conflicts with package alias"),
+                              ("bad-name", "At identifier"), ("math", "conflicts with")]:
+        invalid = graph.copy()
+        invalid[4] = alias
+        result = subprocess.run([at, "game/main.at", *invalid], cwd=root, text=True, capture_output=True)
+        assert result.returncode and diagnostic in result.stderr, result
+    (root / "game/nested/helper.at").write_text("bonus := 2\n")
+    nested.write_text("import helper: bonus\nresult := () => bonus\n")
+    result = subprocess.run([at, "game/main.at", *graph, "-I", "game/nested"],
+                            cwd=root, text=True, capture_output=True)
+    assert result.returncode and "qualify project modules with 'game'" in result.stderr, result

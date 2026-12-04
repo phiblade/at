@@ -90,6 +90,8 @@ dependencies:
 
 If `../arithmetic/src/index.at` defines `answer := () => 42`, the calculator's `src/main.at` can call `arith.answer()` directly. The optional `as` sets the namespace throughout the calculator package. To use a file inside the dependency, write `import arith.ops` and call, for example, `ops.add(2, 3)`. Direct file imports also work in packages that omit `index.at`.
 
+A top-level `as: game` in the project manifest gives the package an internal import name. From any file, `import game.components: Position` reads from its own source root. This includes sibling files and imports in `index.at`. Bare imports in that package resolve only standard modules and declared dependency aliases. For example, `import flecs` can coexist with `import game.room.flecs as roomFlecs`. Each dependency chooses its own internal alias independently. The compiler spelling is `--package ID DIR --as NAME`.
+
 With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import flecs`. The dependency can also be written directly in `ap.yml`.
 
 ```yaml

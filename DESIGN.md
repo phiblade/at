@@ -835,6 +835,8 @@ import geometry:
 
 The standalone compiler searches its bundled system library first, then the importing file's directory, then each user-supplied `-I DIR` in command-line order. A relative `-I` directory is resolved from the working directory. Generated runtime bindings will share the system library root.
 
+A package declared with an internal alias resolves its own modules from its source root after that alias. This applies in every source file, including directory indexes. Its bare import roots are the bundled library and its declared dependency names. The alias is explicit at each use and does not implicitly initialize the package index. Packages without an internal alias retain the sibling and `-I` search described above.
+
 Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
 The first root with a matching module owns the import. For example, `import stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.

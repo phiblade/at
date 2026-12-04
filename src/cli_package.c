@@ -13,7 +13,6 @@ static AtPackage *find_package(PackageArgs *args, const char *id)
     return NULL;
 }
 
-/* System and same-package files take precedence during import lookup. */
 static bool available_name(const char *root, const char *name)
 {
     char *path = malloc(strlen(root) + strlen(name) + sizeof "//index.at");
@@ -37,6 +36,15 @@ static bool available_name(const char *root, const char *name)
     return true;
 }
 
+static bool valid_namespace(const char *kind, const char *name)
+{
+    Lexer lexer = {name, name, 1};
+    Token token = next_token(&lexer);
+    if (token.kind == TOK_NAME && token.length == strlen(name)) return true;
+    fprintf(stderr, "at: %s '%s' must be an At identifier\n", kind, name);
+    return false;
+}
+
 bool resolve_packages(PackageArgs *args)
 {
     for (size_t i = 0; i < args->count; ++i) {
@@ -45,6 +53,9 @@ bool resolve_packages(PackageArgs *args)
             fprintf(stderr, "at: duplicate package ID '%s'\n", p->id);
             return false;
         }
+        const char *alias = p->package.alias;
+        if (alias && (!valid_namespace("package alias", alias) || !available_name(AT_LIBRARY_DIR, alias)))
+            return false;
         struct stat info;
         if (stat(p->package.source_dir, &info) < 0 || !S_ISDIR(info.st_mode)) {
             fprintf(stderr, "at: expected a package directory at %s\n", p->package.source_dir);
@@ -58,10 +69,9 @@ bool resolve_packages(PackageArgs *args)
             fprintf(stderr, "at: unknown package ID '%s'\n", owner ? e.target : e.owner);
             return false;
         }
-        Lexer lexer = {e.name, e.name, 1};
-        Token token = next_token(&lexer);
-        if (token.kind != TOK_NAME || token.length != strlen(e.name)) {
-            fprintf(stderr, "at: dependency namespace '%s' must be an At identifier\n", e.name);
+        if (!valid_namespace("dependency namespace", e.name)) return false;
+        if (owner->alias && !strcmp(owner->alias, e.name)) {
+            fprintf(stderr, "at: dependency namespace '%s' conflicts with package alias\n", e.name);
             return false;
         }
         for (size_t n = 0; n < owner->dependency_count; ++n)
@@ -69,7 +79,8 @@ bool resolve_packages(PackageArgs *args)
                 fprintf(stderr, "at: duplicate dependency namespace '%s'\n", e.name);
                 return false;
             }
-        if (!available_name(AT_LIBRARY_DIR, e.name) || !available_name(owner->source_dir, e.name)) return false;
+        if (!available_name(AT_LIBRARY_DIR, e.name) ||
+            (!owner->alias && !available_name(owner->source_dir, e.name))) return false;
         AtDependency *items = realloc(owner->dependencies, (owner->dependency_count + 1) * sizeof *items);
         if (!items) { perror("at"); return false; }
         owner->dependencies = items;

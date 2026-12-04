@@ -5,7 +5,7 @@
 #include <string.h>
 
 static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
-                            "          [--package ID DIR]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
+                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       at --help\n";
 
 int main(int argc, char **argv)
@@ -18,6 +18,7 @@ int main(int argc, char **argv)
               "--exception-slots N sets the static exception pool capacity (default 1024).\n"
               "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
               "--package ID DIR declares a package source directory. The first package owns the entry file.\n"
+              "  Add --as NAME to qualify all same-package imports, including siblings.\n"
               "--dep OWNER NAME TARGET imports TARGET as NAME within OWNER. IDs refer to --package entries.\n"
               "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
@@ -55,8 +56,13 @@ int main(int argc, char **argv)
         } else if (strncmp(arg, "-I", 2) == 0 && arg[2]) {
             import_dirs[dir_count++] = arg + 2;
         } else if (!strcmp(arg, "--package") && argc - i > 2 && *argv[i + 1] && *argv[i + 2]) {
-            graph.packages[graph.count++] = (NamedPackage){argv[i + 1], {.source_dir = argv[i + 2]}};
+            NamedPackage package = {argv[i + 1], {.source_dir = argv[i + 2]}};
             i += 2;
+            if (i + 2 < argc && !strcmp(argv[i + 1], "--as")) {
+                package.package.alias = argv[i + 2];
+                i += 2;
+            }
+            graph.packages[graph.count++] = package;
         } else if (!strcmp(arg, "--dep") && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
             graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3]};
             i += 3;

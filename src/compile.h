@@ -16,6 +16,7 @@ typedef struct {
 
 struct AtPackage {
     const char *source_dir;
+    const char *alias; /* Explicit namespace for imports within this package. */
     AtDependency *dependencies;
     size_t dependency_count;
 };

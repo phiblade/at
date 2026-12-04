@@ -1940,6 +1940,23 @@ static SourceFile *package_index(Parser *p, const AtPackage *package, Token wher
     return file;
 }
 
+static void load_package_import(Parser *p, Import *import, Token first, NamePart *path, const AtPackage *target)
+{
+    if (path->next) {
+        /* Strip the namespace before searching the package's source root. */
+        NamePart *head = path;
+        while (head->next->next) head = head->next;
+        head->next = NULL;
+        if (load_from_root(p, import, head->name, path, target->source_dir,
+                           strlen(target->source_dir), target)) return;
+    } else {
+        path = NULL;
+    }
+    SourceFile *index = package_index(p, target, first);
+    if (!index) fail(p, first, "package has no matching module or index.at");
+    select_module(import, index, path, NULL);
+}
+
 static void load_import(Parser *p, Import *import, Token first, NamePart *path)
 {
     bool system_module = load_from_root(p, import, first, path, AT_LIBRARY_DIR, strlen(AT_LIBRARY_DIR), NULL);
@@ -1948,29 +1965,27 @@ static void load_import(Parser *p, Import *import, Token first, NamePart *path)
     size_t dir = slash ? (size_t)(slash + 1 - origin) : 0;
     const AtPackage *package = p->file->package;
     if (package) {
+        if (package->alias && token_is(first, package->alias)) {
+            if (system_module) fail(p, first, "module conflicts with package alias");
+            load_package_import(p, import, first, path, package);
+            return;
+        }
         for (size_t i = 0; i < package->dependency_count; ++i) {
             const AtDependency *dep = &package->dependencies[i];
             if (!token_is(first, dep->name)) continue;
-            if (system_module || load_from_root(p, import, first, path, origin, dir, package))
+            if (system_module || (!package->alias && load_from_root(p, import, first, path, origin, dir, package)))
                 fail(p, first, "module conflicts with package dependency (choose an alias with 'as')");
-            const AtPackage *target = dep->target;
-            if (path->next) {
-                /* Strip the namespace before searching the dependency's source root. */
-                NamePart *head = path;
-                while (head->next->next) head = head->next;
-                head->next = NULL;
-                if (load_from_root(p, import, head->name, path, target->source_dir,
-                                   strlen(target->source_dir), target)) return;
-            } else {
-                path = NULL;
-            }
-            SourceFile *index = package_index(p, target, first);
-            if (!index) fail(p, first, "dependency has no matching module or index.at");
-            select_module(import, index, path, NULL);
+            load_package_import(p, import, first, path, dep->target);
             return;
         }
     }
-    if (system_module || load_from_root(p, import, first, path, origin, dir, package)) return;
+    if (system_module) return;
+    if (package && package->alias) {
+        char message[256];
+        snprintf(message, sizeof message, "unknown import namespace (qualify project modules with '%s')", package->alias);
+        fail(p, first, message);
+    }
+    if (load_from_root(p, import, first, path, origin, dir, package)) return;
     for (const char *const *root = p->import_dirs; *root; ++root)
         if (load_from_root(p, import, first, path, *root, strlen(*root), package)) return;
     fail(p, first, "could not load imported file or directory module");
