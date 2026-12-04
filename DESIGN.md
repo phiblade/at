@@ -67,6 +67,19 @@ draw := (
 ): Bool =>
 ```
 
+Keep a struct literal on one line when it fits within 80 columns. When it
+wraps, leave `{` at the call or assignment, indent each field one level, and
+align `}` with the start of the statement. The same layout works for positional
+fields. A nested literal can stay compact on its field's line.
+
+```text
+    bodyShapes.staticBody(world, actor, {
+        kind = ShapeRectangle,
+        density = 1,
+        rectangle = {width, height}
+    })?
+```
+
 Prefer an indented body for `if`, `unless`, and `else`. An inline branch is
 an occasional shorthand. Keep an existing block even when it fits on one line.
 

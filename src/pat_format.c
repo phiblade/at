@@ -14,7 +14,7 @@ typedef struct {
 
 typedef struct {
     Part *parts;
-    size_t count, capacity;
+    size_t count, capacity, indent;
     const char *start, *eol;
     FILE *out;
 } Layout;
@@ -94,7 +94,7 @@ static size_t span(const Layout *l, size_t a, size_t b, FILE *out, size_t col)
 static void newline(const Layout *l, size_t extra)
 {
     fputs(l->eol, l->out);
-    raw(l->out, l->start, l->parts[0].token.text - l->start);
+    raw(l->out, l->start, l->indent);
     spaces(l->out, extra);
 }
 
@@ -106,6 +106,34 @@ static size_t next_argument(const Layout *l, size_t a, size_t close)
         else if (l->parts[i].token.kind == ',') return i + 1;
     }
     return close;
+}
+
+static void render(const Layout *l, size_t a, size_t b, size_t base, size_t extra);
+
+/* Count any closing punctuation that stays on the same line as a compact literal. */
+static size_t struct_suffix(const Layout *l, size_t close, size_t end)
+{
+    size_t i = close + 1;
+    while (i < end) {
+        int kind = l->parts[i].token.kind;
+        if (!closing(kind) && kind != '?' && kind != '!' && kind != ',') break;
+        ++i;
+        if (kind == ',') break;
+    }
+    return i;
+}
+
+static size_t wide_struct(const Layout *l, size_t a, size_t b, size_t col)
+{
+    for (size_t i = a; i < b; ++i) {
+        if (l->parts[i].token.kind != '{') continue;
+        size_t close = l->parts[i].mate;
+        if (close == i + 1) continue;
+        if (span(l, a, i + 1, NULL, col) > WIDTH) break;
+        if (span(l, a, struct_suffix(l, close, b), NULL, col) > WIDTH) return i;
+        i = close;
+    }
+    return b;
 }
 
 static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t extra)
@@ -144,7 +172,8 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
         bool fits = true;
         for (size_t i = first; i < close;) {
             size_t end = next_argument(l, i, close);
-            if (span(l, i, end, NULL, indent) > WIDTH) fits = false;
+            if (span(l, i, end, NULL, indent) > WIDTH && wide_struct(l, i, end, indent) == end)
+                fits = false;
             i = end;
         }
         if (!fits) continue;
@@ -154,13 +183,13 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
             size_t end = next_argument(l, i, close);
             if (row != i && span(l, row, end, NULL, indent) > WIDTH) {
                 newline(l, extra + INDENT);
-                span(l, row, i, l->out, indent);
+                render(l, row, i, base, extra + INDENT);
                 row = i;
             }
             i = end;
         }
         newline(l, extra + INDENT);
-        span(l, row, close, l->out, indent);
+        render(l, row, close, base, extra + INDENT);
         newline(l, extra);
         span(l, close, b, l->out, base + extra);
         return true;
@@ -168,9 +197,28 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
     return false;
 }
 
+static void struct_fields(const Layout *l, size_t open, size_t base, size_t extra)
+{
+    size_t close = l->parts[open].mate;
+    for (size_t field = open + 1; field < close;) {
+        size_t end = next_argument(l, field, close);
+        newline(l, extra + INDENT);
+        render(l, field, end, base, extra + INDENT);
+        field = end;
+    }
+    newline(l, extra);
+}
+
 static void render(const Layout *l, size_t a, size_t b, size_t base, size_t extra)
 {
     if (span(l, a, b, NULL, base + extra) > WIDTH) {
+        size_t open = wide_struct(l, a, b, base + extra);
+        if (open != b) {
+            span(l, a, open + 1, l->out, base + extra);
+            struct_fields(l, open, base, extra);
+            render(l, l->parts[open].mate, b, base, extra);
+            return;
+        }
         if (wrap_list(l, a, b, base, extra)) return;
         Token first = l->parts[a].token, last = l->parts[b - 1].token;
         if (first.line != last.line) {
@@ -181,18 +229,48 @@ static void render(const Layout *l, size_t a, size_t b, size_t base, size_t extr
     span(l, a, b, l->out, base + extra);
 }
 
-/* Preserve data tables, comments and blocks nested in expressions. Newlines there
-   may carry syntax or deliberately group rows. */
-static void statement(const Layout *l, const char *end, bool keep)
+/* Keep the author's array rows. A struct occupying a row can wrap independently. */
+static void table_rows(const Layout *l, const char *end)
+{
+    const Part *p = l->parts;
+    const char *from = l->start;
+    for (size_t i = 1; i < l->count; ++i) {
+        Part prev = p[i - 1];
+        if (prev.token.line == p[i].token.line) continue;
+        if (prev.token.kind != '[' && !(prev.token.kind == ',' && prev.mate != SIZE_MAX &&
+                                        p[prev.mate].token.kind == '[')) continue;
+        size_t open = i;
+        while (open < l->count && (p[open].token.kind == TOK_NAME || p[open].token.kind == '.'))
+            ++open;
+        if (open == l->count || p[open].token.kind != '{') continue;
+        size_t close = p[open].mate, stop = close + 1;
+        while (stop < l->count && p[stop].token.line == p[close].token.line) ++stop;
+        if (stop > struct_suffix(l, close, stop)) continue;
+        Token first = p[i].token, last = p[stop - 1].token;
+        raw(l->out, from, first.text - from);
+        Layout row = *l;
+        row.start = first.line_start;
+        row.indent = (size_t)(first.text - row.start);
+        render(&row, i, stop, columns(row.start, row.indent, 0), 0);
+        from = last.text + last.length;
+        i = stop - 1;
+    }
+    raw(l->out, from, end - from);
+}
+
+static void statement(const Layout *l, const char *end, bool keep, bool table)
 {
     if (!l->count || keep) {
         raw(l->out, l->start, end - l->start);
         return;
     }
+    if (table) {
+        table_rows(l, end);
+        return;
+    }
     const Part *p = l->parts;
-    size_t indent = (size_t)(p[0].token.text - l->start);
-    size_t base = columns(l->start, indent, 0);
-    raw(l->out, l->start, indent);
+    size_t base = columns(l->start, l->indent, 0);
+    raw(l->out, l->start, l->indent);
     int head = p[0].token.kind;
     if (head == TOK_IF || head == TOK_UNLESS || head == TOK_ELSE ||
         head == TOK_WHILE || head == TOK_FOR) {
@@ -221,7 +299,7 @@ bool pat_format(const char *path, const char *source, FILE *out)
     Layout l = {.start = source, .out = out, .eol = eol};
     Lexer lexer = {source, source, 1};
     size_t parent = SIZE_MAX;
-    bool keep = false;
+    bool keep = false, table = false;
     for (;;) {
         const char *gap = lexer.cursor;
         Token t = next_token(&lexer);
@@ -232,18 +310,19 @@ bool pat_format(const char *path, const char *source, FILE *out)
                 break;
             }
             if (parent == SIZE_MAX) {
-                statement(&l, t.text, keep);
+                statement(&l, t.text, keep, table);
                 if (t.kind == TOK_NEWLINE || l.start != t.text) fputs(eol, out);
                 l.count = 0;
                 l.start = lexer.cursor;
-                keep = false;
+                keep = table = false;
             } else {
                 int prev = l.parts[l.count - 1].token.kind;
-                /* Only rejoin ordinary argument continuations. */
+                /* Preserve blocks, comments and deliberately separated groups. */
                 Lexer look = lexer;
                 int next = next_token(&look).kind;
-                if (l.parts[parent].token.kind != '(' ||
-                    (prev != '(' && prev != ',' && next != ')') || next == TOK_NEWLINE)
+                int open = l.parts[parent].token.kind;
+                if (open == '[') table = true;
+                if ((prev != open && prev != ',' && !paired(open, next)) || next == TOK_NEWLINE)
                     keep = true;
             }
             if (t.kind == TOK_END) {
@@ -269,6 +348,7 @@ bool pat_format(const char *path, const char *source, FILE *out)
         if (t.kind == ';' || (parent != SIZE_MAX && t.kind == TOK_ARROW)) keep = true;
         if (l.count && t.kind == ':' && (l.parts[l.count - 1].token.kind == '?' ||
                                          l.parts[l.count - 1].token.kind == '!')) keep = true;
+        if (!l.count) l.indent = (size_t)(t.text - l.start);
         l.parts[l.count] = (Part){t, parent};
         if (opening(t.kind)) parent = l.count;
         if (closing(t.kind)) {

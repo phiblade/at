@@ -70,6 +70,32 @@ if value == 3:
     assert lines[0] == "build := (" and lines[-1] == "): I64 =>"
     assert all(line.startswith("    ") and len(line) <= 80 for line in lines[1:-1])
 
+    compact = "    bodyShapes.staticBody(world, actor, {kind = ShapeRectangle, density = 1, rectangle = {width, height}})?\n"
+    vertical = '''    bodyShapes.staticBody(world, actor, {
+        kind = ShapeRectangle,
+        density = 1,
+        rectangle = {width, height}
+    })?
+'''
+    assert layout(compact) == vertical
+    assert layout(compact.replace(" rectangle", "\n                                         rectangle")) == vertical
+
+    field = "x" * 68
+    exact = "    use({" + field + "})?\n"
+    assert len(exact.rstrip()) == 80
+    assert layout(exact) == exact
+    assert layout(exact.replace("use(", "uses(")) == "    uses({\n        " + field + "\n    })?\n"
+    nested = "shape := {rect = {" + ", ".join(args) + "}, point = {1, 2},}\n"
+    assert layout(nested) == ("shape := {\n    rect = {\n        " +
+                              ",\n        ".join(args) + "\n    },\n    point = {1, 2},\n}\n")
+    table = "rows := [\n    {1, 2}, {3, 4},\n    shapes.Row{" + ", ".join(args) + "},\n]\n"
+    assert layout(table) == ("rows := [\n    {1, 2}, {3, 4},\n    shapes.Row{\n        " +
+                             ",\n        ".join(args) + "\n    },\n]\n")
+    long_call = "operate(" + ", ".join(args) + ", {" + ", ".join(args) + "})\n"
+    lines = layout(long_call).splitlines()
+    assert "    {" in lines and lines[-2:] == ["    }", ")"]
+    assert all(len(line) <= 80 for line in lines)
+
     grouped = "    value := (" + " + ".join(args) + ")\n"
     assert layout(grouped) == grouped
     preserved = '''invoke(
@@ -82,6 +108,10 @@ if ready: act(); finish()
 use((x: I64) =>
         record(x)
         x)
+shape := {
+    x = 1,  # keep this field comment
+    y = 2
+}
 '''
     assert layout(preserved) == preserved
     assert layout('if ready:\n    perform()\n') == 'if ready:\n    perform()\n'

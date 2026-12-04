@@ -33,7 +33,7 @@ pat src tests
 pat --check src tests
 ```
 
-Pat spaces ordinary expressions, expands simple inline control-flow bodies, and wraps argument and parameter lists at 80 columns where the grammar allows. Short lists fit on one line. A single continuation aligns with the first argument. Longer lists indent one level and put the closing parenthesis on its own line. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
+Pat spaces ordinary expressions, expands simple inline control-flow bodies, and wraps argument and parameter lists at 80 columns where the grammar allows. Short lists fit on one line. A single continuation aligns with the first argument. Longer lists indent one level and put the closing parenthesis on its own line. Struct literals that exceed 80 columns wrap after `{`, with one field per line and the closing brace aligned with the statement. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
 
 ## Compile a program
 
