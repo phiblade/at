@@ -373,14 +373,13 @@ distanceSquared := (dx: I64, dy: I64) =>
     square(dx) + square(dy)
 ```
 
-**Idiomatic At omits what the compiler can infer.** Let the final expression supply the value and use `return` when a path needs to exit early. Let the compiler infer the result type and the exceptions propagated by calls. In the point demo, this one call supplies both the `I64@` result and the checked `MissingSample` contract.
+Let the final expression supply the value and use `return` when a path needs to exit early. A single expression often makes its result type apparent, even when the expression spans several lines.
 
 ```text
-last := (view: Samples) =>
-	sampleAt(view, I64(view.count) - 1)?
+squared := (x: I64) => x * x
 ```
 
-Always write `: Void` on every function or lambda that returns no value. For a value-producing function, add a result annotation or a `throws` clause when the body needs type context or the contract needs to be fixed explicitly. Bodyless C declarations and callable type aliases require an explicit result. A callable type also lists the failures it allows.
+The agreed declaration style permits an inferred result for a single expression, including a `match` with a single result expression per arm. Write the result type on multi-statement bodies and always write `: Void` for a callable that returns no value. Declare each escaping checked exception or panic. At present the compiler also accepts inferred contracts and multi-statement result inference. Requiring these declarations across existing programs is a separate migration. Bodyless C declarations and callable type aliases require an explicit result.
 
 ```text
 clear := (value: ~I64@): Void =>
@@ -436,13 +435,13 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 ## Exceptions and panics
 
-Direct calls and calls through function pointers support checked exceptions and panics. Replacement-type handler shorthand is planned.
+Direct calls and calls through function pointers support checked exceptions and panics. Handler arms can wrap a failure at a change in abstraction.
 
 An exception payload is an ordinary structure. `throw err` raises a checked exception and `panic err` raises an unchecked one. The same structure can travel either way. Plain values as exception payloads are deferred.
 
-A named function or lambda can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Use `throws E, E!` when the same structure can escape either way. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
+A named function or lambda can list each allowed failure after `throws`. For example, `throws ReadError, BrokenCache!` allows a checked `ReadError` and a `BrokenCache` panic. Each payload type has one failure kind per callable contract. Callers rely on the whole declared list even when a particular implementation raises fewer failures.
 
-When the clause is omitted, the compiler infers the failures that escape the body, including from call arguments, handlers, and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
+The current compiler infers the failures that escape a body with no clause, including from call arguments and cleanup. Each newly discovered failure propagates to callers until the contracts stabilize, including across imports and recursive calls. A function that handles every failure has an empty inferred contract. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
 A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract. If inferring a recursive function’s contract depends on a type test of that same contract, supply an explicit `throws` clause to resolve the cycle.
 
@@ -470,7 +469,17 @@ window(pair.renderer, sim, gear) !: *:
     sdl.destroyWindow(pair.window)
 ```
 
-Handler arms match the payload's structure type. An arm can supply a recovery value, call a lambda with the payload, or name a replacement exception type to wrap or convert the payload and rethrow it. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. A failure raised inside a handler goes outward after cleanup.
+Handler arms match the payload's structure type. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. An arm may handle a fallible operation locally. The compiler rejects a direct `throw`, a direct `panic`, or a call whose failure escapes the arm.
+
+A replacement type as the arm outcome wraps the original failure. The enclosing callable must declare the replacement. Its declaration selects checked propagation (`throws InvalidSave`) or panic propagation (`throws InvalidSave!`). Matching at the next boundary sees the wrapper. All three forms retain the original as its cause.
+
+```text
+UnexpectedEof: InvalidSave
+UnexpectedEof: InvalidSave({offset = start})
+UnexpectedEof: InvalidSave((err) => {offset = err.offset})
+```
+
+The bare form uses the ordinary empty structure initializer. The mapper binds the caught payload and returns the new payload. Its parameter and result types come from the two exception types. A structure literal such as `InvalidSave{start}` still supplies an ordinary recovery value when the protected call returns that structure.
 
 ```text
 file := openFile(path)?
@@ -481,6 +490,8 @@ readPort(file) ?:
 
 The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. If an argument panics, it bypasses the enclosing call's `?:` arms and still runs its cleanup. If cleanup alone fails, its failure propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order. An explicit return saves its value before running every cleanup it exits, innermost first. A return from cleanup can replace a pending successful result. A pending exception still propagates.
 
+The next contract changes will allow a union of exception structures to stand for its member types. Prefer listing the types a caller can handle directly, and wrap at a boundary where the caller needs a different error. The default diagnostic currently prints exception names and source locations for the failure chain. Payload display is a follow-up.
+
 ### C11 calling convention
 
 Fallible At functions return a pointer to the primary exception node. On success they return `NULL`. A value-returning function also writes through an output parameter. A `Void` function needs only the exception pointer return. Both a `Reader` callback and its target use this C calling convention.
@@ -489,7 +500,7 @@ Fallible At functions return a pointer to the primary exception node. On success
 typedef AtException *(*Reader)(int64_t input, int64_t *result);
 ```
 
-On failure the caller can propagate the same pointer through any number of calls. The runtime stores the payload once in the node alongside its type tag, failure kind, source location, and link to the next failure. A handler matches the head of the chain. A selected handler binds its payload by value when requested and releases the chain before evaluating its recovery expression. At functions with no escaping failures use ordinary C returns.
+On failure the caller can propagate the same pointer through any number of calls. The runtime stores the payload once in the node alongside its type tag, failure kind, source location, and separate links for its cause and any cleanup failures. A handler matches the head of the chain. A selected handler binds its payload by value when requested and keeps the chain live until recovery completes, including an early return. Wrapping allocates one more slot and transfers ownership of the original chain to the wrapper. Recovering the wrapper releases the entire chain. At functions with no escaping failures use ordinary C returns.
 
 The first implementation takes all exception nodes from a large, zero-initialized static array (typically in `.bss`). Each slot can hold any exception payload in the compiled program with its required alignment. Reclaiming a node makes its slot available for the next failure. Capacity is measured in simultaneously live failures. Propagating an existing failure consumes no additional slots.
 

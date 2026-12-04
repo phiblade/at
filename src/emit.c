@@ -474,6 +474,7 @@ typedef struct {
     FILE *out;
     ReturnTarget *on_return;
     ErrorTarget *on_failure;
+    size_t caught_exception;
     bool fallible, entry, exceptions;
     size_t counter;
     unsigned indent;
@@ -862,6 +863,10 @@ static void emit_raise(Writer *w, Expr *expr)
     emit_expr(w->out, payload);
     fputs(";\n", w->out);
     indent_line(w);
+    if (expr->raised.wrapper) {
+        fprintf(w->out, "at_err_%zu->cause = at_err_%zu;\n", id, w->caught_exception);
+        indent_line(w);
+    }
     forward_failure(w, id);
 }
 
@@ -922,8 +927,16 @@ static void emit_fallible_call(Writer *w, Expr *expr)
             variable_name(out, arm->parameter->local_id, arm->parameter->name);
             fprintf(out, " = at_err_%zu->data.e%u;\n", caught.id, arm->input_type->tag);
         }
-        indent_line(w);
-        fprintf(out, "at_release(at_err_%zu);\n", caught.id);
+        size_t outer_caught = w->caught_exception;
+        w->caught_exception = caught.id;
+        ReturnTarget *dest = w->on_return;
+        ReturnTarget leaving = {0};
+        if (dest && expr->contains_return) {
+            leaving = *dest;
+            leaving.label = ++w->counter;
+            leaving.used = false;
+            w->on_return = &leaving;
+        }
         Expr *value = emit_statements(w, &arm->body, !expr->discarded);
         if (value) {
             emit_inputs(w, value);
@@ -934,8 +947,20 @@ static void emit_fallible_call(Writer *w, Expr *expr)
                 fputs(";\n", out);
             }
         }
+        w->caught_exception = outer_caught;
+        w->on_return = dest;
+        Expr *outcome = body_result(&arm->body);
+        if (!outcome || outcome->kind != RAISE || !outcome->raised.wrapper) {
+            indent_line(w);
+            fprintf(out, "at_release(at_err_%zu);\n", caught.id);
+        }
         indent_line(w);
         fputs("break;\n", out);
+        if (leaving.used) {
+            dest->used = true;
+            fprintf(out, "at_return_%zu: at_release(at_err_%zu); goto at_return_%zu;\n",
+                    leaving.label, caught.id, dest->label);
+        }
         --w->indent;
         indent_line(w);
         fputs("}\n", out);
@@ -1519,7 +1544,7 @@ static void emit_exception_runtime(FILE *out, const Program *program)
 {
     if (!program->exception_types) return;
     fputs("struct at_exception {\n"
-          "    struct at_exception *next;\n"
+          "    struct at_exception *next, *cause;\n"
           "    unsigned tag;\n"
           "    _Bool panic;\n"
           "    const char *file, *name;\n"
@@ -1531,11 +1556,14 @@ static void emit_exception_runtime(FILE *out, const Program *program)
         fprintf(out, " e%u;\n", a->type->tag);
     }
     fputs("    } data;\n};\n"
+          "static void at_report(const struct at_exception *e, const char *kind)\n"
+          "{\n    for (; e; e = e->next) {\n"
+          "        fprintf(stderr, \"%s:%d: %s%s\\n\", e->file, e->line, kind, e->name);\n"
+          "        if (e->cause) at_report(e->cause, e->cause->panic ? \"caused by panic \" : \"caused by \");\n"
+          "        if (e->next) kind = e->next->panic ? \"cleanup also panicked with \" : \"cleanup also raised \";\n"
+          "    }\n}\n"
           "static inline int at_uncaught(const struct at_exception *e)\n"
-          "{\n    fprintf(stderr, \"%s:%d: uncaught %s%s\\n\", e->file, e->line, e->panic ? \"panic \" : \"\", e->name);\n"
-          "    for (e = e->next; e; e = e->next)\n"
-          "        fprintf(stderr, \"%s:%d: cleanup also %s %s\\n\", e->file, e->line, e->panic ? \"panicked with\" : \"raised\", e->name);\n"
-          "    return EXIT_FAILURE;\n}\n"
+          "{\n    at_report(e, e->panic ? \"uncaught panic \" : \"uncaught \");\n    return EXIT_FAILURE;\n}\n"
           "static inline void at_attach(struct at_exception **head, struct at_exception *extra)\n"
           "{\n    while (*head) head = &(*head)->next;\n    *head = extra;\n}\n", out);
     if (!program->raises) {
@@ -1559,11 +1587,12 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "    at_unlock_slots();\n"
           "    if (!e) {\n        fprintf(stderr, \"%s:%d: exception pool exhausted raising %s\\n\", file, line, name);\n"
           "        exit(EXIT_FAILURE);\n    }\n"
-          "    e->next = NULL;\n    e->tag = tag;\n    e->panic = panic;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
+          "    e->next = NULL;\n    e->cause = NULL;\n    e->tag = tag;\n    e->panic = panic;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
           "    return e;\n}\n"
           "static inline void at_release(struct at_exception *e)\n"
           "{\n    at_lock_slots();\n"
           "    while (e) {\n        struct at_exception *next = e->next;\n"
+          "        if (e->cause) { at_attach(&e->cause, next); next = e->cause; }\n"
           "        e->next = at_free_slot;\n        at_free_slot = e;\n        e = next;\n    }\n    at_unlock_slots();\n}\n", out);
 }
 

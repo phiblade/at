@@ -202,7 +202,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >
 > ```julia
 > configuredPort := (n: I64): I64 throws InvalidPort! =>
->     port(n) ?: InvalidPort: (err: InvalidPort) => panic err
+>     port(n) ?: InvalidPort: InvalidPort((err) => {number = err.number})
 >
 > fallback := configuredPort(0) !: InvalidPort: 8080
 > ```
@@ -352,7 +352,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     geo.translate(&position, steps[j])
 > ```
 
-> **Pre-test loops and inferred results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. With no declared result type, At infers `I64 | EncodeError` from the packed number and the two error ordinals. [trace.at](examples/point-demo/src/trace.at#L34-L46)
+> **Pre-test loops and inferred results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. With no declared result type, At infers `I64 | EncodeError` from the packed number and the two error ordinals. [trace.at](examples/point-demo/src/trace.at#L36-L48)
 >
 > ```julia
 > encode := (samples: I64@, count: I64) =>
@@ -370,7 +370,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >             _: InvalidReading
 > ```
 
-> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L52-L59)
+> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L54-L61)
 >
 > ```julia
 > decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
@@ -383,7 +383,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     written
 > ```
 
-> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L77-L80)
+> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L79-L82)
 >
 > ```julia
 > # Last digit of the sum of the decimal digits.
@@ -448,7 +448,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > largeRejected := large is EncodeError and large == InvalidReading
 > ```
 
-> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [trace.at](examples/point-demo/src/trace.at#L71-L75)
+> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [trace.at](examples/point-demo/src/trace.at#L73-L77)
 >
 > ```julia
 > takeNewest := (code: ~I64@): I64 =>
@@ -476,30 +476,32 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Checked exceptions.** A structure carries the failing index. `throw` raises it, and the trailing `?` in `last` propagates it. At infers both the result type and the exception contract of `last` from that call. `SampleReader` spells them out in its function type. [trace.at](examples/point-demo/src/trace.at#L15-L25)
+> **Checked exceptions.** `sampleAt` reports the failing index. Its caller `last` wraps that failure in `UnreadableTrace` with the sample count. A caller can handle the trace error, and an uncaught report still identifies the missing sample. [trace.at](examples/point-demo/src/trace.at#L15-L27)
 >
 > ```julia
 > struct MissingSample:
 >     index: I64
 >
-> type SampleReader = (Samples): I64@ throws MissingSample
+> struct UnreadableTrace: count: U32
+>
+> type SampleReader = (Samples): I64@ throws UnreadableTrace
 >
 > sampleAt := (view: Samples, index: I64): I64@ throws MissingSample =>
 >     if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 >     &view.data[index]
 >
-> last := (view: Samples) =>
->     sampleAt(view, I64(view.count) - 1)?
+> last := (view: Samples): I64@ throws UnreadableTrace =>
+>     sampleAt(view, I64(view.count) - 1) ?: MissingSample: UnreadableTrace({count = view.count})
 > ```
 
-> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `MissingSample` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L80)
+> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `UnreadableTrace` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L80)
 >
 > ```julia
 > readLast: trace.SampleReader := trace.last
-> last := readLast(view) ?: trace.MissingSample: 0
+> last := readLast(view) ?: trace.UnreadableTrace: 0
 > ```
 
-> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L28-L31)
+> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L30-L33)
 >
 > ```julia
 > previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
@@ -520,7 +522,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Memory, text, and C libraries</summary>
 
-> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L62-L69)
+> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L64-L71)
 >
 > ```julia
 > replay := (code: I64, count: U32): ~Samples@ =>
@@ -590,7 +592,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > median := samples[sampleCount / 2]
 > ```
 
-> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L83-L88)
+> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L85-L90)
 >
 > ```julia
 > saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>

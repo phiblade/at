@@ -276,7 +276,7 @@ chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
 	8080 if err.value > 65535 else 80
 ```
 
-`readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Failures that escape from a handler or its cleanup also contribute. Writing an explicit clause makes the compiler report any escaping failure outside that list.
+`readPort` inherits `InvalidPort` because it propagates the failure from `port`. Handling a failure removes it from the inferred contract. Cleanup can contribute additional failures. Writing an explicit clause makes the compiler report any escaping failure outside that list.
 
 A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its inferred contract.
 
@@ -290,16 +290,18 @@ The same structure can describe a broken invariant. Raise it with `panic` and li
 
 ```text
 configuredPort := (n: I64): I64 throws InvalidPort! =>
-	port(n) ?: InvalidPort: (err: InvalidPort) => panic err
+	port(n) ?: InvalidPort: InvalidPort((err) => {value = err.value})
 
 startPort := (n: I64): I64 => configuredPort(n)!
 
 configured := startPort(70000) !: InvalidPort: 8080
 ```
 
-A handler supplies the call's recovery value. Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary and its attached cleanup errors and exits with failure.
+A handler can supply the call's recovery value or select a wrapper listed in the enclosing callable's `throws` clause. `InvalidPort: ConfigError` wraps with default field values. `InvalidPort: ConfigError({line = lineNumber})` fills the fields from the surrounding scope. A mapper such as the one above can read the original payload. Each form preserves the original exception as the cause. Handle any failure from a helper inside the arm. Use wrapping to send a new failure to the caller.
 
-The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, and recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
+Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary, its causes, and attached cleanup errors and exits with failure.
+
+The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, wrapping takes one additional slot, and completing recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
 
 ## Choose a value with `if` or `unless`
 

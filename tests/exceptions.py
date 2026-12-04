@@ -66,31 +66,33 @@ with TemporaryDirectory() as temp:
     build("import ports\nports.read(1) ?: *:\n0", error="expected a cleanup body")
     build("import ports\nports.read(1) ?: _: (e) =>\n0", error="expected a match arm body")
 
-    # One payload type can travel either way. Both paths reuse the only slot.
+    # Checked exceptions and panics cross the same call boundary and reuse the only slot.
     mixed = dedent("""
         struct Issue: n: I64
-        read := (n: I64): I64 throws Issue, Issue! =>
-            if n < 0: panic Issue{n}
+        struct Broken: n: I64
+        read := (n: I64): I64 throws Issue, Broken! =>
+            if n < 0: panic Broken{n}
             if n == 0: throw Issue{n}
             n
-        relay := (n: I64): I64 throws Issue!, Issue => read(n)!
+        relay := (n: I64): I64 throws Broken!, Issue => read(n)!
     """)
     build(mixed + dedent("""
         recover := (n: I64): I64 =>
             relay(n) !:
                 Issue: (e) => 20 - e.n
+                Broken: (e) => 20 - e.n
         recover(-1) + recover(0) + recover(1)
     """))
     run()
     build(mixed + "relay(-1)!")
-    run(1, "main.at:3: uncaught panic Issue")
+    run(1, "main.at:4: uncaught panic Broken")
     build(mixed + "relay(0)!")
-    run(1, "main.at:4: uncaught Issue")
+    run(1, "main.at:5: uncaught Issue")
 
     # A callable contract is a set of (payload type, kind) pairs. The same
     # callback can cross a module boundary, be returned, and live in a field.
     build(mixed + dedent("""
-        type Reader = (I64): I64 throws Issue!, Issue
+        type Reader = (I64): I64 throws Broken!, Issue
         struct Source: read: Reader
         select := (flag: Bool) => relay if flag else read
         use := (s: Source, n: I64) => s.read(n)!
@@ -99,7 +101,7 @@ with TemporaryDirectory() as temp:
         a := use(s, 0) !:
             Issue: 20
         b := select(true)(-1) !:
-            Issue: (e: Issue) => 20 - e.n
+            Broken: (e: Broken) => 20 - e.n
         a + b + r(1)!
     """))
     run()
@@ -214,12 +216,13 @@ with TemporaryDirectory() as temp:
     # A false type test can also select a callback with different parameters.
     build("""
         struct Fault: n: I64
+        struct Broken: n: I64
         type Reader = (I64): I64 throws Fault
         read := (n: I64): I64 =>
             if n < 0: throw Fault{n}
             n
         switchOn := (flag: Bool): I64 =>
-            if flag: panic Fault{0}
+            if flag: panic Broken{0}
             42
         choose := (flag: Bool) => read if flag else switchOn
         apply := (flag: Bool) =>
@@ -270,7 +273,7 @@ with TemporaryDirectory() as temp:
                     *: @count += 1
             count: ~I64 := 0
             recovered := protected(&count) !:
-                Issue: (err) => 40 - err.n
+                Broken: (err) => 40 - err.n
             recovered + count
         """).replace("LABEL", label))
         run()
@@ -354,23 +357,22 @@ with TemporaryDirectory() as temp:
         recover := (): I64 throws ports.InvalidPort =>
             ports.read(70000) ?:
                 ports.InvalidPort: (err) => ports.read(err.value + 1)?
-        recover() ?:
-            ports.InvalidPort: (err) => err.value - 69959
-    """)
-    run()
+        recover()?
+    """, error="failure escapes an exception handler arm")
 
-    # Forward and mutually recursive calls carry both kinds of the same payload.
-    # Recovery consumes them, so the outer function still fits an ordinary callback.
+    # Distinct failures propagate through forward and mutually recursive calls.
     recursive = dedent("""
         struct Fault: n: I64
+        struct Broken: n: I64
         recover := (n: I64) =>
             first(n) !:
                 Fault: (e: Fault) => 20 - e.n
+                Broken: (e: Broken) => 20 - e.n
         first := (n: I64): I64 =>
             if n == 0: throw Fault{0}
             second(n - 1)!
         second := (n: I64): I64 =>
-            if n < 0: panic Fault{n}
+            if n < 0: panic Broken{n}
             first(n)!
     """)
     build(recursive + "callback := recover\ncallback(3) + callback(-1)")
@@ -380,8 +382,8 @@ with TemporaryDirectory() as temp:
     build(recursive + "callback := first\ncallback(1) !:\n  Fault: 42")
     run()
     build(recursive + "callback := first\ncallback(1)?", error="can panic requires '!'")
-    build(recursive + "f := (): I64 throws Fault => first(1)!", error="panic 'Fault'")
-    build(recursive + "f := (): I64 throws Fault! => first(1)!", error="checked exception 'Fault'")
+    build(recursive + "f := (): I64 throws Fault => first(1)!", error="panic 'Broken'")
+    build(recursive + "f := (): I64 throws Broken! => first(1)!", error="checked exception 'Fault'")
 
     # A recursive cycle without a source of failures keeps the plain C convention.
     pure = dedent("""
@@ -412,16 +414,15 @@ with TemporaryDirectory() as temp:
     # An unevaluated call still has a type, but adds no failures to its caller.
     translated = dedent("""
         import ports
-        port := (n: I64) =>
-            ports.relay(n) ?:
-                ports.InvalidPort: (e: ports.InvalidPort) => panic e
+        port := (n: I64): I64 throws ports.InvalidPort! =>
+            ports.relay(n) ?: ports.InvalidPort: ports.InvalidPort((e) => {value = e.value})
         size := () => sizeof(port(70000))
     """)
     build(translated + dedent("""
         n := port(70000) !:
             ports.InvalidPort: 34
         n + size()
-    """))
+    """), slots=2)
     run()
     build(translated + "port(0)?", error="can panic requires '!'")
     build(translated + "size()?", error="requires a fallible function")
@@ -496,15 +497,86 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
+    # Each boundary chooses its own kind and retains the caught node as the cause.
+    wrappers = dedent("""
+        import ports
+        struct InvalidSave: code: I64
+        struct LoadFault: code: I64
+        struct CloseFault: code: I64
+        load := (): I64 throws InvalidSave! =>
+            ports.read(70000) ?: ports.InvalidPort: InvalidSave((err) => {code = err.value - 69960})
+        start := (): I64 throws LoadFault =>
+            load() !: InvalidSave: LoadFault({code = 42})
+        blank := (): I64 throws LoadFault =>
+            load() !: _: LoadFault
+        close := (): Void throws CloseFault => throw CloseFault{3}
+    """)
+    build(wrappers + "start()?", slots=3)
+    lines = run(1).stderr.splitlines()
+    assert [line.split(": ", 1)[1] for line in lines] == [
+        "uncaught LoadFault", "caused by panic InvalidSave", "caused by InvalidPort"], lines
+    build(wrappers + dedent("""
+        one := () => start() ?: LoadFault: (error) => return error.code
+        two := () => load() !: InvalidSave: (error) => error.code
+        three := () => blank() ?: LoadFault: (error) => error.code
+        early := () =>
+            start() ?: LoadFault: return 42
+        42 if one() == 42 and early() == 42 and two() == 40 and three() == 0 and one() == 42
+    """), slots=3)
+    run()
+    build(wrappers + "start()?", slots=2)
+    run(1, "exception pool exhausted raising LoadFault")
+
+    # A cleanup error attached to the original and one attached to the wrapper survive.
+    wrapped_cleanup = wrappers + dedent("""
+        damaged := (): I64 throws ports.InvalidPort, CloseFault =>
+            ports.read(70000) ?: *: close()?
+        report := (): I64 throws LoadFault, CloseFault =>
+            damaged() ?:
+                ports.InvalidPort: LoadFault
+                *: close()?
+    """)
+    build(wrapped_cleanup + "report()?", slots=4)
+    lines = run(1).stderr.splitlines()
+    assert [line.split(": ", 1)[1] for line in lines] == [
+        "uncaught LoadFault", "caused by InvalidPort",
+        "cleanup also raised CloseFault", "cleanup also raised CloseFault"], lines
+    build(wrapped_cleanup + dedent("""
+        recover := () => report() ?: _: 21
+        recover() + recover()
+    """), slots=4)
+    run()
+
+    # A nested call may recover locally. The original node remains live until the arm exits.
+    nested = wrappers + dedent("""
+        recover := () =>
+            ports.read(70000) ?: ports.InvalidPort:
+                ports.read(70000) ?: ports.InvalidPort: 21
+        recover() + recover()
+    """)
+    build(nested, slots=2)
+    run()
+    build(nested, slots=1)
+    run(1, "exception pool exhausted raising InvalidPort")
+
     defs = "struct Bad: n: I64\nbad := (): I64 throws Bad => throw Bad{1}\n"
     for source, diagnostic in [
+        (defs + "f := (): I64 throws Bad, Bad! => 42", "both checked and panic"),
+        (defs + "type Alias = Bad\ntype Reader = (): I64 throws Bad!, Alias", "both checked and panic"),
+        (defs + "f := (x: Bool): I64 =>\n    if x: panic Bad{2}\n    bad()?", "both checked and panic"),
+        (defs + "f := (): I64 throws Bad => bad() ?: Bad: throw Bad{1}", "wrapper outcome"),
+        (defs + "f := (): I64 throws Bad! => bad() ?: _: (e) => panic e", "typed handler"),
+        (defs + "f := (): I64 throws Bad! => bad() ?: Bad: (e) => panic e", "wrapper outcome"),
+        (defs + "f := () => bad() ?: Bad: Bad", "enclosing callable's throws"),
+        (defs + "f := (): I64 throws Bad => bad() ?: _: Bad((e) => {e.n})", "typed exception arm"),
+        (defs + "f := (): I64 throws Bad => bad() ?: Bad: Bad({missing = 1})", "unknown structure field"),
         (mixed + "read(1)?", "can panic requires '!'"),
         (mixed + "read(1) ?:\n  _: 42", "can panic requires '!'"),
         (mixed + "read(1)", "can panic requires '!'"),
         (mixed + "f := (): I64 throws Issue => panic Issue{1}", "panic 'Issue'"),
         (mixed + "f := (): I64 throws Issue! => throw Issue{1}", "checked exception 'Issue'"),
-        (mixed + "f := (): I64 throws Issue => read(1)!", "panic 'Issue'"),
-        (mixed + "f := (): I64 throws Issue! => read(1)!", "checked exception 'Issue'"),
+        (mixed + "f := (): I64 throws Issue => read(1)!", "panic 'Broken'"),
+        (mixed + "f := (): I64 throws Broken! => read(1)!", "checked exception 'Issue'"),
         (mixed + "f := (): I64 throws Issue!, Issue! => 42", "duplicate exception type"),
         (mixed + "f := (): I64 => panic 5", "structure payload"),
         ("f := (): I64 => 42\nf()!", "requires a fallible function"),

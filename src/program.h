@@ -219,7 +219,11 @@ typedef struct Expr {
         RangeTable *range;
         RangeEntry *entry;
         TypeRef pattern;
-        struct { struct Expr *payload; struct FailureScope *scope; } raised;
+        struct {
+            struct Expr *payload;
+            struct FailureScope *scope;
+            Type *wrapper; /* Selected by a handler, with the caught exception as its cause. */
+        } raised;
         struct { struct Expr *operand, *count; Type *object; bool typed; } memory;
         struct { Type *left, *right; struct Expr *next; } type_equality;
         struct { TypeRef type; struct Expr *items; } construct;

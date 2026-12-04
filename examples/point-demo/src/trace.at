@@ -15,14 +15,16 @@ struct Samples:
 struct MissingSample:
 	index: I64
 
-type SampleReader = (Samples): I64@ throws MissingSample
+struct UnreadableTrace: count: U32
+
+type SampleReader = (Samples): I64@ throws UnreadableTrace
 
 sampleAt := (view: Samples, index: I64): I64@ throws MissingSample =>
 	if view.data == 0 or index < 0 or index >= view.count: throw MissingSample{index}
 	&view.data[index]
 
-last := (view: Samples) =>
-	sampleAt(view, I64(view.count) - 1)?
+last := (view: Samples): I64@ throws UnreadableTrace =>
+	sampleAt(view, I64(view.count) - 1) ?: MissingSample: UnreadableTrace({count = view.count})
 
 # Step the caller's pointer back one element and read the sample there.
 previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>

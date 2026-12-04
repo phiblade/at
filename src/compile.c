@@ -37,6 +37,7 @@ typedef struct Scope {
 typedef struct FailureScope {
     Function *function;
     Expr *protected_call;
+    bool handler_arm;
     struct FailureScope *outer;
 } FailureScope;
 
@@ -1755,10 +1756,12 @@ static void parse_parameters(Parser *p, Function *f)
             Token param = expect(p, TOK_NAME, "expected a parameter name");
             if (find_member(f->parameters, param))
                 fail(p, param, "duplicate parameter name");
-            expect(p, ':', "expected ':' after parameter name");
             *tail = &allocate(p)->member;
             (*tail)->name = param;
-            (*tail)->type = parse_storage_type(p, &(*tail)->writable);
+            if (accept(p, ':'))
+                (*tail)->type = parse_storage_type(p, &(*tail)->writable);
+            else if (f->name.kind != '(')
+                fail(p, param, "expected ':' after parameter name");
             TypeRef *type = &(*tail)->type;
             if (!type->qualifiers && (token_is(type->name, "Type") || token_is(type->name, "Structure")) && !type->pointers && !type->next) {
                 if (f->name.kind != TOK_NAME)
@@ -2702,8 +2705,9 @@ static void check_declared_failures(Parser *p, FailureSpec *errors)
         Type *type = m->type.resolved;
         if (!type->record) fail(p, m->type.name, "throws requires a structure type");
         for (FailureSpec *prev = errors; prev != m; prev = prev->next)
-            if (prev->type.resolved == type && prev->panic == m->panic)
-                fail(p, m->type.name, "duplicate exception type");
+            if (prev->type.resolved == type)
+                fail(p, m->type.name, prev->panic == m->panic ? "duplicate exception type" :
+                     "one contract cannot declare an exception as both checked and panic");
         register_exception(p, type);
     }
 }
@@ -3272,6 +3276,8 @@ static void queue_failure(Parser *p, Function *owner, FailureSpec *error)
 static void record_failure(Parser *p, FailureScope *scope, Type *type, bool panic, Token where)
 {
     for (; scope; scope = scope->outer) {
+        if (scope->handler_arm)
+            fail(p, where, "failure escapes an exception handler arm; select a wrapper or handle the failure here");
         Expr *call = scope->protected_call;
         if (call) {
             if (panic && call->call.failure_suffix == '?') {
@@ -3287,6 +3293,8 @@ static void record_failure(Parser *p, FailureScope *scope, Type *type, bool pani
             Function *f = scope->function;
             if (has_failure(f->errors, type, panic)) return;
             if (!f->explicit_throws) {
+                if (has_failure(f->errors, type, !panic))
+                    fail(p, where, "one contract cannot expose an exception as both checked and panic");
                 FailureSpec *error = &allocate(p)->failure_spec;
                 error->type.resolved = type;
                 error->panic = panic;
@@ -3363,6 +3371,8 @@ static void resolve_signature(Parser *p, Function *f)
 {
     for (Member *m = f->parameters; m; m = m->next) {
         if (m->compile_time || m->structure_parameter) continue;
+        if (!m->type.name.text && !m->type.resolved)
+            fail(p, m->name, "expected ':' after parameter name");
         check_fixed_signature(p, f, &m->type);
         resolve_storage_type(p, &m->type);
         check_writable_type(p, &m->type, m->writable);
@@ -3508,6 +3518,57 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     return f;
 }
 
+/* A structure name in the outcome position selects a wrapper. Ordinary values,
+   constructors such as T{...}, and calls to functions retain recovery semantics. */
+static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
+{
+    Expr *outcome = body_result(&arm->body);
+    if (!outcome || arm->lambda || arm->body.first != arm->body.last) return NULL;
+    Expr *target = outcome->kind == CALL ? outcome->call.callee : outcome;
+    if (target->kind != NAME_REF && target->kind != FIELD) return NULL;
+    Type *type = named_type_operand(p, scope, target, NULL);
+    if (!type || !type->record) return NULL;
+    FailureScope *owner = p->failures;
+    while (owner && !owner->function) owner = owner->outer;
+    FailureSpec *errors = owner && owner->function->explicit_throws ? owner->function->errors : NULL;
+    bool panic = has_failure(errors, type, true);
+    if (!panic && !has_failure(errors, type, false))
+        fail(p, target->token, "declare the wrapper in the enclosing callable's throws clause");
+    Function *mapper = NULL;
+    Expr *payload;
+    if (outcome->kind != CALL) {
+        payload = node(p, CONSTRUCT, target->token);
+    } else {
+        payload = outcome->call.arguments;
+        if (outcome->call.failure_suffix || outcome->call.spread.kind || !payload || payload->next_argument ||
+            (payload->kind != CONSTRUCT && payload->kind != FUNCTION_REF))
+            fail(p, target->token, "a wrapper takes one structure literal or payload mapper");
+        if (payload->kind == FUNCTION_REF) {
+            mapper = payload->function;
+            Member *param = mapper->parameters;
+            if (!arm->input_type || !param || param->next)
+                fail(p, mapper->name, "a wrapper mapper requires one parameter and a typed exception arm");
+            if (!param->type.name.text) param->type.resolved = arm->input_type;
+            if (!mapper->result.name.text) mapper->result.resolved = type;
+            arm->parameter = &allocate(p)->statement;
+            arm->parameter->name = param->name;
+            Expr *invoke = node(p, CALL, mapper->name);
+            invoke->call.callee = payload;
+            invoke->call.arguments = node(p, NAME_REF, param->name);
+            invoke->contains_call = true;
+            payload = invoke;
+        }
+    }
+    Token site = target->token;
+    site.kind = panic ? TOK_PANIC : TOK_THROW;
+    Expr *wrap = node(p, RAISE, site);
+    wrap->raised.wrapper = type;
+    wrap->raised.payload = payload;
+    include_child(p, wrap, payload);
+    arm->body.last->expr = wrap;
+    return mapper;
+}
+
 static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *result)
 {
     Match *handlers = call->call.handlers;
@@ -3523,6 +3584,7 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
             for (MatchArm *old = handlers->arms; old != arm; old = old->next)
                 if (old->input_type == arm->input_type) fail(p, arm->token, "duplicate exception handler");
         }
+        Function *mapper = prepare_wrapper(p, scope, arm);
         Scope nested = {.function = scope->function, .parent = scope};
         if (arm->lambda) nested = (Scope){0}; /* Same noncapturing parameter scope as match arms. */
         if (arm->parameter) {
@@ -3540,7 +3602,15 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
         }
         if (!call->discarded && !body_result(&arm->body))
             fail(p, arm->token, "exception handler must end with a recovery value");
+        FailureScope *outer = p->failures;
+        p->failures = failure_scope(p, NULL, NULL);
+        p->failures->outer = outer;
+        p->failures->handler_arm = true;
         resolve_body(p, &arm->body, nested, result, !call->discarded);
+        p->failures = outer;
+        if (mapper && (mapper->parameters->type.resolved != arm->input_type ||
+                       mapper->result.resolved != body_result(&arm->body)->raised.wrapper))
+            fail(p, mapper->name, "wrapper mapper signature must match the caught and wrapper types");
     }
     resolve_body(p, &handlers->cleanup, (Scope){.function = scope->function, .parent = scope}, NULL, false);
 }
@@ -3592,8 +3662,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     }
     case RAISE:
-        expr->raised.scope = p->failures;
-        resolve(p, scope, expr->raised.payload, NULL);
+        if (!expr->raised.wrapper)
+            for (FailureScope *s = p->failures; s; s = s->outer)
+                if (s->handler_arm)
+                    fail(p, expr->token, "use a wrapper outcome instead of throw or panic in a handler arm");
+        expr->raised.scope = expr->raised.wrapper ? p->failures->outer : p->failures;
+        resolve(p, scope, expr->raised.payload, expr->raised.wrapper);
         expr->type = expected ? expected : &never_type;
         if (!p->unevaluated) {
             if (!p->unit->program.exception_slots)
