@@ -865,6 +865,7 @@ static TypeRef parse_storage_type(Parser *p, bool *binding_writable)
     TypeRef first = parse_single_type(p, binding_writable);
     TypeRef *part = &first;
     while (accept(p, '|')) {
+        newlines(p);
         part = part->next = &allocate(p)->ref;
         *part = parse_single_type(p, NULL);
     }
@@ -1537,7 +1538,7 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
     return expr;
 }
 
-static Expr *match_label(Parser *p)
+static Expr *match_label(Parser *p, bool handler)
 {
     Token label = p->token;
     if (label.kind == TOK_BYTE || label.kind == TOK_RUNE)
@@ -1546,7 +1547,7 @@ static Expr *match_label(Parser *p)
         return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected an enum member"));
     if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
         Expr *pattern = node(p, TYPE_PATTERN, label);
-        pattern->pattern = parse_single_type(p, NULL);
+        pattern->pattern = handler ? parse_storage_type(p, NULL) : parse_single_type(p, NULL);
         return pattern;
     }
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -1683,7 +1684,7 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
             if (!accept_word(p, "_")) {
                 Expr **pattern = &arm->labels;
                 for (;;) {
-                    *pattern = match_label(p);
+                    *pattern = match_label(p, expr->kind == CALL);
                     pattern = &(*pattern)->next_argument;
                     if (!accept(p, ','))
                         break;
@@ -1781,7 +1782,7 @@ static FailureSpec *parse_throws(Parser *p)
         do {
             newlines(p);
             FailureSpec *error = *tail = &allocate(p)->failure_spec;
-            error->type = parse_single_type(p, NULL);
+            error->type = parse_storage_type(p, NULL);
             error->panic = accept(p, '!');
             tail = &error->next;
         } while (accept(p, ','));
@@ -2684,10 +2685,26 @@ static void register_exception(Parser *p, Type *error)
     add_alternative(p, types, error);
 }
 
+/* The callable ABI and effect checks use concrete entries, including for a union spelling. */
+static void expand_failure_union(Parser *p, FailureSpec *entry)
+{
+    Alternative *a = entry->type.resolved->alternatives;
+    if (!a) return;
+    entry->type = (TypeRef){.name = entry->type.name, .resolved = a->type};
+    for (a = a->next; a; a = a->next) {
+        FailureSpec *member = &allocate(p)->failure_spec;
+        *member = *entry;
+        member->type.resolved = a->type;
+        entry->next = member;
+        entry = member;
+    }
+}
+
 static void check_declared_failures(Parser *p, FailureSpec *errors)
 {
     for (FailureSpec *m = errors; m; m = m->next) {
         finish_storage_type(p, &m->type, STORAGE_TYPE);
+        expand_failure_union(p, m);
         Type *type = m->type.resolved;
         if (!type->record) fail(p, m->type.name, "throws requires a structure type");
         for (FailureSpec *prev = errors; prev != m; prev = prev->next)
@@ -3246,8 +3263,11 @@ static void record_failure(Parser *p, FailureScope *scope, Type *type, bool pani
             for (MatchArm *arm = call->call.handlers->arms; arm; arm = arm->next) {
                 if (!arm->labels) return;
                 for (Expr *label = arm->labels; label; label = label->next_argument) {
-                    if (label->pattern.resolved == type) {
+                    Type *pattern = label->pattern.resolved;
+                    if (pattern == type || has_alternative(pattern->alternatives, type)) {
                         label->handles_failure = true;
+                        if (!has_alternative(arm->caught_types, type))
+                            add_alternative(p, &arm->caught_types, type);
                         return;
                     }
                 }
@@ -3322,7 +3342,8 @@ static void resolve_signature(Parser *p, Function *f)
     resolve_declared_type(p, &f->result, FUNCTION_RESULT);
     for (FailureSpec *m = f->errors; m; m = m->next) {
         check_fixed_signature(p, f, &m->type);
-        resolve_type(p, &m->type, NULL);
+        for (TypeRef *part = &m->type; part; part = part->next)
+            resolve_type(p, part, NULL);
     }
     check_declared_failures(p, f->errors);
 
@@ -3496,12 +3517,14 @@ static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
     return mapper;
 }
 
+static void collect_alternatives(Parser *p, Alternative **list, Type *type, Token where);
+
 static Type *handler_payload_type(Parser *p, Expr *labels)
 {
     if (!labels->next_argument) return labels->pattern.resolved;
     Alternative *members = NULL;
     for (Expr *label = labels; label; label = label->next_argument)
-        add_alternative(p, &members, label->pattern.resolved);
+        collect_alternatives(p, &members, label->pattern.resolved, label->token);
     return variant_type(p, members);
 }
 
@@ -3517,9 +3540,12 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
                 fail(p, label->token, "expected an exception structure type or '_'");
             resolve_storage_type(p, &label->pattern);
             Type *type = label->pattern.resolved;
-            if (!type->record) fail(p, label->token, "exception handlers require a structure type");
-            if (has_alternative(seen, type)) fail(p, label->token, "duplicate exception handler");
-            add_alternative(p, &seen, type);
+            Alternative single = {.type = type};
+            for (Alternative *a = type->alternatives ? type->alternatives : &single; a; a = a->next) {
+                if (!a->type->record) fail(p, label->token, "exception handlers require a structure type");
+                if (has_alternative(seen, a->type)) fail(p, label->token, "duplicate exception handler");
+                add_alternative(p, &seen, a->type);
+            }
         }
         Function *mapper = prepare_wrapper(p, scope, arm);
         Scope nested = {.function = scope->function, .parent = scope};

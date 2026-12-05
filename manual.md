@@ -304,7 +304,21 @@ configured := startPort(70000) !: InvalidPort: 8080
 
 A handler can supply the call's recovery value or select a wrapper listed in the enclosing callable's `throws` clause. `InvalidPort: ConfigError` wraps with default field values. `InvalidPort: ConfigError({line = lineNumber})` fills the fields from the surrounding scope. A mapper such as the one above can read the original payload. Each form preserves the original exception as the cause. Handle any failure from a helper inside the arm. Use wrapping to send a new failure to the caller.
 
-Group exception types with commas when they share an outcome. For example, `readConfig() ?: MissingFile, InvalidPort: ConfigError` wraps either failure and preserves the specific cause. If the arm binds a parameter, it receives the union of the listed types (here, `MissingFile | InvalidPort`). Each listed type must be able to reach the handler and may occur only once across its arms.
+A union of exception structures can name a set of failures in a contract and in a handler. In this example, a caller of `read` can catch either member individually. The configuration loader handles both the same way.
+
+```text
+type ReadFailure = MissingFile | InvalidPort
+
+read := (path: CChar@): Config throws ReadFailure =>
+    parseConfig(readFile(path)?)?
+
+readConfig := (path: CChar@): Config throws ConfigError =>
+    read(path) ?: ReadFailure: ConfigError
+```
+
+Here `read` declares `throws ReadFailure`, equivalent to `throws MissingFile, InvalidPort`. A trailing `!` on the union declares every member as a panic. Each raised exception keeps its concrete type and payload. The same union handler can handle a call that only throws one member. A bound parameter has the declared union type.
+
+For a one-off shared outcome, an arm can list types with commas. Each label must match at least one escaping failure, and the types covered by different labels must be disjoint.
 
 Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary, its causes, and attached cleanup errors and exits with failure.
 

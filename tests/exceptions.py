@@ -136,6 +136,67 @@ with TemporaryDirectory() as temp:
     """))
     run(43)
 
+    # A union in a contract is the set of concrete failures. A union in a handler
+    # also works for a narrower callee, even if a member is never thrown anywhere.
+    union_contract = dedent("""
+        import ports
+        type Reader = (I64): I64 throws ReadFailure
+        type ReadFailure = ports.InvalidPort |
+                           Empty
+        struct Empty: index: I64
+        struct SaveError: code: I64
+        read := (n: I64): I64 throws ReadFailure =>
+            if n == 0: throw Empty{3}
+            ports.read(n)?
+        explicit := (n: I64) throws Empty, ports.InvalidPort => read(n)?
+        type InlineReader = (I64): I64 throws ports.InvalidPort | Empty
+        report := (reader: Reader, n: I64): I64 throws SaveError =>
+            reader(n) ?: ReadFailure: SaveError((e) => {explain(e)})
+        explain := (e: ReadFailure): I64 =>
+            match e:
+                Empty: (x) => x.index
+                ports.InvalidPort: (x) => x.value - 69961
+        result := (n: I64): I64 =>
+            callback: InlineReader := explicit
+            report(callback, n) ?: SaveError: (e) => e.code
+    """)
+    build(union_contract + "result(0) + result(70000)", slots=2)
+    run()
+    for n, cause in [(0, "Empty"), (70000, "InvalidPort")]:
+        build(union_contract + f"report(explicit, {n})?", slots=2)
+        lines = run(1).stderr.splitlines()
+        assert [line.split(": ", 1)[1] for line in lines] == [
+            "uncaught SaveError", "caused by " + cause], lines
+    build("""
+        import ports
+        struct Absent: n: I64
+        type ReadFailure = Absent | ports.InvalidPort
+        ports.read(70000) ?: ReadFailure: (e: ReadFailure) => match e:
+            ports.InvalidPort: (p) => p.value - 69958
+            Absent: 0
+    """)
+    run()
+    build(grouped + dedent("""
+        type EngineFailure = Broken | Issue
+        handle := (n: I64): I64 throws ports.InvalidPort =>
+            fetch(n) !: EngineFailure: 20
+        a := handle(0)?
+        b := handle(-1)?
+        c := handle(70000) ?: ports.InvalidPort: 2
+        a + b + c
+    """))
+    run()
+    build(mixed + dedent("""
+        type Both = Issue | Broken
+        asPanic := (n: I64): I64 throws Both! => read(n) !: Issue: Issue
+        type Panics = (I64): I64 throws Broken!, Issue!
+        p: Panics := asPanic
+        a := p(-1) !: Issue | Broken: 20
+        b := p(0) !: Both: 22
+        a + b
+    """), slots=2)
+    run()
+
     # A callable contract is a set of (payload type, kind) pairs. The same
     # callback can cross a module boundary, be returned, and live in a field.
     build(mixed + dedent("""
@@ -689,6 +750,11 @@ with TemporaryDirectory() as temp:
         (defs + "struct Other: n: I64\nbad() ?: Bad, Other: 0", "cannot match"),
         (defs + "bad() ?: Bad, 0: 0", "structure type"),
         (mixed + "read(1) !: Issue, Broken: (e: Issue) => 0", "must match"),
+        (defs + "type Family = Bad | I64\nbad() ?: Family: 0", "structure type"),
+        (defs + "type Family = Bad | I64\nf := (): I64 throws Family => 0", "structure type"),
+        (mixed + "type Family = Issue | Broken\nf := (): I64 throws Family, Issue! => 0", "both checked and panic"),
+        (mixed + "type Family = Issue | Broken\nread(1) !:\n  Issue: 0\n  Family: 1", "duplicate exception handler"),
+        (defs + "struct B: n: I64\nstruct C: n: I64\ntype Unrelated = B | C\nbad() ?: Unrelated: 0", "cannot match"),
         (defs + "bad() ?:\n  Bad: (e: Bool) => 0", "must match"),
         (defs + "bad() ?:\n  Bad: true + Bad{2}", "expected type"),
         (defs + "struct Other: n: I64\nbad() ?:\n  Other: 0", "cannot match"),

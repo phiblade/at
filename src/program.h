@@ -376,6 +376,7 @@ typedef struct Conditional {
 typedef struct MatchArm {
     Token token;
     Expr *labels; /* NULL for the wildcard. */
+    Alternative *caught_types; /* Concrete failures that can reach this handler. */
     Expr *guard;
     bool lambda;
     Expr *lambda_result; /* Original tail, before any declared result conversion. */

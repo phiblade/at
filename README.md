@@ -476,16 +476,17 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. One handler wraps either cause as `UnreadableTrace` with the sample count. [trace.at](examples/point-demo/src/trace.at#L15-L30)
+> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. The `SampleFailure` union names both causes. One handler wraps either as `UnreadableTrace` with the sample count. [trace.at](examples/point-demo/src/trace.at#L15-L30)
 >
 > ```julia
 > struct MissingSample: index: I64
 > struct MissingBuffer: count: U32
 > struct UnreadableTrace: count: U32
 >
+> type SampleFailure = MissingSample | MissingBuffer
 > type SampleReader = (Samples): I64@ throws UnreadableTrace
 >
-> sampleAt := (view: Samples, index: I64): I64@ throws MissingSample, MissingBuffer =>
+> sampleAt := (view: Samples, index: I64): I64@ throws SampleFailure =>
 >     if index < 0 or index >= view.count:
 >         throw MissingSample{index}
 >     unless view.data:
@@ -493,8 +494,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     &view.data[index]
 >
 > last := (view: Samples) throws UnreadableTrace =>
->     sampleAt(view, I64(view.count) - 1) ?: MissingSample, MissingBuffer:
->         UnreadableTrace({count = view.count})
+>     sampleAt(view, I64(view.count) - 1) ?: SampleFailure: UnreadableTrace({count = view.count})
 > ```
 
 > **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `UnreadableTrace` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L80)

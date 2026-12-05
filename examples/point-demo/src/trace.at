@@ -16,9 +16,10 @@ struct MissingSample: index: I64
 struct MissingBuffer: count: U32
 struct UnreadableTrace: count: U32
 
+type SampleFailure = MissingSample | MissingBuffer
 type SampleReader = (Samples): I64@ throws UnreadableTrace
 
-sampleAt := (view: Samples, index: I64): I64@ throws MissingSample, MissingBuffer =>
+sampleAt := (view: Samples, index: I64): I64@ throws SampleFailure =>
 	if index < 0 or index >= view.count:
 		throw MissingSample{index}
 	unless view.data:
@@ -26,8 +27,7 @@ sampleAt := (view: Samples, index: I64): I64@ throws MissingSample, MissingBuffe
 	&view.data[index]
 
 last := (view: Samples) throws UnreadableTrace =>
-	sampleAt(view, I64(view.count) - 1) ?: MissingSample, MissingBuffer:
-		UnreadableTrace({count = view.count})
+	sampleAt(view, I64(view.count) - 1) ?: SampleFailure: UnreadableTrace({count = view.count})
 
 # Step the caller's pointer back one element and read the sample there.
 previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
