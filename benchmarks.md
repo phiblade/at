@@ -44,6 +44,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-05 | `b86fdcc` | point-demo · `d6a67b5`, annotated³ | 2,288 | 4.02 (3.79–32.73) | 65.79 (61.66–79.74) | 134.04 (129.86–184.82) |
 | 2026-12-05 | `0f67f8d` | warlock-at · `bf4a469`, annotated³ | 25,261 | 34.33 (31.23–40.85) | 665.85 (591.39–766.19) | 1,615.53 (1,560.98–1,824.35) |
 | 2026-12-05 | `b86fdcc` | warlock-at · `bf4a469`, annotated³ | 25,261 | 31.65 (28.80–34.96) | 671.58 (584.07–706.66) | 1,689.68 (1,575.57–1,815.94) |
+| 2026-12-05 | `1457615` | point-demo · `d6a67b5`, annotated³ | 2,288 | 4.14 (3.61–7.87) | 64.93 (61.38–93.47) | 132.79 (122.72–169.35) |
+| 2026-12-05 | `1457615` | warlock-at · `bf4a469`, annotated³ | 25,261 | 32.82 (27.65–44.85) | 625.19 (597.95–783.86) | 1,597.26 (1,542.80–1,679.42) |
+| 2026-12-05 | `d71077a` | point-demo · `d6a67b5`, annotated³ | 2,288 | 4.74 (3.84–11.67) | 70.48 (63.81–90.23) | 137.53 (123.51–195.65) |
+| 2026-12-05 | `d71077a` | warlock-at · `bf4a469`, annotated³ | 25,261 | 29.29 (28.42–31.66) | 621.10 (596.99–691.11) | 1,560.55 (1,528.40–1,651.99) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -64,6 +68,8 @@ For same-count overloads (`4b3691f`), the baseline and new compiler built the sa
 For unified declarations (`51fe113`), the baseline is the compiler immediately after reverting both overload changes. The Warlock comparison uses the same game revision and dependency lock in both runs. The new compiler reads copies of the game and bindings with the declaration spellings updated. After normalizing checkout paths, the generated C differs only in the wording of the enum bounds diagnostic. In 40 paired Warlock runs with alternating order, the median front-end difference was +0.20 ms.
 
 For inline single-case handlers (`90dda5d`), both compilers read the same point demo and Warlock sources. The Warlock front-end median went from 31.11 ms to 30.87 ms across the two samples. Both produced 25,244 lines of C.
+
+For grouped exception handlers (`d71077a`), both compilers emitted byte-identical C on the two pinned workloads. Across 40 paired runs in alternating order, the median At-to-C change was +0.04 ms for point-demo and −0.36 ms for Warlock. In a separate comparison on Warlock `c70548e`, grouping four identical wrapper arms reduced the generated C from 44,252 to 44,207 lines.
 
 ## What the clock covers
 
