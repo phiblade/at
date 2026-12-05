@@ -45,7 +45,7 @@ typedef struct PendingInput {
     FailureScope *failures;
     Expr *operation;
     const Scope *scope;
-    InitDependencies *init;
+    bool init;
     struct PendingInput *next;
 } PendingInput;
 
@@ -88,9 +88,7 @@ typedef struct Inference {
 typedef struct ModuleVisit {
     SourceFile *file;
     Import *edge;
-    size_t index, low;
-    bool complete;
-    struct ModuleVisit *parent, *next;
+    struct ModuleVisit *parent;
 } ModuleVisit;
 
 typedef struct PackageIndex {
@@ -171,12 +169,14 @@ typedef struct {
     size_t max_type_depth;
     PendingInput *pending_inputs;
     TypeNameLiteral *type_names;
+    Token static_site;
+    unsigned static_steps;
     Member *parsing_types;
     const Scope *type_scope;
     size_t next_instance_id, next_shape_id;
     Structure *shapes;
     unsigned instance_depth;
-    InitDependencies *init;
+    bool init;
     UnusedLocal *unused_locals;
     FailureScope *failures;
     bool header_expression;
@@ -3219,7 +3219,7 @@ static Type *checked_callable(Parser *p, const Expr *callee)
 {
     Type *type = callee->type;
     if (type->call_result) return type;
-    if (callee->kind == NAME_REF && callee->binding && callee->binding->init.order)
+    if (callee->kind == NAME_REF && callee->binding && callee->binding->module_storage)
         fail(p, callee->token, "module binding cannot be called");
     if (callee->kind == NAME_REF)
         fail(p, callee->token, callee->binding ? "local cannot be called" : "parameter cannot be called");
@@ -3453,10 +3453,10 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     finish_lambdas(p, f->instance_id);
 
     FailureScope *outer = p->failures;
-    InitDependencies *init = p->init;
+    bool init = p->init;
     bool unevaluated = p->unevaluated;
     p->unevaluated = false;
-    p->init = p->unit->program.initializers ? &f->init : NULL;
+    p->init = false;
     p->failures = failure_scope(p, f, NULL);
     resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
     p->failures = outer;
@@ -3589,7 +3589,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
 {
     expr->file = p->file;
     expr->unevaluated = p->unevaluated;
-    expr->module_init = p->init && p->init->order;
+    expr->module_init = p->init;
     expr->next_check = p->file->checks;
     p->file->checks = expr;
     expr->truth_test = expected == &condition_context;
@@ -3684,8 +3684,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve_signature(p, f);
         f->unevaluated_lambda = p->unevaluated;
         Scope lambda = {.function = f, .parent = scope};
-        InitDependencies *outer = p->init;
-        p->init = p->unit->program.initializers ? &f->init : NULL;
+        bool outer = p->init;
+        p->init = false;
         FailureScope *outer_failures = p->failures;
         p->failures = failure_scope(p, f, NULL);
         resolve_body(p, &f->body, lambda, f->result.resolved, f->result.resolved != &void_type);
@@ -3740,6 +3740,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         fail(p, expr->token, "Type cannot be used as a runtime value");
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
+    case STATIC_DECAY: case STATIC_VARIANT:
     case TABLE_REF: case NUMERIC_CAST: case POINTER_CAST: case HEADER_VALUE:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
@@ -4044,13 +4045,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
             if (s->condition && refine_name(expr, s->condition, s->condition_true))
                 break;
-    if (!p->unevaluated && p->init && (expr->kind == CALL ||
-        (expr->kind == NAME_REF && expr->binding && expr->binding->init.order))) {
-        if (expr->kind == NAME_REF && p->init->order && expr->binding->init.order >= p->init->order)
-            fail(p, expr->token, "module binding used before initialization");
-        expr->next_init_use = p->init->uses;
-        p->init->uses = expr;
-    }
     bool ready = true;
     if (expr->type_source) {
         TypeSources sources = type_dependencies(expr);
@@ -4366,14 +4360,14 @@ static void bind_function_body(Parser *p, Function *f)
     if (f->body_bound) return;
     f->body_bound = true;
     SourceFile *file = p->file;
-    InitDependencies *init = p->init;
+    bool init = p->init;
     FailureScope *failures = p->failures;
     ReturnBlock *returns = p->return_block;
     bool unevaluated = p->unevaluated;
     p->unevaluated = false;
     p->return_block = NULL;
     p->file = f->file;
-    p->init = p->unit->program.initializers ? &f->init : NULL;
+    p->init = false;
     p->failures = failure_scope(p, f, NULL);
     resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
     p->failures = failures;
@@ -4586,7 +4580,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     bool runtime_result = false;
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
-        if (s->init.order) p->init = &s->init;
+        if (s->module_storage) p->init = true;
         if (s->loop) {
             resolve_loop(p, &scope, s->loop);
             continue;
@@ -4598,7 +4592,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
         }
-        if (s->name.text && !s->init.order && !s->dimensions && !s->type.qualifiers &&
+        if (s->name.text && !s->module_storage && !s->dimensions && !s->type.qualifiers &&
             !s->type.pointers && !s->type.next && (!s->type.name.text || token_is(s->type.name, "Type"))) {
             Expr *operand = s->expr;
             bool explicit_type = s->type.name.text != NULL;
@@ -4615,7 +4609,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
             }
             if (explicit_type) fail(p, operand->token, "expected a compile-time type for Type binding");
         }
-        if (!s->init.order)
+        if (!s->module_storage)
             resolve_storage_type(p, &s->type);
         if (s->dimensions)
             s->type.resolved = resolve_dimensions(p, &scope, s->type.resolved, s->dimensions, s->name);
@@ -4640,7 +4634,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                 if (integer_type(s->expr->type))
                     s->constant_initializer = integer_constant_source(s->expr);
             }
-            if (!s->init.order) {
+            if (!s->module_storage) {
                 s->previous_binding = scope.locals;
                 scope.locals = s;
             }
@@ -4653,7 +4647,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
              "conditional branch must end with a value");
     }
     for (Statement *s = body->first; s; s = s->next)
-        if (s->name.text && !s->init.order)
+        if (s->name.text && !s->module_storage)
             warn_unused_local(p, s, "unused local");
     p->type_scope = outer_types;
     return runtime_result;
@@ -5004,7 +4998,7 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             Expr *base = storage_base(e);
             if (kind == HANDLER_RESULT && outlives_handler(base, outer_local_id))
                 continue;
-            if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+            if (base->kind == NAME_REF && base->binding && base->binding->module_storage)
                 continue;
             if (module_store && e->module_init && base->kind != NAME_REF &&
                 base->kind != DEREFERENCE && base->kind != INDEX)
@@ -5030,7 +5024,7 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             Expr *base = storage_base(e->operands.right);
             if (kind == HANDLER_RESULT && outlives_handler(base, outer_local_id))
                 continue;
-            if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+            if (base->kind == NAME_REF && base->binding && base->binding->module_storage)
                 continue;
             if (base->kind == NAME_REF && kind == HANDLER_RESULT)
                 fail(p, e->token, "handler cannot return the address of a local");
@@ -5053,7 +5047,7 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             queue_pointer_source(p, &pending, e->memory.operand, loads);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
-        } else if (e->kind == NAME_REF && e->binding && !e->binding->init.order && !e->binding->reassigned) {
+        } else if (e->kind == NAME_REF && e->binding && !e->binding->module_storage && !e->binding->reassigned) {
             queue_pointer_source(p, &pending, e->binding->expr, loads);
         } else if (e->kind == RESULT_BLOCK) {
             TypeSources sources = type_sources(e);
@@ -5179,128 +5173,411 @@ static void check_match(Parser *p, Expr *expr)
     }
 }
 
-/* Visit imports in written order. Collapse declaration cycles before scheduling
-   their initializer, so even a back edge can bring an outside dependency first. */
-static void order_initializers(Parser *p)
+/* Resolve module declarations dependency-first where possible. Back edges
+   are harmless here; cycles in actual initial values are diagnosed separately. */
+static void order_module_declarations(Parser *p)
 {
-    Program *program = &p->unit->program;
-    SourceFile **tail = &program->initializers;
-    size_t index = 0, order = 0;
-    ModuleVisit *parent = NULL, *stack = NULL;
-    SourceFile *file = program->files;
+    SourceFile **tail = &p->unit->program.initializers;
+    SourceFile *file = p->unit->program.files;
+    ModuleVisit *parent = NULL;
     while (file) {
+        if (!file->visit) {
+            ModuleVisit *v = file->visit = &allocate(p)->module_visit;
+            *v = (ModuleVisit){.file = file, .edge = file->imports, .parent = parent};
+        }
         ModuleVisit *v = file->visit;
-        if (!v) {
-            file->visit = v = &allocate(p)->module_visit;
-            ++index;
-            *v = (ModuleVisit){.file = file, .edge = file->imports, .parent = parent,
-                               .next = stack, .index = index, .low = index};
-            stack = v;
-        }
         if (v->edge) {
-            SourceFile *dependency = v->edge->source;
+            SourceFile *dep = v->edge->source;
             v->edge = v->edge->next;
-            if (!dependency->visit) {
+            if (!dep->visit) {
                 parent = v;
-                file = dependency;
-            } else if (dependency->visit->complete) {
-                file->initializes |= dependency->initializes;
-            } else if (dependency->visit->index < v->low) {
-                v->low = dependency->visit->index;
+                file = dep;
             }
-            continue;
+        } else {
+            if (file->bindings.first) {
+                *tail = file;
+                tail = &file->next_init;
+                for (Statement *s = file->bindings.first; s; s = s->next) s->module_storage = true;
+            }
+            parent = v->parent;
+            file = parent ? parent->file : NULL;
         }
-        if (v->index == v->low) {
-            SourceFile *owner = NULL;
-            bool initializes = false;
-            for (ModuleVisit *m = stack; m != v->next; m = m->next) {
-                if (m->file->bindings.first) {
-                    if (owner) {
-                        char message[256];
-                        snprintf(message, sizeof message, "module initialization cycle with %s", owner->path);
-                        p->file = m->file;
-                        fail(p, m->file->bindings.first->name, message);
-                    }
-                    owner = m->file;
-                }
-                initializes |= m->file->initializes;
-            }
-            if (owner) {
-                *tail = owner;
-                tail = &owner->next_init;
-                for (Statement *s = owner->bindings.first; s; s = s->next)
-                    s->init.order = ++order;
-            }
-            while (stack != v->next) {
-                stack->complete = true;
-                stack->file->initializes = initializes || owner;
-                stack = stack->next;
-            }
-        }
-        parent = v->parent;
-        if (parent) {
-            if (v->low < parent->low) parent->low = v->low;
-            parent->file->initializes |= file->initializes;
-        }
-        file = parent ? parent->file : NULL;
     }
 }
 
-static void queue_init_call(Function **pending, Function *f, Statement *initializer)
+/* Reduce into a separate expression tree. Function bodies still emit their
+   normal run-time code; only this use of the function is specialized to data. */
+typedef struct {
+    Statement *values;
+    Expr *returned;
+} StaticFrame;
+
+/* Limit both evaluation work and the expansion of shared values into C syntax. */
+enum { STATIC_LIMIT = 100000 };
+
+static void static_child(Parser *p, Expr *parent, const Expr *child)
 {
-    if (f->init_visit != initializer && f->init.uses) {
-        f->init_visit = initializer;
-        f->next_init_check = *pending;
-        *pending = f;
-    }
+    if (child->height >= MAX_DEPTH || child->static_nodes >= STATIC_LIMIT - parent->static_nodes)
+        fail(p, p->static_site, "module initializer exceeds the static evaluation limit");
+    if (parent->height <= child->height) parent->height = child->height + 1;
+    parent->static_nodes += 1 + child->static_nodes;
 }
 
-/* An unknown indirect call can reach any address-taken function with its
-   signature. An immutable function binding identifies its target directly. */
-static void queue_init_targets(Parser *p, Function **pending, Expr *call, Statement *s)
+static _Noreturn void runtime_initializer(Parser *p)
 {
-    if (call->call.target) {
-        queue_init_call(pending, call->call.target, s);
-        return;
-    }
-    Expr *callee = call->call.callee;
-    while (callee->kind == NAME_REF && callee->binding && !callee->writable &&
-           !callee->unrefined && callee->binding->expr && callee->binding->expr->type == callee->type)
-        callee = callee->binding->expr;
-    if (callee->kind == FUNCTION_REF) {
-        queue_init_call(pending, callee->function, s);
-        return;
-    }
-    for (SourceFile *file = p->unit->program.files; file; file = file->next)
-        for (Function *f = file->functions; f; f = f->next)
-            if (f->address_taken && callable_type(p, f->parameters, f->result.resolved, f->errors) == call->call.callee->type)
-                queue_init_call(pending, f, s);
+    fail(p, p->static_site, "module initializer requires runtime execution (call setup from main.at)");
 }
 
-static void check_initializers(Parser *p)
+static Expr *static_copy(Parser *p, const Expr *expr)
 {
-    Program *program = &p->unit->program;
-    for (SourceFile *file = program->initializers; file; file = file->next_init) {
-        for (Statement *s = file->bindings.first; s; s = s->next) {
-            Function *pending = NULL;
-            Expr *use = s->init.uses;
-            while (use || pending) {
-                if (!use) {
-                    use = pending->init.uses;
-                    pending = pending->next_init_check;
-                }
-                if (use->kind == NAME_REF) {
-                    if (use->binding->init.order >= s->init.order) {
-                        p->file = use->file;
-                        fail(p, use->token, "module binding used before initialization");
-                    }
-                } else {
-                    queue_init_targets(p, &pending, use, s);
-                }
-                use = use->next_init_use;
+    Expr *copy = &allocate(p)->expr;
+    *copy = *expr;
+    copy->next_argument = NULL;
+    copy->expected = copy->injection = NULL;
+    copy->temporary = copy->array_backing = 0;
+    return copy;
+}
+
+static Type *storage_type(const Statement *s)
+{
+    return s->type.resolved && !unsized_array(s->type.resolved) ? s->type.resolved : s->expr->type;
+}
+
+static Expr *static_zero(Parser *p, Type *type)
+{
+    Expr *e = &allocate(p)->expr;
+    e->kind = type->record || is_table(type) ? CONSTRUCT : type->element ? ARRAY_LITERAL : LITERAL;
+    e->type = type;
+    return e;
+}
+
+static Expr *static_convert(Parser *p, Expr *value, Type *to)
+{
+    if (!value) runtime_initializer(p);
+    if (!to || to == value->type || unsized_array(to)) return value;
+    if (value->kind == TABLE_REF && is_table(to)) {
+        Expr *table = static_copy(p, value);
+        table->type = to;
+        return table;
+    }
+    if (value->kind == STATIC_VARIANT && to->alternatives)
+        value = value->operands.right;
+    Expr *cast = &allocate(p)->expr;
+    cast->type = to;
+    cast->operands.right = value;
+    if (to->alternatives) {
+        Type *member = variant_member(to, value->type);
+        if (!member) runtime_initializer(p);
+        cast->kind = STATIC_VARIANT;
+        cast->operands.right = static_convert(p, value, member);
+    } else if (to->pointee && value->type->element) {
+        cast->kind = STATIC_DECAY;
+        if (value->kind != NAME_REF && value->kind != FIELD && value->kind != INDEX) {
+            Statement *storage = append_statement(p, &p->unit->program.static_backings);
+            storage->name = (Token){.kind = TOK_NAME, .text = "array", .length = 5};
+            storage->local_id = ++p->next_local_id;
+            storage->static_value = storage->expr = value;
+            storage->module_storage = true;
+            storage->writable = true;
+            Expr *ref = static_copy(p, value);
+            ref->kind = NAME_REF;
+            ref->binding = storage;
+            ref->unrefined = NULL;
+            cast->operands.right = ref;
+        }
+    } else {
+        cast->kind = to->pointee || to->call_result ? POINTER_CAST : NUMERIC_CAST;
+    }
+    static_child(p, cast, cast->operands.right);
+    return cast;
+}
+
+static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth);
+static Expr *static_binding(Parser *p, Statement *s, unsigned depth);
+
+static Expr *static_as(Parser *, Expr *, Type *, StaticFrame *, unsigned);
+
+static void static_local(Parser *p, StaticFrame *frame, Token name, size_t id, Expr *value)
+{
+    Statement *slot = &allocate(p)->statement;
+    slot->name = name;
+    slot->local_id = id;
+    slot->expr = value;
+    slot->previous_binding = frame->values;
+    frame->values = slot;
+}
+
+static Expr *static_body(Parser *p, Body body, StaticFrame *frame, unsigned depth)
+{
+    Expr *value = NULL;
+    for (Statement *s = body.first; s && !frame->returned; s = s->next) {
+        if (s->type_value) continue;
+        if (s->loop) runtime_initializer(p);
+        Type *to = s->name.text ? storage_type(s) : s->expr->expected;
+        value = static_as(p, s->expr, to, frame, depth);
+        if (s->name.text && !frame->returned)
+            static_local(p, frame, s->name, s->local_id, value);
+    }
+    return frame->returned ? frame->returned : value;
+}
+
+/* A relocation refers to storage itself, even when its contents are mutable. */
+static Expr *static_lvalue(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
+{
+    if (depth > MAX_DEPTH) runtime_initializer(p);
+    if (e->kind == NAME_REF && e->binding && e->binding->module_storage) return static_copy(p, e);
+    if (e->kind != FIELD && e->kind != INDEX) runtime_initializer(p);
+    Expr *ref = static_copy(p, e);
+    ref->operands.left = static_lvalue(p, e->operands.left, frame, depth + 1);
+    if (e->kind == INDEX) {
+        if (!e->operands.left->type->element) runtime_initializer(p);
+        ref->operands.right = static_expr(p, e->operands.right, frame, depth + 1);
+    }
+    return ref;
+}
+
+static Expr *static_as(Parser *p, Expr *e, Type *to, StaticFrame *frame, unsigned depth)
+{
+    Type *target = e->injection ? e->injection : to;
+    Expr *base = storage_base(e);
+    bool decay = target && target->pointee && e->type->element && base->kind == NAME_REF &&
+                 base->binding && base->binding->module_storage;
+    Expr *value = decay ? static_lvalue(p, e, frame, depth) : static_expr(p, e, frame, depth);
+    if (frame->returned) return frame->returned;
+    return static_convert(p, static_convert(p, value, target), to);
+}
+
+static bool static_truth(Parser *p, Expr *value)
+{
+    if (value->kind == ADDRESS_OF || value->kind == FUNCTION_REF || value->kind == STATIC_DECAY ||
+        value->kind == WIDE_INTEGER) return true;
+    double x;
+    int64_t n;
+    if (is_float(value->type) && known_float(value, &x)) return x != 0;
+    if (known_integer(value, &n)) return n != 0;
+    runtime_initializer(p);
+}
+
+static Expr *static_payload(Expr *value)
+{
+    return value->kind == STATIC_VARIANT ? value->operands.right : value;
+}
+
+static bool static_type_matches(Parser *p, Expr *value, Type *type)
+{
+    value = static_payload(value);
+    if (type_pattern_covers(type, value->type)) return true;
+    if (is_ordinal(value->type) && type_pattern_overlaps(type, value->type)) {
+        int64_t key;
+        if (!known_integer(value, &key)) runtime_initializer(p);
+        return type_pattern_covers_key(type, key);
+    }
+    return false;
+}
+
+static bool static_label(Parser *p, Expr *value, Expr *label)
+{
+    if (label->kind == TYPE_PATTERN) return static_type_matches(p, value, label->type);
+    if (value->kind == STATIC_VARIANT && value_tag(static_payload(value)->type) != value_tag(label->type))
+        return false;
+    Expr *member = static_payload(value);
+    if (is_float(member->type)) {
+        double actual, pattern;
+        if (known_float(member, &actual) && known_float(label, &pattern)) return actual == pattern;
+    }
+    int64_t actual, pattern;
+    if (known_integer(static_payload(value), &actual) && known_integer(label, &pattern))
+        return actual == pattern;
+    runtime_initializer(p);
+}
+
+static Expr *static_match(Parser *p, Expr *expr, StaticFrame *frame, unsigned depth)
+{
+    Match *match = expr->match;
+    Expr *subject = static_expr(p, match->subject, frame, depth);
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        Expr *label = arm->labels;
+        while (label && !static_label(p, subject, label)) label = label->next_argument;
+        if (arm->labels && !label) continue;
+        if (arm->guard && !static_truth(p, static_expr(p, arm->guard, frame, depth))) continue;
+        StaticFrame nested = *frame;
+        if (arm->parameter) {
+            Statement *param = arm->parameter;
+            Type *to = param->type.resolved ? param->type.resolved : match->subject->type;
+            static_local(p, &nested, param->name, param->local_id, static_convert(p, static_payload(subject), to));
+        }
+        Expr *value = static_body(p, arm->body, &nested, depth);
+        static_body(p, match->cleanup, frame, depth);
+        if (nested.returned) frame->returned = nested.returned;
+        return frame->returned ? frame->returned : static_convert(p, value, expr->type);
+    }
+    runtime_initializer(p);
+}
+
+static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
+{
+    if (frame->returned) return frame->returned;
+    if (++depth > MAX_DEPTH || ++p->static_steps > STATIC_LIMIT)
+        fail(p, p->static_site, "module initializer exceeds the static evaluation limit");
+    Expr *v = static_copy(p, e);
+    v->static_nodes = v->height = 0;
+    switch (e->kind) {
+    case SIZE_OF: case ALIGN_OF: case LITERAL: case WIDE_INTEGER: case REAL_LITERAL:
+    case TEXT_LITERAL: case ASSOCIATED: case FUNCTION_REF: case TABLE_REF:
+        return v;
+    case HEADER_VALUE:
+        /* Even a discarded argument evaluates the macro. Have the target
+           validate every evaluated header value as a static initializer. */
+        e->binding->static_value = v;
+        return v;
+    case NAME_REF:
+        if (e->unrefined)
+            return static_convert(p, static_payload(static_expr(p, e->unrefined, frame, depth)), e->type);
+        if (e->binding && e->binding->module_storage)
+            return static_binding(p, e->binding, depth);
+        for (Statement *s = frame->values; s; s = s->previous_binding)
+            if (e->binding ? s->local_id == e->binding->local_id :
+                !s->local_id && same_name(s->name, e->token)) return s->expr;
+        runtime_initializer(p);
+    case ADDRESS_OF:
+        v->operands.right = static_lvalue(p, e->operands.right, frame, depth);
+        return v;
+    case LOGICAL_NOT: case NUMERIC_CAST: case POINTER_CAST: case COMPARE:
+    case ARITHMETIC: case BITWISE:
+        if (e->operands.left) {
+            v->operands.left = static_expr(p, e->operands.left, frame, depth);
+            static_child(p, v, v->operands.left);
+        }
+        v->operands.right = static_expr(p, e->operands.right, frame, depth);
+        static_child(p, v, v->operands.right);
+        if (shift_operator(e->token) && *e->token.text == '<' && !unsigned_integer(e->type)) {
+            int64_t n;
+            if (!constant_integer(v->operands.right, &n) || n < 0 || n >= 64)
+                runtime_initializer(p);
+            v->c_constant = true;
+        }
+        if (fixed_integer_range(v->type) || v->type == &bool_type) {
+            int64_t n;
+            if (known_integer(v, &n)) {
+                v->kind = LITERAL;
+                v->value = n;
+                v->static_nodes = v->height = 0;
+                v->c_constant = true;
             }
         }
+        return v;
+    case ARRAY_LITERAL: case CONSTRUCT: {
+        Expr **tail = e->kind == CONSTRUCT ? &v->construct.items : &v->array.items;
+        Expr *items = *tail;
+        *tail = NULL;
+        for (Expr *arg = items; arg; arg = arg->next_argument) {
+            Expr *value = static_as(p, arg, arg->expected, frame, depth);
+            static_child(p, v, value);
+            *tail = static_copy(p, value);
+            (*tail)->label = arg->label;
+            tail = &(*tail)->next_argument;
+        }
+        return v;
     }
+    case FIELD: {
+        Expr *record = static_expr(p, e->operands.left, frame, depth);
+        if (record->kind != CONSTRUCT) runtime_initializer(p);
+        Member *field = record->type->record->fields;
+        for (Expr *arg = record->construct.items; arg; arg = arg->next_argument) {
+            if (arg->label.text) field = find_member(record->type->record->fields, arg->label);
+            if (field == e->operands.field || same_name(field->name, e->token)) return arg;
+            field = field->next;
+        }
+        return static_zero(p, e->type);
+    }
+    case INDEX: {
+        Expr *array = static_expr(p, e->operands.left, frame, depth);
+        Expr *index = static_expr(p, e->operands.right, frame, depth);
+        if (array->kind == STATIC_DECAY) array = static_expr(p, array->operands.right, frame, depth);
+        int64_t i;
+        if (!known_integer(index, &i)) runtime_initializer(p);
+        if (array->kind == TABLE_REF) {
+            size_t slot;
+            if (!range_slot(array->range, i, &slot)) fail(p, p->static_site, "enum index out of bounds");
+            RangeEntry *entry = array->range->entries;
+            while (slot--) entry = entry->next;
+            Expr *member = static_copy(p, entry->value);
+            if (member->type == &text_type) {
+                member->kind = ASSOCIATED;
+                member->entry = entry;
+            }
+            return static_convert(p, member, e->type);
+        }
+        if (array->kind != ARRAY_LITERAL || i < 0 || i >= array->type->length) runtime_initializer(p);
+        Expr *item = array->array.items;
+        while (i-- && item) item = item->next_argument;
+        return item ? item : static_zero(p, e->type);
+    }
+    case CONDITIONAL: {
+        Conditional *branch = e->branch;
+        static_body(p, branch->binding, frame, depth);
+        Expr *test = static_expr(p, branch->condition, frame, depth);
+        bool truth = static_truth(p, test);
+        if (e->token.kind == TOK_OR) truth = !truth;
+        if (!truth && retains_condition(e)) return static_convert(p, test, e->type);
+        Expr *value = static_body(p, truth ? branch->yes : branch->no, frame, depth);
+        if (frame->returned) return value;
+        return value ? static_convert(p, value, e->type) : static_zero(p, e->type);
+    }
+    case MATCH:
+        return static_match(p, e, frame, depth);
+    case TYPE_TEST:
+        v->kind = LITERAL;
+        v->value = static_type_matches(p, static_expr(p, e->operands.left, frame, depth), e->operands.right->type);
+        return v;
+    case RETURN:
+        v = static_as(p, e->returned.value, e->returned.value->expected, frame, depth);
+        frame->returned = v;
+        return v;
+    case RESULT_BLOCK: {
+        StaticFrame nested = *frame;
+        return static_convert(p, static_body(p, e->result_block->body, &nested, depth), e->type);
+    }
+    case CALL: {
+        Function *f = e->call.target;
+        if (!f) {
+            Expr *callee = static_expr(p, e->call.callee, frame, depth);
+            if (callee->kind != FUNCTION_REF) runtime_initializer(p);
+            f = callee->function;
+        }
+        if (is_external(f) || e->call.handlers) runtime_initializer(p);
+        StaticFrame call = {0};
+        Member *parameter = f->parameters;
+        for (Expr *arg = e->call.arguments; arg; arg = arg->next_argument) {
+            Expr *value = static_as(p, arg, parameter->type.resolved, frame, depth);
+            static_local(p, &call, parameter->name, 0, value);
+            parameter = parameter->next;
+        }
+        Expr *value = static_body(p, f->body, &call, depth);
+        if (f->result.resolved == &void_type) return static_zero(p, &void_type);
+        return static_convert(p, value, f->result.resolved);
+    }
+    default:
+        runtime_initializer(p);
+    }
+}
+
+static Expr *static_binding(Parser *p, Statement *s, unsigned depth)
+{
+    if (s->static_value) return s->static_value;
+    if (s->reducing) fail(p, p->static_site, "cyclic module initializer");
+    s->reducing = true;
+    SourceFile *outer = p->file;
+    Token site = p->static_site;
+    p->file = s->expr->file;
+    p->static_site = s->name;
+    if (!depth) p->static_steps = 0;
+    StaticFrame frame = {0};
+    s->static_value = static_as(p, s->expr, storage_type(s), &frame, depth);
+    p->file = outer;
+    p->static_site = site;
+    s->reducing = false;
+    return s->static_value;
 }
 
 /* Implicit dependencies are local namespaces, including inside a barrel.
@@ -5472,12 +5749,12 @@ static bool check_files(Parser *p) {
             if (f->name.kind == TOK_NAME) resolve_signature(p, f);
     }
     AT_PHASE(timer, "resolve imports and declarations");
-    if (has_initializers) order_initializers(p);
+    if (has_initializers) order_module_declarations(p);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         p->file = file;
         resolve_body(p, &file->bindings, (Scope){0}, NULL, false);
     }
-    p->init = NULL;
+    p->init = false;
     Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next)
         for (Structure *s = file->structures; s; s = s->next)
@@ -5499,7 +5776,7 @@ static bool check_files(Parser *p) {
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             if (!is_external(f) && !f->generic && !f->instance_id)
                 bind_function_body(p, f);
-        p->init = NULL;
+        p->init = false;
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
@@ -5532,7 +5809,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !i->implicit && !file->barrel && !i->source->initializes)
+            if (!i->used && !i->implicit && !file->barrel)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
@@ -5685,7 +5962,7 @@ static bool check_files(Parser *p) {
             }
             if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
                 Expr *base = storage_base(e->operands.left);
-                if (base->kind == NAME_REF && base->binding && base->binding->init.order)
+                if (base->kind == NAME_REF && base->binding && base->binding->module_storage)
                     check_pointer_escape(p, e->operands.right, MODULE_STORE, 0);
             }
             if (e->kind == WIDE_INTEGER && !native_info(e->type))
@@ -5722,13 +5999,13 @@ static bool check_files(Parser *p) {
         }
     }
     AT_PHASE(timer, "check types, calls and escapes");
-    check_initializers(p);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         p->file = file;
         for (Statement *s = file->bindings.first; s; s = s->next) {
             Type *type = s->type.resolved ? s->type.resolved : s->expr->type;
             if (carries_pointer(type) || type->record || type->element)
                 check_pointer_escape(p, s->expr, MODULE_STORE, 0);
+            static_binding(p, s, 0);
         }
     }
     for (Structure *s = p->shapes; s; s = s->next)

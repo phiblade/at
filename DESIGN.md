@@ -891,11 +891,11 @@ import foo.bar.blah  # Loads foo/bar/blah.at.
 
 Local functions obey lexical scope.
 
-File-scope initializers run once before the executable entry file runs, in source order within each file. Initialization dependencies take precedence across files. Independent imports initialize in their written order. A shared dependency initializes once.
+Imported module bindings define static storage. The compiler may reduce an At helper call to data, including a concrete specialization over `Type`. Reduction follows known callees, substitutes arguments, and evaluates the selected branch. Aggregate literals, addresses of static objects, and target-dependent constants such as `sizeof` and `alignof` can appear in the resulting C11 initializers. Mutable storage starts with the same statically determined data and can change during execution.
 
-An import cycle may contain declarations and at most one file with initialized storage. Two files in the cycle with file-scope initializers would each require the other to run first. At rejects that cycle before code generation.
+A module initializer that requires runtime execution is a compile error. This includes calls into native functions, heap allocation, and writes performed while computing a value. An imported C header value used in static data must also be a valid static initializer on the target. Call setup functions explicitly from the entry file to order registration, I/O, and other effects.
 
-An initializer may call a function declared later. Every module binding that the call can access must already be initialized. The compiler follows calls through At function bodies and checks all branches. For an indirect call with an unknown target it considers address-taken functions of the same signature. A function value may refer to a later binding if the call occurs after that binding initializes.
+Imports create name dependencies. Initial values can refer forward or across modules, including modules that import each other. A cycle in the values required to compute an initializer is a compile error. Taking the address of an object only requires its storage identity.
 
 ## Package manifest
 
@@ -912,7 +912,7 @@ dependencies:
 
 Each dependency path identifies a directory containing its own manifest. Relative paths start at the declaring manifest, including when a library declares its own dependencies. Multiple paths to the same package directory share one instance.
 
-The dependency key supplies its namespace unless `as` gives an alias. The dependency's source-root `index.at`, when present, is implicitly imported throughout the consuming package and participates in module initialization. Implicit dependencies follow the file's explicit imports in manifest order. A package can re-export a dependency by explicitly importing it in its own `index.at`. Direct imports such as `import g.widgets` can load a dependency submodule even without a source-root index.
+The dependency key supplies its namespace unless `as` gives an alias. The dependency's source-root `index.at`, when present, is implicitly imported throughout the consuming package. A package can re-export a dependency by explicitly importing it in its own `index.at`. Direct imports such as `import g.widgets` can load a dependency submodule even without a source-root index.
 
 An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including enum members, belong to their declaring package.
 
@@ -926,13 +926,13 @@ The first target for native dependencies is a game prototype written in At, with
 
 The reserved filename `main.at` identifies the executable entry point at the package's source root. Entry files are excluded from source imports. A package without a source-root `main.at` is a library.
 
-The top-level code in `main.at` runs once in source order after module initialization. Its runtime bindings are local to that execution.
+The top-level code in `main.at` runs once in source order with module data already available. Its runtime bindings are local to that execution.
 
 If the final top-level executable statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. The compiler checks literal arithmetic at compile time. For a final expression that reads a local, makes an assignment, or calls a function, the executable checks the result before converting it. General static range proofs and access to command-line arguments remain open.
 
 The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
-For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The C11 backend emits forward declarations and places module initialization at the start of the generated entry point.
+For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The C11 backend emits forward declarations and file-scope definitions for module data.
 
 For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
 
@@ -956,7 +956,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Consider C++-style closures. A directly called local helper could receive its captures as hidden arguments. For a callback that outlives its defining call, use a retained Flecs observer as the test case. Which values are copied or borrowed, who owns their storage, and how would the binding pass that state through the C callback's context pointer? Ordinary noncapturing lambdas already fit a C function pointer.
 - Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
 - Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.
-- Discuss whether `pat` should alphabetize imports by default and offer an opt-out. Independent imports currently initialize in written order. For example, moving a module that reads a registry before one that registers its entries changes startup behavior. Decide which imports a formatter can safely move.
+- Consider alphabetizing imports in `pat`. Module data is independent of import order.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
 - Consider `elif condition:` for successive branches aligned with a block `if`.

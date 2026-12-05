@@ -255,6 +255,13 @@ static void emit_expr(FILE *out, const Expr *expr)
         return;
     }
     switch (expr->kind) {
+    case STATIC_DECAY:
+        fputc('(', out);
+        emit_expr(out, expr->operands.right);
+        fputs(".items)", out);
+        break;
+    case STATIC_VARIANT:
+        abort(); /* Emitted as a brace initializer. */
     case SIZE_OF: case ALIGN_OF:
         fputs(expr->kind == ALIGN_OF ? "((int64_t)_Alignof(" : "((int64_t)sizeof(", out);
         emit_type(out, size_operand(expr));
@@ -744,7 +751,6 @@ static void reserve_array_backing(Writer *w, Expr *expr)
         return;
     expr->array_backing = ++w->counter;
     statement_line(w, expr->token);
-    if (expr->module_init) fputs("static ", w->out);
     emit_type(w->out, expr->type);
     fprintf(w->out, " at_backing_%zu;\n", expr->array_backing);
 }
@@ -1106,8 +1112,6 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
-    if (expr->module_init && array_decays(expr))
-        reserve_array_backing(w, expr);
     if (expr->kind == ALLOCATE || expr->kind == REALLOCATE) {
         Expr *count = expr->memory.count;
         Expr *operand = expr->memory.operand;
@@ -1339,11 +1343,53 @@ static void binding_declaration(FILE *out, const Statement *s)
 {
     Type *type = s->type.resolved;
     emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
-    /* Module objects receive their first value during startup. */
-    if (!s->init.order && !s->writable)
+    if (!s->writable)
         fputs(" const", out);
     fputc(' ', out);
     variable_name(out, s->local_id, s->name);
+}
+
+/* C11 aggregate definitions take brace initializers. A compound literal
+   copied as a whole would require a run-time read on a strict C compiler. */
+static void static_initializer(FILE *out, const Expr *v)
+{
+    if (v->kind == STATIC_VARIANT) {
+        const Expr *member = v->operands.right;
+        fprintf(out, "{.tag = %u, .data.", value_tag(member->type));
+        payload_name(out, member->type);
+        fputs(" = ", out);
+        static_initializer(out, member);
+        fputc('}', out);
+    } else if (v->kind == TABLE_REF) {
+        emit_table_initializer(out, v->range);
+    } else if (v->kind == TEXT_LITERAL && v->type->element) {
+        fputs("{.items = ", out);
+        emit_text(out, v->text.spelling);
+        fputc('}', out);
+    } else if (v->kind == CONSTRUCT || v->kind == ARRAY_LITERAL) {
+        bool array = v->kind == ARRAY_LITERAL;
+        Expr *item = array ? v->array.items : v->construct.items;
+        fputs(array ? "{{" : "{", out);
+        if (!item) fputc('0', out);
+        for (; item; item = item->next_argument) {
+            if (item->label.text) {
+                name(out, v->type->record->native ? "." : ".at_field_", item->label);
+                fputs(" = ", out);
+            }
+            static_initializer(out, item);
+            if (item->next_argument) fputs(", ", out);
+        }
+        fputs(array ? "}}" : "}", out);
+    } else emit_expr(out, v);
+}
+
+static void static_definition(FILE *out, const Statement *s)
+{
+    fputs("static ", out);
+    binding_declaration(out, s);
+    fputs(" = ", out);
+    static_initializer(out, s->static_value);
+    fputs(";\n", out);
 }
 
 /* The caller consumes the final expression when this body supplies a value. */
@@ -1365,10 +1411,7 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             continue;
         statement_line(w, s->expr->token);
         if (s->name.text) {
-            if (s->init.order)
-                variable_name(out, s->local_id, s->name);
-            else
-                binding_declaration(out, s);
+            binding_declaration(out, s);
             fputs(" = ", out);
         } else {
             fputs("(void)", out);
@@ -1758,6 +1801,15 @@ void emit_program(FILE *out, Program *program) {
                 emit_type(out, s->type.resolved);
                 name(out, ": 1, default: 0), \"incompatible C binding for ", s->name);
                 fputs("\");\n", out);
+                if (s->static_value) {
+                    fputs("static ", out);
+                    emit_type(out, s->type.resolved);
+                    fprintf(out, " const at_header_%zu_", file->id);
+                    name(out, "", s->name);
+                    fputs(" = ", out);
+                    emit_expr(out, s->static_value);
+                    fputs(";\n", out);
+                }
             }
             for (Function *f = file->functions; f; f = f->next) {
                 if (!is_external(f)) continue;
@@ -1796,6 +1848,15 @@ void emit_program(FILE *out, Program *program) {
             fputs(";\n", out);
         }
     }
+    for (Statement *s = program->static_backings.first; s; s = s->next)
+        static_definition(out, s);
+    for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        source_file(out, file->path);
+        for (Statement *s = file->bindings.first; s; s = s->next) {
+            fprintf(out, "#line %zu\n", s->name.line);
+            static_definition(out, s);
+        }
+    }
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
@@ -1805,11 +1866,6 @@ void emit_program(FILE *out, Program *program) {
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
     Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL};
-    for (SourceFile *file = program->initializers; file; file = file->next_init) {
-        source_file(out, file->path);
-        emit_statements(&w, &file->bindings, false);
-    }
-    if (program->initializers) source_file(out, program->files->path);
     Expr *entry = emit_statements(&w, &program->entry, true);
     if (!entry) {
         fputs("    return 0;\n", out);

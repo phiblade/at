@@ -34,6 +34,15 @@ void emit_member_text(FILE *out, const RangeEntry *entry)
     fwrite(entry->name.text, 1, entry->name.length, out);
 }
 
+void emit_table_initializer(FILE *out, const RangeTable *table)
+{
+    fputc('{', out);
+    emit_integer(out, table->start);
+    fputs(", ", out);
+    emit_integer(out, table->step);
+    fprintf(out, ", %zu, at_items_%zu}", table->count, table->id);
+}
+
 void emit_tables(FILE *out, const Program *program)
 {
     fputs("struct at_table { int64_t start, step; uint64_t count; const struct at_value *items; };\n"
@@ -74,10 +83,8 @@ void emit_tables(FILE *out, const Program *program)
             }
             fputs("}},\n", out);
         }
-        fprintf(out, "};\nstatic const struct at_table at_table_%zu = {", t->id);
-        emit_integer(out, t->start);
-        fputs(", ", out);
-        emit_integer(out, t->step);
-        fprintf(out, ", %zu, at_items_%zu};\n", t->count, t->id);
+        fprintf(out, "};\nstatic const struct at_table at_table_%zu = ", t->id);
+        emit_table_initializer(out, t);
+        fputs(";\n", out);
     }
 }

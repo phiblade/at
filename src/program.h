@@ -164,12 +164,13 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Expr {
     ExprKind kind;
     Token token;
     unsigned height;
+    unsigned static_nodes; /* Descendants when a reduced module value is expanded inline. */
     bool contains_assignment;
     bool contains_call, contains_return;
     bool grouped;
@@ -183,11 +184,10 @@ typedef struct Expr {
     struct Expr *second_type_source;
     struct Inference *inference; /* Active frame for a forward type dependency. */
     struct Expr *next_check;
-    struct Expr *next_init_use; /* Call or module binding referenced by the same body. */
     struct PointerOrigin *return_checks;
     Type *expected;
     Type *injection; /* Destination alternative selected by a contextual conversion. */
-    bool module_init; /* Evaluated in the startup code, outside a function body. */
+    bool module_init; /* Checked in a module initializer, where array literals have static backing. */
     bool unevaluated; /* Inside a sizeof operand. */
     bool discarded;
     bool type_known;
@@ -282,11 +282,6 @@ typedef struct VariantConversion {
     struct VariantConversion *next;
 } VariantConversion;
 
-typedef struct {
-    Expr *uses; /* References to module storage and calls made during execution. */
-    size_t order; /* Nonzero for module storage, in startup order. */
-} InitDependencies;
-
 typedef struct Statement {
     Token name; /* Present for a storage declaration. */
     Expr *expr; /* Expression or initializer. NULL for a loop. */
@@ -303,7 +298,8 @@ typedef struct Statement {
     ArrayDimension *dimensions;
     bool writable;
     bool integer_known, wide_integer_known, float_known;
-    InitDependencies init;
+    bool module_storage, reducing;
+    Expr *static_value;
     union { int64_t integer_value; uint64_t wide_integer_value; double float_value; };
     const Expr *constant_initializer; /* Read-only local with a target C integer constant. */
 } Statement;
@@ -415,9 +411,6 @@ struct Function {
     FailureSpec *errors;
     Body body;
     struct Function *next;
-    InitDependencies init;
-    Statement *init_visit;
-    Function *next_init_check;
     bool body_bound;
     bool address_taken;
     bool unevaluated_lambda;
@@ -470,7 +463,6 @@ struct SourceFile {
     Body header_values; /* Declarations with no At storage or initializer. */
     SourceFile *next_init;
     struct ModuleVisit *visit;
-    bool initializes; /* This module or a dependency runs startup code. */
     SourceFile *next;
 };
 
@@ -484,6 +476,7 @@ typedef struct {
     SourceFile *last_file;
     Body entry;
     SourceFile *initializers;
+    Body static_backings; /* Storage for array literals borrowed by module pointers. */
     Type *layouts; /* By-value dependencies precede their containing aggregates. */
     Type *variants;
     Type *callables; /* Dependency-first for C typedef declarations. */
@@ -504,6 +497,7 @@ typedef struct {
 } Program;
 
 void emit_program(FILE *out, Program *program);
+void emit_table_initializer(FILE *out, const RangeTable *table);
 void emit_tables(FILE *out, const Program *program);
 void emit_text(FILE *out, Token text);
 void emit_member_text(FILE *out, const RangeEntry *entry);

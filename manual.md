@@ -713,7 +713,9 @@ import geometry:
 
 Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
 
-An imported file can own a binding such as `count: ~I64 := initialCount()`. Its functions and importers share that storage. Initializers run once before `main.at`. Dependencies run first, independent imports run left to right, and bindings within a file initialize from top to bottom. Importing a module just for its startup effects is valid.
+An imported file can own shared storage such as `count: ~I64 := 0`. Its initial value must be available as static data. For example, a call to an At helper that builds a component descriptor from `nameof(T)`, `sizeof(T)`, and `alignof(T)` can supply that data. Sizes and alignments follow the target C ABI. The compiler can reduce expressions, known calls, and branches with a known outcome. A helper that needs a loop or an assignment belongs in explicit setup.
+
+Put setup that opens a file, allocates memory, or registers a component in a function. Call it from `main.at` when the program needs it. Reordering imports leaves startup behavior unchanged. A binding may read the initial value of another binding declared later. A circular dependency between initial values is a compile error.
 
 For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/index.at`. The entry file reads it as `geo.milesPerBlock`.
 

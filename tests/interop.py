@@ -36,6 +36,8 @@ with TemporaryDirectory() as tmp:
         static inline void dispatch(Visit visit, Packet *packet) { visit(packet); }
         static inline size_t packet_alignment(void) { return _Alignof(Packet); }
         static inline size_t packet_size(void) { return sizeof(Packet); }
+        #define PACKET_BYTES (sizeof(Packet))
+        #define DYNAMIC_BYTES (packet_size())
         static inline int cleared(const Packet *packet) { return packet->hidden == 0; }
     """)
     (root / 'device.at').write_text(dedent("""
@@ -67,6 +69,15 @@ with TemporaryDirectory() as tmp:
         build('import device\nalignof(device.Device)', error='complete object type')
         build('x := 3\nalignof(x)', error='alignof requires a type')
         build('header "broken>name.h"\n0', error='expected a native header name')
+        # Native values may be macros. Validate even the arguments a pure At
+        # helper discards when determining whether a module binding is data.
+        (root / 'macros.at').write_text('header "sdk/device.h"\nPACKET_BYTES: CSize\nDYNAMIC_BYTES: CSize\n')
+        for macro in ('PACKET_BYTES', 'DYNAMIC_BYTES'):
+            (root / 'meta.at').write_text(f'import macros\nignore := (bytes: CSize) => 42\n'
+                                          f'answer := ignore(macros.{macro})\n')
+            build('import meta\nmeta.answer', error='constant' if macro == 'DYNAMIC_BYTES' else None)
+        build('import macros\n42 if macros.DYNAMIC_BYTES == macros.PACKET_BYTES')
+        run()
         (root / 'wrong.at').write_text('header "sdk/device.h"\ntype Packet: reading: CFloat\n')
         build('import wrong\n0', error='incompatible native field reading')
         (root / 'wrong.at').write_text('header "sdk/device.h"\npacket_size := (): CDouble\n')

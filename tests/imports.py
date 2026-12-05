@@ -245,27 +245,26 @@ with TemporaryDirectory() as temp:
     build("-I", first, error="src/kit.at:1:4: error: unexpected NUL byte")
     build("-I", error="Usage:")
 
-    # The barrel selects a value from left and still runs its own initializer.
-    # Shared imports, repeated aliases and a side-effect-only import run once.
+    # A diamond, re-export and a shared table produce the same static data in
+    # either import order. Only main executes the registration and lookup.
     pkg = src / "startup"
     pkg.mkdir()
-    (pkg / "shared.at").write_text("import cstdio: putchar\nbase := putchar(65)\n")
-    (pkg / "left.at").write_text("import shared\nimport cstdio: putchar\n"
-                                 "b := putchar(shared.base + 1)\nc := putchar(b + 1)\n")
-    (pkg / "right.at").write_text("import shared: base\nimport cstdio: putchar\ne := putchar(base + 4)\n")
-    (pkg / "index.at").write_text("import left: c as value\nimport cstdio: putchar\nd := putchar(value + 1)\n")
-    entry.write_text("import startup: value as c\nimport startup.right\nimport startup as again\nimport cstdio: putchar\n"
-                     "putchar(70)\n42 if c == 67 and again.d == 68\n")
-    assert "unused import" not in build("--emit-c")
-    subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
-                    saved, "-o", rebuilt], check=True)
-    for executable in (native, rebuilt):
-        run = subprocess.run([executable], capture_output=True)
-        assert (run.stdout, run.returncode) == (b"ABCDEF", 42), run
+    (pkg / "shared.at").write_text("entry: ~I64 := 0\n")
+    (pkg / "left.at").write_text("import shared\nseed := () => 40\n"
+                                 "register := (): Void => shared.entry = seed() + 2\n")
+    (pkg / "right.at").write_text("import shared\nlookup := () => shared.entry\n")
+    (pkg / "index.at").write_text("import left: register, seed\nbase := seed()\n")
+    for imports in (["startup", "startup.right"], ["startup.right", "startup"]):
+        entry.write_text("".join(f"import {mod}\n" for mod in imports) +
+                         "first := right.lookup()\nstartup.register()\n"
+                         "42 if first == 0 and startup.base == 40 and right.lookup() == 42\n")
+        build("--emit-c")
+        subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
+                        saved, "-o", rebuilt], check=True)
+        assert subprocess.run([rebuilt]).returncode == 42
 
-    # An import cycle can call declarations on either side when just one side
-    # owns storage. A function can return the module's persistent storage.
-    (pkg / "shared.at").write_text("import left\ninitial := () => left.seed()\n")
+    # Both files in an import cycle can own data. Only a value cycle is an error.
+    (pkg / "shared.at").write_text("import left\nvalue := 40\ninitial := () => value\n")
     (pkg / "left.at").write_text("import shared\ncount: ~I64 := shared.initial()\n"
                                  "values: ~I64[] := [count, 1]\np := &count\n"
                                  "seed := () => 40\naddress := (): ~I64@ => values\n"
@@ -275,22 +274,63 @@ with TemporaryDirectory() as temp:
                      "42 if l.p@ == 42 and l.address()[0] == 40\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "shared.at").write_text("import left\nvalue := left.count\ninitial := () => value\n")
-    build(error="module initialization cycle")
+    (pkg / "shared.at").write_text("import left\nvalue: I64 := left.count\ninitial := () => value\n")
+    build(error="cyclic module initializer")
 
     entry.write_text("import startup.left as state\nstate.value\n")
     for module in [
-        "value := later\nlater := 1\n",
-        "value: I64 := value\n",
-        "value := outer()\nouter := () => inner()\ninner := () => later\nlater := 1\n",
+        "value := later\nlater := 42\n",
+        "value := outer()\nouter := () => inner()\ninner := () => later\nlater := 42\n",
         "type Read = (): I64\napply := (f: Read) => f()\n"
-        "value := apply(() => later)\nlater := 1\n",
+        "value := apply(() => later)\nlater := 42\n",
     ]:
         (pkg / "left.at").write_text(module)
-        build(error="module binding used before initialization")
-    (pkg / "left.at").write_text("reader := () => later\nlater := 42\nvalue := reader()\n")
+        build()
+        assert subprocess.run([native]).returncode == 42
+    entry.write_text("import startup.left as state\n0\n")
+    for module in [
+        "import cstdio: putchar\nvalue := putchar(65)\n",
+        "import cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); 42\n",
+        "import cstdio: putchar\nignore := (n: CInt) => 42\nvalue := ignore(putchar(65))\n",
+        "counter: ~I64 := 0\nbump := (): I64 => counter += 1; counter\nvalue := bump()\n",
+        "value := alloc(I64)\n",
+    ]:
+        (pkg / "left.at").write_text(module)
+        build(error="module initializer requires runtime execution")
+    (pkg / "left.at").write_text("value: I64 := value\n")
+    build(error="cyclic module initializer")
+
+    (pkg / "left.at").write_text(
+        "import cstdio: putchar\nvalue := 42 if true else I64(putchar(65))\n")
+    entry.write_text("import startup.left as state\nstate.value\n")
+    build()
+    result = subprocess.run([native], capture_output=True)
+    assert result.returncode == 42 and not result.stdout
+
+    (pkg / "left.at").write_text(
+        "struct Info: bytes: I64; alignment: I64\n"
+        "info := (T: Type): Info => {sizeof(T), alignof(T)}\n"
+        "enum Code from 4 to 8 by 2:\n  Answer = 42\n  Unknown = 0\n"
+        "table := Code\nlayout := info(I64)\nvalue := table[Answer]\n")
+    entry.write_text("import startup.left as state\n"
+                     "state.value if state.layout.bytes == 8 and state.layout.alignment == alignof(I64)\n")
+    build("--emit-c")
+    generated = saved.read_text()
+    assert "_Alignof(" in generated.split("int main(void)\n{")[0]
+    assert "fn_info(" not in generated.split("int main(void)\n{")[1]
+    assert subprocess.run([native]).returncode == 42
+
+    # Borrow a named array through a helper and through a record. Both pointers
+    # must still refer to the original array when main changes an element.
+    (pkg / "left.at").write_text(
+        "values: ~I64[] := [1, 2]\nidentity := (p: I64@) => p\n"
+        "struct View: data: I64@\nview := View{identity(values)}\n"
+        "value := view.data[0]\n")
+    entry.write_text("import startup.left as state\nstate.values[0] = 41\n"
+                     "state.view.data[0] + state.value\n")
     build()
     assert subprocess.run([native]).returncode == 42
+    entry.write_text("import startup.left as state\nstate.value\n")
 
     # Module storage keeps a callback's declared result, including when the
     # callback mentions a later variant. A literal borrowed in a constructor
