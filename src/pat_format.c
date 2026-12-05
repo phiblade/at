@@ -537,38 +537,96 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
     return false;
 }
 
+/* Move whole entries while leaving their delimiters and whitespace in place. */
 typedef struct {
-    const char *start, *end;
+    const char *start, *end, *key, *key_end;
     bool panic;
-} FailureName;
+} SortItem;
 
-/* Compare the written qualified names; whitespace in a union is formatting. */
-static int compare_failures(const void *left, const void *right)
+typedef struct {
+    SortItem *items;
+    size_t count, capacity;
+} SortList;
+
+static bool append_item(SortList *list, SortItem item)
 {
-    const FailureName *a = left, *b = right;
+    if (list->count == list->capacity) {
+        size_t capacity = list->capacity ? list->capacity * 2 : 8;
+        SortItem *items = realloc(list->items, capacity * sizeof *items);
+        if (!items) return false;
+        list->items = items;
+        list->capacity = capacity;
+    }
+    list->items[list->count++] = item;
+    return true;
+}
+
+static int compare_items(const void *left, const void *right)
+{
+    const SortItem *a = left, *b = right;
     if (a->panic != b->panic) return a->panic ? -1 : 1;
-    const char *x = a->start, *y = b->start;
-    const char *end_x = a->end - a->panic, *end_y = b->end - b->panic;
+    const char *x = a->key, *y = b->key;
     int case_order = 0;
     for (;;) {
-        while (x < end_x && isspace((unsigned char)*x)) ++x;
-        while (y < end_y && isspace((unsigned char)*y)) ++y;
-        if (x == end_x) return y == end_y ? case_order : -1;
-        if (y == end_y) return 1;
+        while (x < a->key_end && isspace((unsigned char)*x)) ++x;
+        while (y < b->key_end && isspace((unsigned char)*y)) ++y;
+        if (x == a->key_end || y == b->key_end) break;
         unsigned char cx = (unsigned char)*x++, cy = (unsigned char)*y++;
         int order = tolower(cx) - tolower(cy);
         if (order) return order;
         if (!case_order) case_order = cx - cy;
     }
+    if (x < a->key_end) return 1;
+    if (y < b->key_end) return -1;
+    if (case_order) return case_order;
+    return (a->start > b->start) - (a->start < b->start);
+}
+
+static bool sort_items(const SortList *list, const char *source, char **formatted)
+{
+    size_t i = 1;
+    while (i < list->count && compare_items(&list->items[i - 1], &list->items[i]) <= 0) ++i;
+    if (i >= list->count) return true;
+    if (!*formatted) {
+        *formatted = malloc(strlen(source) + 1);
+        if (!*formatted) return false;
+        strcpy(*formatted, source);
+    }
+
+    const char *first = list->items[0].start;
+    char *dest = *formatted + (first - source);
+    size_t length = (size_t)(list->items[list->count - 1].end - first);
+    char *input = malloc(length);
+    SortItem *sorted = malloc(list->count * sizeof *sorted);
+    if (sorted && input) {
+        /* An import's selected names may already have moved within the entry. */
+        memcpy(input, dest, length);
+        memcpy(sorted, list->items, list->count * sizeof *sorted);
+        qsort(sorted, list->count, sizeof *sorted, compare_items);
+        for (i = 0; i < list->count; ++i) {
+            if (i) {
+                const char *separator = list->items[i - 1].end;
+                size_t gap = (size_t)(list->items[i].start - separator);
+                memcpy(dest, input + (separator - first), gap);
+                dest += gap;
+            }
+            size_t n = (size_t)(sorted[i].end - sorted[i].start);
+            memcpy(dest, input + (sorted[i].start - first), n);
+            dest += n;
+        }
+    }
+    bool ok = sorted && input;
+    free(sorted);
+    free(input);
+    return ok;
 }
 
 /* Sort before layout so compact and packed signatures measure the same order,
    even in embedded lambdas whose surrounding whitespace must be preserved. */
 static bool order_throws(Lexer scan, const char *source, char **formatted)
 {
-    FailureName *items = NULL;
-    size_t count = 0, capacity = 0;
-    bool ordered = true, ok = true;
+    SortList list = {0};
+    bool ok = true;
     const char *begin = scan.cursor;
     Token t;
     do {
@@ -583,61 +641,118 @@ static bool order_throws(Lexer scan, const char *source, char **formatted)
             bool allow_newline = t.kind == '|';
             do { t = next_token(&scan); } while (allow_newline && t.kind == TOK_NEWLINE);
         }
+        const char *key_end = end;
         bool panic = t.kind == '!';
         if (panic) {
             end = scan.cursor;
             t = next_token(&scan);
         }
-        if (count == capacity) {
-            capacity = capacity ? capacity * 2 : 8;
-            FailureName *more = realloc(items, capacity * sizeof *items);
-            if (!more) { ok = false; goto done; }
-            items = more;
+        if (!append_item(&list, (SortItem){start, end, start, key_end, panic})) {
+            ok = false;
+            goto done;
         }
-        items[count] = (FailureName){start, end, panic};
-        if (count && compare_failures(&items[count - 1], &items[count]) > 0) ordered = false;
-        ++count;
     } while (t.kind == ',');
-    if (ordered || memchr(begin, '#', t.text - begin)) goto done;
-
-    FailureName *sorted = malloc(count * sizeof *sorted);
-    if (!sorted) { ok = false; goto done; }
-    memcpy(sorted, items, count * sizeof *sorted);
-    qsort(sorted, count, sizeof *sorted, compare_failures);
-    if (!*formatted) {
-        *formatted = malloc(strlen(source) + 1);
-        if (*formatted) strcpy(*formatted, source);
-    }
-    if (*formatted) {
-        char *dest = *formatted + (items[0].start - source);
-        for (size_t i = 0; i < count; ++i) {
-            if (i) {
-                size_t gap = (size_t)(items[i].start - items[i - 1].end);
-                memcpy(dest, items[i - 1].end, gap);
-                dest += gap;
-            }
-            size_t n = (size_t)(sorted[i].end - sorted[i].start);
-            memcpy(dest, sorted[i].start, n);
-            dest += n;
-        }
-    } else ok = false;
-    free(sorted);
+    if (!memchr(begin, '#', t.text - begin)) ok = sort_items(&list, source, formatted);
 done:
-    free(items);
+    free(list.items);
+    return ok;
+}
+
+/* The parser accepts a continued selection after the colon or a comma. Peek
+   past blank and comment lines without consuming the next top-level statement. */
+static void import_continuation(Lexer *scan, Token *t, size_t indent, bool *grouped)
+{
+    if (t->kind != TOK_NEWLINE) return;
+    Lexer look = *scan;
+    Token next;
+    do { next = next_token(&look); } while (next.kind == TOK_NEWLINE);
+    if (next.kind == TOK_NAME && (size_t)(next.text - next.line_start) > indent) {
+        if (next.line > t->line + 1) *grouped = true;
+        *scan = look;
+        *t = next;
+    }
+}
+
+static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinned,
+                          const char *source, char **formatted)
+{
+    SortList modules = {0}, names = {0};
+    Lexer scan = *lexer;
+    bool ok = true;
+    for (;;) {
+        Token first = next_token(&scan);
+        if (first.kind != TOK_NAME) break;
+        const char *path_end = scan.cursor;
+        Token t = next_token(&scan);
+        while (t.kind == '.') {
+            if (next_token(&scan).kind != TOK_NAME) goto finish;
+            path_end = scan.cursor;
+            t = next_token(&scan);
+        }
+        names.count = 0;
+        bool grouped = false;
+        if (t.kind == TOK_AS) {
+            if (next_token(&scan).kind != TOK_NAME) break;
+            t = next_token(&scan);
+        } else if (t.kind == ':') {
+            t = next_token(&scan);
+            import_continuation(&scan, &t, indent, &grouped);
+            if (t.kind != TOK_NAME) break;
+            do {
+                Token member = t;
+                const char *end = scan.cursor;
+                t = next_token(&scan);
+                if (t.kind == TOK_AS) {
+                    if (next_token(&scan).kind != TOK_NAME) goto finish;
+                    end = scan.cursor;
+                    t = next_token(&scan);
+                }
+                SortItem item = {member.text, end, member.text, member.text + member.length, false};
+                if (!append_item(&names, item)) { ok = false; goto finish; }
+                if (t.kind != ',') break;
+                t = next_token(&scan);
+                import_continuation(&scan, &t, indent, &grouped);
+            } while (t.kind == TOK_NAME);
+        }
+        if (t.kind != TOK_NEWLINE && t.kind != TOK_END) break;
+        SortItem module = {keyword.line_start, t.text, first.text, path_end, false};
+        if (!grouped && !memchr(module.start, '#', module.end - module.start))
+            ok = sort_items(&names, source, formatted);
+        if (!ok || !append_item(&modules, module)) { ok = false; break; }
+        *lexer = scan;
+        if (pinned || t.kind == TOK_END) break;
+        keyword = next_token(&scan);
+        if (keyword.kind != TOK_IMPORT || (size_t)(keyword.text - keyword.line_start) != indent) break;
+    }
+finish:
+    if (ok) ok = sort_items(&modules, source, formatted);
+    free(modules.items);
+    free(names.items);
     return ok;
 }
 
 bool pat_format(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     char *ordered = NULL;
-    if (strstr(source, "throws")) {
+    if (strstr(source, "throws") || strstr(source, "import")) {
         Lexer lexer = {source, source, 1};
+        size_t top = SIZE_MAX;
+        bool comment_above = false;
         for (Token t = next_token(&lexer); t.kind != TOK_END; t = next_token(&lexer)) {
-            if (t.kind == TOK_THROWS && !order_throws(lexer, source, &ordered)) {
+            if (t.kind == TOK_NEWLINE) {
+                comment_above = t.line_start[strspn(t.line_start, " \t")] == '#';
+                continue;
+            }
+            size_t indent = (size_t)(t.text - t.line_start);
+            if (top == SIZE_MAX) top = indent;
+            if ((t.kind == TOK_THROWS && !order_throws(lexer, source, &ordered)) ||
+                (t.kind == TOK_IMPORT && indent == top &&
+                 !order_imports(&lexer, t, indent, comment_above, source, &ordered))) {
                 perror("pat");
                 free(ordered);
                 return false;
             }
+            comment_above = false;
         }
     }
     bool ok = format_layout(path, ordered ? ordered : source, out, options);

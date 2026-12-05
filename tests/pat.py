@@ -59,6 +59,43 @@ if value == 3:
         run(pat, "--check", *options, "main.at")
         return main.read_text()
 
+    # Check the normal CLI path and execute a program before and after sorting.
+    (root / "zebra.at").write_text("two := 2\nforty := 40\n")
+    (root / "alpha.at").write_text("sum := (a: I64, b: I64) => a + b\n")
+    imports = ("import zebra:\n    two as first,\n    forty as second,\n"
+               "import alpha as z\nz.sum(first, second)\n")
+    main.write_text(imports)
+    run(at, "main.at", "-o", "game")
+    assert subprocess.run([root / "game"]).returncode == 42
+    assert run(pat, "--check", "main.at", success=False).strip() == "main.at"
+    assert main.read_text() == imports
+    assert layout(imports) == ("import alpha as z\nimport zebra:\n    forty as second,\n"
+                               "    two as first,\nz.sum(first, second)\n")
+    run(at, "main.at", "-o", "game")
+    assert subprocess.run([root / "game"]).returncode == 42
+
+    # Whole declarations move, including qualified paths, aliases and trailing
+    # comments. Imports of one path retain their relative order.
+    assert layout("import zoo as a  # native\nimport game.Types: Z as A, alpha as Z\n"
+                  "import game as g\nimport game.Types as types") == (
+        "import game as g\nimport game.Types: alpha as Z, Z as A\n"
+        "import game.Types as types\nimport zoo as a  # native\n")
+    # Mixed inline/indented selections and CRLF, with a missing final newline.
+    main.write_bytes(b"import z: Z,\r\n    a as alias, b,\r\nimport a")
+    run(pat, "main.at")
+    assert main.read_bytes() == b"import a\r\nimport z: a as alias,\r\n    b, Z,\r\n"
+    run(pat, "--check", "main.at")
+
+    grouped = ("import y\nimport x\n\nimport w\nimport v\n"
+               "# describes this particular module\nimport u\nimport t\nimport s\n"
+               'label := "import z"\nimport r; print(label)\nimport q\nimport p\n')
+    assert layout(grouped) == ("import x\nimport y\n\nimport v\nimport w\n"
+                               "# describes this particular module\nimport u\nimport s\nimport t\n"
+                               'label := "import z"\nimport r; print(label)\nimport p\nimport q\n')
+    for separator in ("  # keep with Z\n", "\n\n"):
+        annotated = "import z:\n    Z," + separator + "    A,\n"
+        assert layout(annotated + "import a\n") == "import a\n" + annotated
+
     args = ["argument_" + n * 8 for n in "abcdef"]
     call = "    operate(" + ", ".join(args) + ")?\n"
     lines = layout(call).splitlines()

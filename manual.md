@@ -36,6 +36,10 @@ pat --vertical-params 8 --vertical-exceptions 16 src
 
 Callable signatures stay on one line when they fit within 100 columns, including indentation and the body arrow. When a signature needs to wrap, Pat breaks the longer list first if either list would suffice. Wrapped parameters and exceptions indent eight spaces beyond the declaration. Each list gets one item per line through 16 items. From 17 onward, Pat packs whole items up to column 100. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
 
+Pat alphabetizes consecutive imports by their written module path, ignoring case. It also sorts selected names by their original spelling and keeps each alias with its name. For example, `import flecs: World as W, Entity` becomes `import flecs: Entity, World as W`. Imports of the same path retain their relative order.
+
+Blank lines separate import groups. A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments or blank lines within a selection preserve the order of its names.
+
 Pat puts panics first in a `throws` clause and alphabetizes each group by its written, qualified name, ignoring case. For example, `throws MissingFile, io.Fault!, BadState!` becomes `throws BadState!, io.Fault!, MissingFile`. A comment inside the list preserves the author's ordering so it stays with the entry it describes.
 
 Set the two limits independently with `--vertical-params N` and `--vertical-exceptions N`. A limit of zero packs every wrapped list of that kind. The same flags apply in check mode.
