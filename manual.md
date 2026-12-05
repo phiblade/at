@@ -31,9 +31,14 @@ The same build produces `pat`. Run it in a project to format its At files in pla
 ```sh
 pat src tests
 pat --check src tests
+pat --vertical-params 8 --vertical-exceptions 16 src
 ```
 
-Pat spaces ordinary expressions, expands simple inline control-flow bodies, and wraps argument and parameter lists at 100 columns where the grammar allows. Short lists fit on one line. A single continuation aligns with the first argument. Longer lists indent one level and put the closing parenthesis on its own line. Struct literals that exceed 100 columns wrap after `{`, with one field per line and the closing brace aligned with the statement. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
+Callable signatures stay on one line when they fit within 100 columns, including indentation and the body arrow. When a signature needs to wrap, Pat breaks the longer list first if either list would suffice. Wrapped parameters and exceptions indent eight spaces beyond the declaration. Each list gets one item per line through 16 items. From 17 onward, Pat packs whole items up to column 100. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
+
+Set the two limits independently with `--vertical-params N` and `--vertical-exceptions N`. A limit of zero packs every wrapped list of that kind. The same flags apply in check mode.
+
+Pat spaces ordinary expressions and expands simple inline control-flow bodies. When a call needs to wrap, a single continuation aligns with the first argument. Longer calls indent one level and put the closing parenthesis on its own line. Struct literals that exceed 100 columns wrap after `{`, with one field per line and the closing brace aligned with the statement. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
 
 ## Compile a program
 

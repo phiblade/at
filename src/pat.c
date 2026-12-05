@@ -6,12 +6,16 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char usage[] = "Usage: pat [--check] [FILE.at | DIRECTORY ...]\n";
+static const char usage[] =
+    "Usage: pat [--check] [--vertical-params N] [--vertical-exceptions N] [FILE.at | DIRECTORY ...]\n"
+    "  Wrap lists of up to N items one per line, then pack to 100 columns (both defaults: 16).\n";
+static PatOptions options = {.vertical_params = 16, .vertical_exceptions = 16};
 static bool check;
 
 static bool save(const char *path, mode_t mode, const char *data, size_t length)
@@ -58,7 +62,7 @@ static int format_file(const char *path, mode_t mode)
     size_t length = 0;
     FILE *out = open_memstream(&result, &length);
     if (!out) { perror(path); free(source); return 1; }
-    ok = pat_format(path, source, out);
+    ok = pat_format(path, source, out, &options);
     if (fclose(out) != 0) { perror(path); ok = false; }
     if (ok && (length != (size_t)n || memcmp(source, result, length))) {
         if (check) { puts(path); ok = false; }
@@ -108,8 +112,21 @@ int main(int argc, char **argv)
     for (; first < argc && argv[first][0] == '-'; ++first) {
         if (!strcmp(argv[first], "--help")) { fputs(usage, stdout); return 0; }
         if (!strcmp(argv[first], "--")) { ++first; break; }
-        if (strcmp(argv[first], "--check")) { fputs(usage, stderr); return 1; }
-        check = true;
+        if (!strcmp(argv[first], "--check")) { check = true; continue; }
+        size_t *limit;
+        if (!strcmp(argv[first], "--vertical-params")) limit = &options.vertical_params;
+        else if (!strcmp(argv[first], "--vertical-exceptions")) limit = &options.vertical_exceptions;
+        else { fputs(usage, stderr); return 1; }
+        const char *option = argv[first++];
+        const char *arg = argv[first];
+        char *end;
+        errno = 0;
+        uintmax_t value = arg ? strtoumax(arg, &end, 10) : 0;
+        if (!arg || *arg < '0' || *arg > '9' || *end || errno || value > SIZE_MAX) {
+            fprintf(stderr, "pat: %s requires a nonnegative integer\n", option);
+            return 1;
+        }
+        *limit = (size_t)value;
     }
     if (first == argc) return visit(".", true);
     int status = 0;

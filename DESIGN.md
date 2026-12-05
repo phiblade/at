@@ -41,8 +41,7 @@ A comma-separated list can continue on the next line after a comma. A delimited 
 
 ### Source formatting
 
-The `pat` formatter uses the same wrapping rule for call arguments and declaration parameters.
-Keep the whole line together through column 100, counting indentation and
+For a function call, keep the whole line together through column 100, counting indentation and
 everything after the closing parenthesis.
 
 If a natural group fits beside the opening `(` and the rest fits on one
@@ -55,15 +54,26 @@ In this Warlock call, the projectile’s direction and speed stay together.
                                archer.direction, constants.tileSize * 7.5)?
 ```
 
-Otherwise, break immediately after `(`, indent the arguments or parameters
-one level, and align the closing `)` with the start of the statement. Related
-items can share a line. Keep the comma between groups across the line break.
+Otherwise, break immediately after `(`, indent the arguments one level and
+align the closing `)` with the start of the statement. Related arguments
+can share a line.
+
+Keep a callable signature on one line when it fits through the body arrow.
+When parameters or exceptions wrap, indent them two levels. Give each item
+its own line through 16 items and pack longer lists to 100 columns. Apply
+the limit to each list independently. The body uses its usual single indent.
 
 ```text
-padControls := (
-    f: ~fights.Fight@, e: ~tower.Explorer@, gear: Equipment, menu: ~inventory.Menu@, v: Canvas,
-    previous: gamepads.State@, now: gamepads.State@, random: ~dungeon.Random@
-): Void =>
+title := (v: Canvas, image: ~sdl.Texture@, world: ~flecs.World@): Bool throws
+        flecs.EntityCreationFailed,
+        flecs.InvalidArgument,
+        flecs.InvalidEntity,
+        flecs.InvalidOperation,
+        flecs.OperationFailed,
+        flecs.OutOfMemory,
+        flecs.RegistrationNameInUse,
+        sdl.Error =>
+    event: ~sdl.Event := {}
 ```
 
 Keep a struct literal on one line when it fits within 100 columns. When it

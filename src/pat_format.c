@@ -17,6 +17,7 @@ typedef struct {
     size_t count, capacity, indent;
     const char *start, *eol;
     FILE *out;
+    const PatOptions *options;
 } Layout;
 
 static bool opening(int k) { return k == '(' || k == '[' || k == '{'; }
@@ -144,11 +145,8 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
         bool call = (before.kind == TOK_NAME || before.kind == ')' || before.kind == ']') &&
                     before.text + before.length == l->parts[open].token.text;
         size_t close = l->parts[open].mate;
-        int after = close + 1 < b ? l->parts[close + 1].token.kind : TOK_END;
-        bool params = before.kind == TOK_BIND && (after == TOK_ARROW || after == ':');
-        if (!call && !params) continue;
         /* Avoid breaking a small call in the middle of a long calculation. */
-        if (!params && close + 1 < b && binary(l->parts, close + 1)) continue;
+        if (!call || (close + 1 < b && binary(l->parts, close + 1))) continue;
         size_t first = open + 1;
         if (first == close) continue;
         size_t col = span(l, a, first, NULL, base + extra);
@@ -258,12 +256,174 @@ static void table_rows(const Layout *l, const char *end)
     raw(l->out, from, end - from);
 }
 
+/* Include any final arrow when measuring the last packed row. */
+static size_t signature_rows(const Layout *l, size_t first, size_t stop, size_t tail,
+                             size_t base, size_t limit)
+{
+    size_t count = 0;
+    for (size_t i = first; i < stop; i = next_argument(l, i, stop)) ++count;
+    size_t indent = base + 2 * INDENT, row = first;
+    for (size_t i = first; i < stop;) {
+        size_t next = next_argument(l, i, stop);
+        size_t end = next == stop ? tail : next;
+        if (i > row && (count <= limit || span(l, row, end, NULL, indent) > WIDTH)) {
+            newline(l, 2 * INDENT);
+            span(l, row, i, l->out, indent);
+            row = i;
+        }
+        i = next;
+    }
+    newline(l, 2 * INDENT);
+    return span(l, row, tail, l->out, indent);
+}
+
+/* Break the longer list when either list alone would fit. */
+static size_t signature_header(const Layout *l, size_t start, size_t open, size_t arrow,
+                               size_t end, size_t base, size_t col)
+{
+    const Part *p = l->parts;
+    size_t close = p[open].mate;
+    size_t errors = close + 1;
+    while (errors < arrow && p[errors].token.kind != TOK_THROWS) ++errors;
+    if (span(l, start, end, NULL, col) <= WIDTH)
+        return span(l, start, end, l->out, col);
+
+    bool params = open + 1 < close, failures = errors + 1 < arrow;
+    if (params && failures) {
+        bool params_suffice = span(l, close, end, NULL, base) <= WIDTH;
+        bool errors_suffice = span(l, start, errors + 1, NULL, col) <= WIDTH;
+        if (params_suffice && errors_suffice) {
+            params = span(l, open + 1, close, NULL, 0) >= span(l, errors + 1, arrow, NULL, 0);
+            failures = !params;
+        } else if (params_suffice) failures = false;
+        else if (errors_suffice) params = false;
+    }
+    if (params) {
+        span(l, start, open + 1, l->out, col);
+        signature_rows(l, open + 1, close, close, base, l->options->vertical_params);
+        newline(l, 0);
+        start = close;
+        col = base;
+    }
+    col = span(l, start, failures ? errors + 1 : end, l->out, col);
+    if (failures)
+        col = signature_rows(l, errors + 1, arrow, end, base, l->options->vertical_exceptions);
+    return col;
+}
+
+/* The arrow after an optional result type and throws clause, or end for
+   a native declaration or callable type alias. */
+static size_t signature_end(const Layout *l, size_t open)
+{
+    size_t i = l->parts[open].mate + 1;
+    for (; i < l->count; ++i) {
+        int k = l->parts[i].token.kind;
+        if (k != ':' && k != TOK_NAME && k != TOK_THROWS && k != '.' && k != ',' &&
+            k != '!' && k != '@' && k != '~' && k != '|') break;
+    }
+    return i;
+}
+
+/* Inline blocks depend on their opening line's indentation. Their following
+   statements may be outside the current token range. */
+static bool inline_block(const Layout *l, size_t body)
+{
+    if (body >= l->count) return false;
+    size_t line = l->parts[body].token.line;
+    for (size_t i = body; i < l->count && l->parts[i].token.line == line; ++i) {
+        int k = l->parts[i].token.kind;
+        if (k == ':' || k == TOK_ARROW || k == TOK_MATCH) return true;
+    }
+    return false;
+}
+
+static bool signature(const Layout *l, size_t base)
+{
+    const Part *p = l->parts;
+    size_t open = 0;
+    while (open < l->count) {
+        int kind = p[open].token.kind;
+        if (kind == '(' && (!open || p[open - 1].token.kind == TOK_BIND ||
+                            p[open - 1].token.kind == ':' ||
+                            (p[open - 1].token.kind == '=' && token_is(p[0].token, "type"))))
+            break;
+        if (opening(kind)) open = p[open].mate;
+        ++open;
+    }
+    if (open == l->count) return false;
+    size_t after = p[open].mate + 1;
+    if (after == l->count || (p[after].token.kind != ':' &&
+        p[after].token.kind != TOK_THROWS && p[after].token.kind != TOK_ARROW)) return false;
+    size_t arrow = signature_end(l, open);
+    if (arrow == l->count) {
+        bool native = open == 2 && p[0].token.kind == TOK_NAME && p[1].token.kind == TOK_BIND;
+        bool alias = open == 3 && token_is(p[0].token, "type") && p[2].token.kind == '=';
+        if (!native && !alias) return false;
+    } else if (p[arrow].token.kind != TOK_ARROW) return false;
+    size_t end = arrow + (arrow < l->count);
+    if (inline_block(l, end)) {
+        Token first = p[0].token, last = p[l->count - 1].token;
+        raw(l->out, first.text, last.text + last.length - first.text);
+        return true;
+    }
+    size_t col = signature_header(l, 0, open, arrow, end, base, base);
+    if (end < l->count) {
+        if (span(l, end, l->count, NULL, col + 1) > WIDTH) {
+            newline(l, INDENT);
+            render(l, end, l->count, base, INDENT);
+        } else {
+            fputc(' ', l->out);
+            span(l, end, l->count, l->out, col + 1);
+        }
+    }
+    return true;
+}
+
+/* An embedded lambda shares a statement with its caller. Reflow its
+   header in place, keeping the surrounding call and the body byte-for-byte. */
+static void embedded_headers(const Layout *l, const char *end)
+{
+    const char *from = l->start;
+    size_t arrows = 0;
+    for (size_t i = 0; i < l->count; ++i)
+        if (l->parts[i].token.kind == TOK_ARROW) ++arrows;
+    for (size_t i = 0; i < l->count; ++i) {
+        if (l->parts[i].token.kind != TOK_ARROW || l->parts[i].mate == SIZE_MAX) continue;
+        Token arrow = l->parts[i].token;
+        if (i + 1 < l->count && l->parts[i + 1].token.line == arrow.line &&
+            (arrows > 1 || inline_block(l, i + 1))) continue;
+        size_t close = i;
+        while (close && l->parts[close - 1].token.kind != ')') --close;
+        if (!close) continue;
+        size_t open = l->parts[close - 1].mate;
+        if (signature_end(l, open) != i) continue;
+        Token first = l->parts[open].token;
+        if (first.text < from) continue;
+        size_t bytes = (size_t)(arrow.text + arrow.length - first.text);
+        if (memchr(first.text, '#', bytes)) continue;
+        bool blank = false;
+        for (size_t j = open + 1; j <= i; ++j)
+            if (l->parts[j].token.line > l->parts[j - 1].token.line + 1) blank = true;
+        if (blank) continue;
+        size_t col = columns(first.line_start, first.text - first.line_start, 0);
+        if (first.line == arrow.line && span(l, open, i + 1, NULL, col) <= WIDTH) continue;
+        Layout inner = *l;
+        inner.start = first.line_start;
+        inner.indent = strspn(inner.start, " \t");
+        raw(l->out, from, first.text - from);
+        signature_header(&inner, open, open, i, i + 1, columns(inner.start, inner.indent, 0), col);
+        from = arrow.text + arrow.length;
+    }
+    raw(l->out, from, end - from);
+}
+
 static void statement(const Layout *l, const char *end, bool keep, bool table)
 {
-    if (!l->count || keep) {
-        raw(l->out, l->start, end - l->start);
+    if (keep) {
+        embedded_headers(l, end);
         return;
     }
+    if (!l->count) { raw(l->out, l->start, end - l->start); return; }
     if (table) {
         table_rows(l, end);
         return;
@@ -271,6 +431,7 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     const Part *p = l->parts;
     size_t base = columns(l->start, l->indent, 0);
     raw(l->out, l->start, l->indent);
+    if (signature(l, base)) return;
     int head = p[0].token.kind;
     if (head == TOK_IF || head == TOK_UNLESS || head == TOK_ELSE ||
         head == TOK_WHILE || head == TOK_FOR) {
@@ -291,15 +452,15 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     render(l, 0, l->count, base, 0);
 }
 
-bool pat_format(const char *path, const char *source, FILE *out)
+bool pat_format(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     const char *first_eol = strpbrk(source, "\r\n");
     const char *eol = first_eol && *first_eol == '\r' ?
                       (first_eol[1] == '\n' ? "\r\n" : "\r") : "\n";
-    Layout l = {.start = source, .out = out, .eol = eol};
+    Layout l = {.start = source, .out = out, .eol = eol, .options = options};
     Lexer lexer = {source, source, 1};
     size_t parent = SIZE_MAX;
-    bool keep = false, table = false;
+    bool keep = false, table = false, throws_list = false;
     for (;;) {
         const char *gap = lexer.cursor;
         Token t = next_token(&lexer);
@@ -309,12 +470,19 @@ bool pat_format(const char *path, const char *source, FILE *out)
                 source_error(path, l.parts[parent].token, "unclosed delimiter");
                 break;
             }
+            if (parent == SIZE_MAX && throws_list && t.kind == TOK_NEWLINE) {
+                Token prev = l.parts[l.count - 1].token;
+                if (prev.kind == TOK_THROWS || prev.kind == ',') {
+                    if (prev.line != t.line) keep = true;
+                    continue;
+                }
+            }
             if (parent == SIZE_MAX) {
                 statement(&l, t.text, keep, table);
                 if (t.kind == TOK_NEWLINE || l.start != t.text) fputs(eol, out);
                 l.count = 0;
                 l.start = lexer.cursor;
-                keep = table = false;
+                keep = table = throws_list = false;
             } else {
                 int prev = l.parts[l.count - 1].token.kind;
                 /* Preserve blocks, comments and deliberately separated groups. */
@@ -345,6 +513,8 @@ bool pat_format(const char *path, const char *source, FILE *out)
             l.parts = parts;
             l.capacity = cap;
         }
+        if (parent == SIZE_MAX && t.kind == TOK_THROWS) throws_list = true;
+        if (t.kind == TOK_ARROW) throws_list = false;
         if (t.kind == ';' || (parent != SIZE_MAX && t.kind == TOK_ARROW)) keep = true;
         if (l.count && t.kind == ':' && (l.parts[l.count - 1].token.kind == '?' ||
                                          l.parts[l.count - 1].token.kind == '!')) keep = true;

@@ -53,10 +53,10 @@ if value == 3:
     assert emit() == before
     assert run(root / "game") == "works, including #: ( )\n"
 
-    def layout(source):
+    def layout(source, *options):
         main.write_text(source)
-        run(pat, "main.at")
-        run(pat, "--check", "main.at")
+        run(pat, *options, "main.at")
+        run(pat, "--check", *options, "main.at")
         return main.read_text()
 
     args = ["argument_" + n * 8 for n in "abcdef"]
@@ -69,6 +69,72 @@ if value == 3:
     lines = layout(declaration).splitlines()
     assert lines[0] == "build := (" and lines[-1] == "): I64 =>"
     assert all(line.startswith("    ") and len(line) <= 100 for line in lines[1:-1])
+
+    # Exercise both limits on the same declaration, including reruns with different flags.
+    def signature(params, errors):
+        return "build := (" + ", ".join(params) + "): I64 throws " + ", ".join(errors) + " =>\n    1\n"
+
+    params = [f"argument{i:02}: I64" for i in range(17)]
+    errors = [f"Failure{i:02}" for i in range(17)]
+    def lists(result):
+        header, body = result.split(" =>\n")
+        assert body == "    1\n"
+        head, tail = header.split("\n): I64 throws\n")
+        return head.splitlines()[1:], tail.splitlines()
+
+    for n in (16, 17):
+        source = signature(params[:n], errors[:n])
+        tall_p = ["        " + item + ("," if i + 1 < n else "") for i, item in enumerate(params[:n])]
+        tall_e = ["        " + item + ("," if i + 1 < n else "") for i, item in enumerate(errors[:n])]
+        default = layout(source)
+        rows_p, rows_e = lists(default)
+        assert (rows_p == tall_p) == (n == 16) and (rows_e == tall_e) == (n == 16)
+        assert all(len(line) <= 100 for line in default.splitlines())
+        mixed = layout(default, "--vertical-params", "0", "--vertical-exceptions", "17")
+        rows_p, rows_e = lists(mixed)
+        assert len(rows_p) < n and rows_e == tall_e
+        rows_p, rows_e = lists(layout(mixed, "--vertical-params", "17", "--vertical-exceptions", "0"))
+        assert rows_p == tall_p and len(rows_e) < n
+        assert layout(mixed) == default
+
+    short = signature(params[:2], errors[:2])
+    assert layout(short, "--vertical-exceptions", "0", "--vertical-params", "0") == short
+    single = layout(signature(params, ["Failure"]))
+    assert "\n): I64 throws Failure =>" in single
+    exact = "f := (v: I64): I64 throws " + "E" * 71 + " =>"
+    assert len(exact) == 100 and layout(exact + "\n") == exact + "\n"
+    assert layout(exact.replace("E", "Ex", 1) + "\n").startswith("f := (v: I64): I64 throws\n        Ex")
+
+    native = "draw := (" + ", ".join(params[:8]) + "): I64\n"
+    assert layout(native).splitlines() == ["draw := (", *["        " + p + "," for p in params[:7]],
+                                            "        " + params[7], "): I64"]
+    alias = "type Fn = (I64): I64 throws " + ", ".join(errors[:12]) + "\n"
+    assert layout(alias).startswith("type Fn = (I64): I64 throws\n        Failure00,\n")
+    nested_decl = "    " + signature(params[:6], errors[:9]).replace("\n    1", "\n        1")
+    assert "\n            argument00: I64,\n" in layout(nested_decl)
+    assert "\n    ): I64 throws\n            Failure00," in layout(nested_decl)
+    commented = "f := (): I64 throws\n    A, # first case\n    B =>\n    1\n"
+    assert layout(commented) == commented
+
+    callback = "consume((" + ", ".join(params[:8]) + "): I64 =>"
+    for body in (" 1)\n", "\n    1)\n"):
+        formatted = layout(callback + body)
+        assert formatted.startswith("consume((\n        argument00: I64,\n")
+        assert formatted.endswith("): I64 =>" + body)
+    match_body = signature(params[:6], errors[:9]).replace("=>\n    1", "=> match value:\n    _: 1")
+    assert layout(match_body) == match_body
+
+    for opts in [("--vertical-params",), ("--vertical-exceptions", "-1"),
+                 ("--vertical-params", "2x"), ("--vertical-exceptions", "9" * 50)]:
+        run(pat, *opts, success=False)
+
+    main.write_text("".join(f"struct {e}:\n    code: I64\n" for e in errors)
+                    + signature(params, errors) + "0\n")
+    before = emit()
+    run(pat, "main.at")
+    assert emit() == before
+    run(pat, "--vertical-exceptions", "17", "--vertical-params", "17", "main.at")
+    assert emit() == before
 
     compact = "    bodyShapes.staticBody(world, actor, {kind = ShapeRectangle, density = 1, rectangle = {width, height}})?\n"
     vertical = '''    bodyShapes.staticBody(world, actor, {
