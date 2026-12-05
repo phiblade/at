@@ -1,6 +1,7 @@
 #include "pat.h"
 #include "lexer.h"
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -452,7 +453,7 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     render(l, 0, l->count, base, 0);
 }
 
-bool pat_format(const char *path, const char *source, FILE *out, const PatOptions *options)
+static bool format_layout(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     const char *first_eol = strpbrk(source, "\r\n");
     const char *eol = first_eol && *first_eol == '\r' ?
@@ -472,7 +473,7 @@ bool pat_format(const char *path, const char *source, FILE *out, const PatOption
             }
             if (parent == SIZE_MAX && throws_list && t.kind == TOK_NEWLINE) {
                 Token prev = l.parts[l.count - 1].token;
-                if (prev.kind == TOK_THROWS || prev.kind == ',') {
+                if (prev.kind == TOK_THROWS || prev.kind == ',' || prev.kind == '|') {
                     if (prev.line != t.line) keep = true;
                     continue;
                 }
@@ -534,4 +535,112 @@ bool pat_format(const char *path, const char *source, FILE *out, const PatOption
     }
     free(l.parts);
     return false;
+}
+
+typedef struct {
+    const char *start, *end;
+    bool panic;
+} FailureName;
+
+/* Compare the written qualified names; whitespace in a union is formatting. */
+static int compare_failures(const void *left, const void *right)
+{
+    const FailureName *a = left, *b = right;
+    if (a->panic != b->panic) return a->panic ? -1 : 1;
+    const char *x = a->start, *y = b->start;
+    const char *end_x = a->end - a->panic, *end_y = b->end - b->panic;
+    int case_order = 0;
+    for (;;) {
+        while (x < end_x && isspace((unsigned char)*x)) ++x;
+        while (y < end_y && isspace((unsigned char)*y)) ++y;
+        if (x == end_x) return y == end_y ? case_order : -1;
+        if (y == end_y) return 1;
+        unsigned char cx = (unsigned char)*x++, cy = (unsigned char)*y++;
+        int order = tolower(cx) - tolower(cy);
+        if (order) return order;
+        if (!case_order) case_order = cx - cy;
+    }
+}
+
+/* Sort before layout so compact and packed signatures measure the same order,
+   even in embedded lambdas whose surrounding whitespace must be preserved. */
+static bool order_throws(Lexer scan, const char *source, char **formatted)
+{
+    FailureName *items = NULL;
+    size_t count = 0, capacity = 0;
+    bool ordered = true, ok = true;
+    const char *begin = scan.cursor;
+    Token t;
+    do {
+        do { t = next_token(&scan); } while (t.kind == TOK_NEWLINE);
+        const char *start = t.text;
+        const char *end;
+        for (;;) {
+            if (t.kind != TOK_NAME) goto done;
+            end = scan.cursor;
+            t = next_token(&scan);
+            if (t.kind != '.' && t.kind != '|') break;
+            bool allow_newline = t.kind == '|';
+            do { t = next_token(&scan); } while (allow_newline && t.kind == TOK_NEWLINE);
+        }
+        bool panic = t.kind == '!';
+        if (panic) {
+            end = scan.cursor;
+            t = next_token(&scan);
+        }
+        if (count == capacity) {
+            capacity = capacity ? capacity * 2 : 8;
+            FailureName *more = realloc(items, capacity * sizeof *items);
+            if (!more) { ok = false; goto done; }
+            items = more;
+        }
+        items[count] = (FailureName){start, end, panic};
+        if (count && compare_failures(&items[count - 1], &items[count]) > 0) ordered = false;
+        ++count;
+    } while (t.kind == ',');
+    if (ordered || memchr(begin, '#', t.text - begin)) goto done;
+
+    FailureName *sorted = malloc(count * sizeof *sorted);
+    if (!sorted) { ok = false; goto done; }
+    memcpy(sorted, items, count * sizeof *sorted);
+    qsort(sorted, count, sizeof *sorted, compare_failures);
+    if (!*formatted) {
+        *formatted = malloc(strlen(source) + 1);
+        if (*formatted) strcpy(*formatted, source);
+    }
+    if (*formatted) {
+        char *dest = *formatted + (items[0].start - source);
+        for (size_t i = 0; i < count; ++i) {
+            if (i) {
+                size_t gap = (size_t)(items[i].start - items[i - 1].end);
+                memcpy(dest, items[i - 1].end, gap);
+                dest += gap;
+            }
+            size_t n = (size_t)(sorted[i].end - sorted[i].start);
+            memcpy(dest, sorted[i].start, n);
+            dest += n;
+        }
+    } else ok = false;
+    free(sorted);
+done:
+    free(items);
+    return ok;
+}
+
+bool pat_format(const char *path, const char *source, FILE *out, const PatOptions *options)
+{
+    char *ordered = NULL;
+    if (strstr(source, "throws")) {
+        Lexer lexer = {source, source, 1};
+        for (Token t = next_token(&lexer); t.kind != TOK_END; t = next_token(&lexer)) {
+            if (t.kind == TOK_THROWS && !order_throws(lexer, source, &ordered)) {
+                perror("pat");
+                free(ordered);
+                return false;
+            }
+        }
+    }
+    bool ok = format_layout(path, ordered ? ordered : source, out, options);
+    free(ordered);
+    return ok;
 }

@@ -105,6 +105,31 @@ if value == 3:
     assert len(exact) == 100 and layout(exact + "\n") == exact + "\n"
     assert layout(exact.replace("E", "Ex", 1) + "\n").startswith("f := (v: I64): I64 throws\n        Ex")
 
+    # Keep qualified names and union entries intact while sorting each severity.
+    unordered = "Zoo, io.Zed!, files.Missing, Broken!, io.Aborted!, A | B"
+    ordered = "Broken!, io.Aborted!, io.Zed!, A | B, files.Missing, Zoo"
+    for template in [
+        "read := (): I64 throws {} => 1",
+        "type Reader = (): I64 throws {}",
+        "read := (): I64 throws {}",
+        "consume((): I64 throws {} => 1)",
+        "read := (): I64 throws {} => match value:\n    _: 1",
+    ]:
+        assert layout(template.format(unordered) + "\n") == template.format(ordered) + "\n"
+    assert layout("read := (): I64 throws Z |\n    A, F!, B => 1\n") == (
+        "read := (): I64 throws F!, B, Z | A => 1\n")
+    mixed_errors = [name + ("!" if i % 2 else "") for i, name in enumerate(errors)]
+    expected_errors = mixed_errors[1::2] + mixed_errors[::2]
+    for limit in ("0", "16", "17"):
+        expected = layout(signature(params, expected_errors), "--vertical-exceptions", limit)
+        assert layout(signature(params, mixed_errors[::-1]), "--vertical-exceptions", limit) == expected
+    annotated = "read := (): I64 throws\n    Zoo, # caller can retry\n    Broken! => 1\n"
+    assert layout(annotated) == annotated
+    handlers = "read() !:\n    Zoo, Missing: 1\n    Broken: 2\n"
+    assert layout(handlers) == handlers
+    literal = 'label := "throws Zoo, Broken!"  # throws Zoo, Broken!\n'
+    assert layout(literal) == literal
+
     native = "draw := (" + ", ".join(params[:8]) + "): I64\n"
     assert layout(native).splitlines() == ["draw := (", *["        " + p + "," for p in params[:7]],
                                             "        " + params[7], "): I64"]
