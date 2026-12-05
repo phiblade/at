@@ -1842,7 +1842,8 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     callable_signature(p, f);
     if (f->result.name.text && ends_declaration(p->token)) {
         if (f->generic) fail(p, name, "a function with Type parameters requires an At body");
-        if (f->errors) fail(p, name, "external C functions cannot declare throws");
+        if (f->errors && !has_header(p->file))
+            fail(p, name, "a native function declaring throws requires a checked C header");
         if (token_is(name, "main"))
             fail(p, name, "external symbol 'main' is the executable entry point");
         return f;
@@ -5484,15 +5485,16 @@ static bool check_files(Parser *p) {
     AT_PHASE(timer, "module initializers and declared layouts");
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
-        for (Structure *s = file->structures; s; s = s->next)
-            if (s->native) check_c_callbacks(p, &s->type, s->type.name);
-        for (Statement *s = file->header_values.first; s; s = s->next)
-            check_c_callbacks(p, s->type.resolved, s->name);
-        for (Function *f = file->functions; f; f = f->next) {
-            if (!is_external(f)) continue;
-            check_c_callbacks(p, f->result.resolved, f->result.name);
-            for (Member *m = f->parameters; m; m = m->next)
-                check_c_callbacks(p, m->type.resolved, m->type.name);
+        /* Header declarations have their actual function and field ABI verified
+           by the native compiler. Unchecked linker declarations cannot carry
+           At exception pointers, including through nested callback types. */
+        if (!has_header(file)) {
+            for (Function *f = file->functions; f; f = f->next) {
+                if (!is_external(f)) continue;
+                check_c_callbacks(p, f->result.resolved, f->result.name);
+                for (Member *m = f->parameters; m; m = m->next)
+                    check_c_callbacks(p, m->type.resolved, m->type.name);
+            }
         }
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
             if (!is_external(f) && !f->generic && !f->instance_id)

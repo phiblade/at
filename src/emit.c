@@ -101,11 +101,16 @@ static void parameters(FILE *out, Member *first, bool names, Type *result_out)
     fputc(')', out);
 }
 
+static void callable_result(FILE *out, Type *result, const FailureSpec *errors)
+{
+    if (errors) fputs("struct at_exception *", out);
+    else emit_type(out, result);
+}
+
 static void signature(FILE *out, const Function *f)
 {
     fputs(is_external(f) ? "extern " : "static ", out);
-    if (f->errors) fputs("struct at_exception *", out);
-    else emit_type(out, f->result.resolved);
+    callable_result(out, f->result.resolved, f->errors);
     fputc(' ', out);
     function_name(out, f);
     parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL);
@@ -1468,8 +1473,7 @@ static void emit_callable_types(FILE *out, const Program *program)
     if (program->exception_types) fputs("struct at_exception;\n", out);
     for (Type *t = program->callables; t; t = t->next) {
         fputs("typedef ", out);
-        if (t->errors) fputs("struct at_exception *", out);
-        else emit_type(out, t->call_result);
+        callable_result(out, t->call_result, t->errors);
         fprintf(out, " (*at_callable_%zu)", t->callable_id);
         parameters(out, t->parameters, false, t->errors ? t->call_result : NULL);
         fputs(";\n", out);
@@ -1760,9 +1764,9 @@ void emit_program(FILE *out, Program *program) {
                 fprintf(out, "#line %zu\n_Static_assert(_Generic(&", f->name.line);
                 function_name(out, f);
                 fputs(", ", out);
-                emit_type(out, f->result.resolved);
+                callable_result(out, f->result.resolved, f->errors);
                 fputs(" (*)", out);
-                parameters(out, f->parameters, false, NULL);
+                parameters(out, f->parameters, false, f->errors ? f->result.resolved : NULL);
                 name(out, ": 1, default: 0), \"incompatible C binding for ", f->name);
                 fputs("\");\n", out);
             }

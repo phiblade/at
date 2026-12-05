@@ -312,9 +312,51 @@ with TemporaryDirectory() as tmp:
         'struct Entry: next: Entry@; action: Action\nwatch := (e: Entry@): Void',
     ]:
         build(fallible + declaration, error='C callbacks cannot propagate At exceptions')
-    (root / 'bad.at').write_text('header "bad.h"\n' + fallible +
-                                 'type Native: action: Action\n')
-    build('import bad\n0', error='C callbacks cannot propagate At exceptions')
+    build(fallible + 'unchecked := (): Void throws E',
+          error='requires a checked C header')
+    (root / 'sdk/errors.h').write_text('''
+        struct at_exception;
+        typedef struct at_exception *(*Checked)(int, int *);
+        static struct at_exception *pending;
+        static inline int adapter(Checked action, int input) {
+            int result = 0;
+            pending = action(input, &result);
+            return result;
+        }
+        static inline struct at_exception *take_failure(void) {
+            struct at_exception *e = pending;
+            pending = NULL;
+            return e;
+        }
+    ''')
+    (root / 'errors.at').write_text(dedent('''
+        header "sdk/errors.h"
+        struct E: input: Int
+        type Action = (Int): Int throws E
+        adapter := (action: Action, input: Int): Int
+        take_failure := (): Void throws E
+    ''').lstrip())
+    build('''
+        import errors
+        twice := (n: Int): Int throws errors.E =>
+            if n < 0: throw errors.E{n}
+            n * 2
+        errors.adapter(twice, -1)
+        seen := (value: Int): Int throws errors.E =>
+            errors.take_failure()?
+            value
+        first := seen(0) ?: errors.E: (e: errors.E) => e.input
+        ok := errors.adapter(twice, 21)
+        errors.take_failure()?
+        ok if first == -1
+    ''', '--cc-arg', '-I.', '--exception-slots', '1')
+    run()
+    (root / 'bad.at').write_text('header "sdk/device.h"\n' + fallible +
+                                 'type Packet: reading: Action\n')
+    build('import bad\n0', '--cc-arg', '-I.', error='incompatible native field reading')
+    (root / 'bad.at').write_text('header "sdk/device.h"\n' + fallible +
+                                 'packet_size := (): CSize throws E\n')
+    build('import bad\n0', '--cc-arg', '-I.', error='incompatible C binding for packet_size')
 
     for source, diagnostic in [
         ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),

@@ -120,7 +120,7 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 ## Function and expression basics
 
-An explicit `: Void` result runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to C must handle any failures within At. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
+An explicit `: Void` result runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to a native function that expects an ordinary C callback must handle its failures before returning. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
 
 The compiler accepts uniquely named file-scope functions with positional parameters. Bind a lambda with `name := (parameters) => body`. Omit the result type for one value-producing expression, including a multiline `match` with one expression per arm. Write `: Type` when the body has multiple statements or an explicit `return`. Write `: Void` when it returns no value. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
 
@@ -729,6 +729,8 @@ abs := (value: CInt): CInt
 ```
 
 A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio: fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+
+A header-backed binding may declare a function or callback with `throws` when its C implementation uses At's exception calling convention. The C return type is `struct at_exception *`. Return `NULL` on success, or transfer ownership of an exception returned by an At callback to the caller. For a successful result other than `Void`, write the value through a final output pointer. The compiler checks the C signature against the header. The binding author must preserve the declared checked and panic types and transfer each owned exception exactly once. Treat the exception and its cause chain as opaque.
 
 A third-party binding can start its `.at` file with a header declaration. The build finds the header through the native compiler's include paths, including flags supplied by the package's `pkg-config` dependency.
 
