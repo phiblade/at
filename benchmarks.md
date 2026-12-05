@@ -48,6 +48,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-05 | `1457615` | warlock-at · `bf4a469`, annotated³ | 25,261 | 32.82 (27.65–44.85) | 625.19 (597.95–783.86) | 1,597.26 (1,542.80–1,679.42) |
 | 2026-12-05 | `d71077a` | point-demo · `d6a67b5`, annotated³ | 2,288 | 4.74 (3.84–11.67) | 70.48 (63.81–90.23) | 137.53 (123.51–195.65) |
 | 2026-12-05 | `d71077a` | warlock-at · `bf4a469`, annotated³ | 25,261 | 29.29 (28.42–31.66) | 621.10 (596.99–691.11) | 1,560.55 (1,528.40–1,651.99) |
+| 2026-12-05 | `50f9c22` | point-demo · `d6a67b5`, annotated³ | 2,288 | 3.82 (3.59–6.66) | 65.56 (61.66–77.01) | 134.77 (123.05–164.41) |
+| 2026-12-05 | `93c0e6f` | point-demo · `d6a67b5`, annotated³ | 2,288 | 3.89 (3.74–4.99) | 63.99 (62.94–105.22) | 129.27 (123.49–164.36) |
+| 2026-12-05 | `50f9c22` | warlock-at · `bf4a469`, annotated³ | 25,261 | 32.56 (30.69–48.25) | 626.02 (587.86–839.48) | 1,619.28 (1,537.68–1,682.67) |
+| 2026-12-05 | `93c0e6f` | warlock-at · `bf4a469`, annotated³ | 25,261 | 30.38 (28.40–50.20) | 622.80 (589.79–734.63) | 1,599.69 (1,517.13–1,728.70) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -70,6 +74,8 @@ For unified declarations (`51fe113`), the baseline is the compiler immediately a
 For inline single-case handlers (`90dda5d`), both compilers read the same point demo and Warlock sources. The Warlock front-end median went from 31.11 ms to 30.87 ms across the two samples. Both produced 25,244 lines of C.
 
 For grouped exception handlers (`d71077a`), both compilers emitted byte-identical C on the two pinned workloads. Across 40 paired runs in alternating order, the median At-to-C change was +0.04 ms for point-demo and −0.36 ms for Warlock. In a separate comparison on Warlock `c70548e`, grouping four identical wrapper arms reduced the generated C from 44,252 to 44,207 lines.
+
+With exception unions (`93c0e6f`), both pinned workloads emitted byte-identical C with either compiler. Across 40 paired runs, the median change in At-to-C time was −0.06 ms for point-demo and +0.14 ms for Warlock.
 
 ## What the clock covers
 
