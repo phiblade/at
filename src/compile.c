@@ -3243,11 +3243,15 @@ static void record_failure(Parser *p, FailureScope *scope, Type *type, bool pani
                 call->call.argument_panic_bypasses_handlers = true;
                 continue;
             }
-            for (MatchArm *arm = call->call.handlers->arms; arm; arm = arm->next)
-                if (!arm->labels || arm->input_type == type) {
-                    arm->handles_failure = true;
-                    return;
+            for (MatchArm *arm = call->call.handlers->arms; arm; arm = arm->next) {
+                if (!arm->labels) return;
+                for (Expr *label = arm->labels; label; label = label->next_argument) {
+                    if (label->pattern.resolved == type) {
+                        label->handles_failure = true;
+                        return;
+                    }
                 }
+            }
         } else {
             Function *f = scope->function;
             if (has_failure(f->errors, type, panic)) return;
@@ -3470,9 +3474,8 @@ static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
         if (payload->kind == FUNCTION_REF) {
             mapper = payload->function;
             Member *param = mapper->parameters;
-            if (!arm->input_type || !param || param->next)
+            if (!arm->labels || !param || param->next)
                 fail(p, mapper->name, "a wrapper mapper requires one parameter and a typed exception arm");
-            if (!param->type.name.text) param->type.resolved = arm->input_type;
             if (!mapper->result.name.text) mapper->result.resolved = type;
             arm->parameter = &allocate(p)->statement;
             arm->parameter->name = param->name;
@@ -3493,27 +3496,40 @@ static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
     return mapper;
 }
 
+static Type *handler_payload_type(Parser *p, Expr *labels)
+{
+    if (!labels->next_argument) return labels->pattern.resolved;
+    Alternative *members = NULL;
+    for (Expr *label = labels; label; label = label->next_argument)
+        add_alternative(p, &members, label->pattern.resolved);
+    return variant_type(p, members);
+}
+
 static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *result)
 {
     Match *handlers = call->call.handlers;
+    Alternative *seen = NULL;
     for (MatchArm *arm = handlers->arms; arm; arm = arm->next) {
-        Expr *label = arm->labels;
         arm->outer_local_id = p->next_local_id;
-        if (arm->guard || (label && (label->kind != TYPE_PATTERN || label->next_argument)))
-            fail(p, arm->token, "expected one exception structure type or '_' per handler");
-        if (label) {
+        if (arm->guard) fail(p, arm->guard->token, "exception handlers do not take guards");
+        for (Expr *label = arm->labels; label; label = label->next_argument) {
+            if (label->kind != TYPE_PATTERN)
+                fail(p, label->token, "expected an exception structure type or '_'");
             resolve_storage_type(p, &label->pattern);
-            arm->input_type = label->pattern.resolved;
-            if (!arm->input_type->record) fail(p, arm->token, "exception handlers require a structure type");
-            for (MatchArm *old = handlers->arms; old != arm; old = old->next)
-                if (old->input_type == arm->input_type) fail(p, arm->token, "duplicate exception handler");
+            Type *type = label->pattern.resolved;
+            if (!type->record) fail(p, label->token, "exception handlers require a structure type");
+            if (has_alternative(seen, type)) fail(p, label->token, "duplicate exception handler");
+            add_alternative(p, &seen, type);
         }
         Function *mapper = prepare_wrapper(p, scope, arm);
         Scope nested = {.function = scope->function, .parent = scope};
         if (arm->lambda) nested = (Scope){0}; /* Same noncapturing parameter scope as match arms. */
         if (arm->parameter) {
             Statement *param = arm->parameter;
-            if (!label) fail(p, param->name, "use a typed handler to bind the exception payload");
+            if (!arm->labels) fail(p, param->name, "use a typed handler to bind the exception payload");
+            arm->input_type = handler_payload_type(p, arm->labels);
+            if (mapper && !mapper->parameters->type.name.text)
+                mapper->parameters->type.resolved = arm->input_type;
             if (param->type.name.text) {
                 resolve_storage_type(p, &param->type);
                 if (param->type.resolved != arm->input_type)
@@ -5665,8 +5681,9 @@ static bool check_files(Parser *p) {
                 check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);
             if (e->kind == CALL && e->call.handlers && !e->unevaluated) {
                 for (MatchArm *arm = e->call.handlers->arms; arm; arm = arm->next) {
-                    if (arm->labels && !arm->handles_failure)
-                        fail(p, arm->token, "handler cannot match an escaping exception");
+                    for (Expr *label = arm->labels; label; label = label->next_argument)
+                        if (!label->handles_failure)
+                            fail(p, label->token, "handler cannot match an escaping exception");
                     Expr *value = body_result(&arm->body);
                     if (!e->discarded && (carries_pointer(e->type) || e->type->record))
                         check_pointer_escape(p, value, HANDLER_RESULT, arm->outer_local_id);

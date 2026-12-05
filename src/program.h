@@ -173,6 +173,7 @@ typedef struct Expr {
     bool contains_assignment;
     bool contains_call, contains_return;
     bool grouped;
+    bool handles_failure; /* This handler label matches an escaping exception. */
     size_t temporary;
     size_t array_backing; /* Backing for a borrowed array that outlives the generated expression. */
     size_t known_slot; /* One plus a statically known range-table index. */
@@ -376,7 +377,7 @@ typedef struct MatchArm {
     Token token;
     Expr *labels; /* NULL for the wildcard. */
     Expr *guard;
-    bool lambda, handles_failure;
+    bool lambda;
     Expr *lambda_result; /* Original tail, before any declared result conversion. */
     size_t outer_local_id; /* Last local allocated before a handler's bindings. */
     Statement *parameter;

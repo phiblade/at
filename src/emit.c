@@ -914,7 +914,9 @@ static void emit_fallible_call(Writer *w, Expr *expr)
     for (MatchArm *arm = handlers->arms; arm; arm = arm->next) {
         statement_line(w, arm->token);
         if (arm->labels) {
-            fprintf(out, "case %u: {\n", arm->input_type->tag);
+            for (Expr *label = arm->labels; label; label = label->next_argument)
+                fprintf(out, "case %u: ", label->pattern.resolved->tag);
+            fputs("{\n", out);
         } else {
             fputs("default: {\n", out);
             wildcard = true;
@@ -925,7 +927,16 @@ static void emit_fallible_call(Writer *w, Expr *expr)
             emit_type(out, arm->input_type);
             fputc(' ', out);
             variable_name(out, arm->parameter->local_id, arm->parameter->name);
-            fprintf(out, " = at_err_%zu->data.e%u;\n", caught.id, arm->input_type->tag);
+            fputs(" = ", out);
+            for (Expr *label = arm->labels; label; label = label->next_argument) {
+                Type *type = label->pattern.resolved;
+                if (label->next_argument)
+                    fprintf(out, "at_err_%zu->tag == %u ? ", caught.id, type->tag);
+                const char *end = begin_conversion(out, arm->input_type, type);
+                fprintf(out, "at_err_%zu->data.e%u%s", caught.id, type->tag, end);
+                if (label->next_argument) fputs(" : ", out);
+            }
+            fputs(";\n", out);
         }
         size_t outer_caught = w->caught_exception;
         w->caught_exception = caught.id;

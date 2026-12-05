@@ -89,6 +89,53 @@ with TemporaryDirectory() as temp:
     build(mixed + "relay(0)!")
     run(1, "main.at:5: uncaught Issue")
 
+    # Grouped labels share recovery or wrapping, while each cause keeps its tag and kind.
+    grouped = mixed + dedent("""
+        import ports
+        struct ReadFault: code: I64
+        fetch := (n: I64): I64 throws Issue, Broken!, ports.InvalidPort =>
+            ports.read(relay(n)!)?
+        wrap := (n: I64): I64 throws ReadFault, ports.InvalidPort =>
+            fetch(n) !:
+                Issue, Broken: ReadFault({code = 20})
+        recover := (n: I64): I64 =>
+            wrap(n) ?:
+                ReadFault: (e) => e.code
+                ports.InvalidPort: 2
+    """)
+    build(grouped + "recover(0) + recover(-1) + recover(70000)", slots=2)
+    run()
+    for argument, cause in [(0, "Issue"), (-1, "panic Broken")]:
+        build(grouped + f"wrap({argument})?", slots=2)
+        lines = run(1).stderr.splitlines()
+        assert [line.split(": ", 1)[1] for line in lines] == [
+            "uncaught ReadFault", "caused by " + cause], lines
+    build(grouped + dedent("""
+        code := (e: Broken | Issue): I64 =>
+            match e:
+                Broken: (b) => 20 - b.n
+                Issue: (i) => 19 - i.n
+        convert := (n: I64): I64 throws ReadFault =>
+            relay(n) !: Broken, Issue: ReadFault((e) => {code(e)})
+        value := (n: I64) => convert(n) ?: ReadFault: (e) => e.code
+        value(-1) + value(0) + value(2)
+    """), slots=2)
+    run()
+    build(grouped + dedent("""
+        fallback := (n: I64, cleanup: ~I64@): I64 =>
+            fetch(n) !:
+                ports.InvalidPort,
+                Issue: (e: Issue | ports.InvalidPort) => match e:
+                    ports.InvalidPort: (p) => p.value - 69980
+                    Issue: (i) => i.n + 10
+                _: 8
+                *: @cleanup += 1
+        cleaned: ~I64 := 0
+        total := fallback(70000, &cleaned) + fallback(0, &cleaned) + fallback(-1, &cleaned) + fallback(1, &cleaned)
+        total + cleaned
+    """))
+    run(43)
+
     # A callable contract is a set of (payload type, kind) pairs. The same
     # callback can cross a module boundary, be returned, and live in a field.
     build(mixed + dedent("""
@@ -637,6 +684,11 @@ with TemporaryDirectory() as temp:
         (defs + "42 ?:", "unexpected text"),
         (defs + "bad() ?:\n  I64: 0", "structure type"),
         (defs + "bad() ?:\n  Bad: 0\n  Bad: 1", "duplicate exception handler"),
+        (defs + "type Alias = Bad\nbad() ?: Bad, Alias: 0", "duplicate exception handler"),
+        (mixed + "read(1) !:\n  Issue, Broken: 0\n  Broken: 1", "duplicate exception handler"),
+        (defs + "struct Other: n: I64\nbad() ?: Bad, Other: 0", "cannot match"),
+        (defs + "bad() ?: Bad, 0: 0", "structure type"),
+        (mixed + "read(1) !: Issue, Broken: (e: Issue) => 0", "must match"),
         (defs + "bad() ?:\n  Bad: (e: Bool) => 0", "must match"),
         (defs + "bad() ?:\n  Bad: true + Bad{2}", "expected type"),
         (defs + "struct Other: n: I64\nbad() ?:\n  Other: 0", "cannot match"),

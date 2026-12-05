@@ -479,7 +479,7 @@ window(pair.renderer, sim, gear) !: *:
     sdl.destroyWindow(pair.window)
 ```
 
-Handler arms match the payload's structure type. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. An arm may handle a fallible operation locally. The compiler rejects a direct `throw`, a direct `panic`, or a call whose failure escapes the arm.
+Handler arms match the payload's structure type. Comma-separated types share one arm. A parameter bound by that arm has the union of its listed types. A recovery value supplies the result of the call expression. The wildcard `_` matches all remaining eligible failures. An arm may handle a fallible operation locally. The compiler rejects a direct `throw`, a direct `panic`, or a call whose failure escapes the arm.
 
 A replacement type as the arm outcome wraps the original failure. The enclosing callable must declare the replacement. Its declaration selects checked propagation (`throws InvalidSave`) or panic propagation (`throws InvalidSave!`). Matching at the next boundary sees the wrapper. All three forms retain the original as its cause.
 
