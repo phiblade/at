@@ -732,6 +732,13 @@ A function declaration ending at the result type names a linker symbol. At check
 
 A header-backed binding may declare a function or callback with `throws` when its C implementation uses At's exception calling convention. The C return type is `struct at_exception *`. Return `NULL` on success, or transfer ownership of an exception returned by an At callback to the caller. For a successful result other than `Void`, write the value through a final output pointer. The compiler checks the C signature against the header. The binding author must preserve the declared checked and panic types and transfer each owned exception exactly once. Treat the exception and its cause chain as opaque.
 
+A C helper defined in the binding header can transfer the owned pointer back to At or discard the whole chain with `at_release(e)`. To print the default diagnostic for a non-null exception, `at_uncaught(e)` returns a failure exit code and leaves ownership with the caller. Both helpers have internal linkage in the generated translation unit. A header that uses them can forward declare them after `struct at_exception;`.
+
+```c
+static inline void at_release(struct at_exception *);
+static inline int at_uncaught(const struct at_exception *);
+```
+
 A third-party binding can start its `.at` file with a header declaration. The build finds the header through the native compiler's include paths, including flags supplied by the package's `pkg-config` dependency.
 
 ```text
