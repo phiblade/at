@@ -15,6 +15,12 @@ meson compile -C build
 meson test -C build
 ```
 
+The test suite includes a short, reproducible compiler stress run. For a longer run, choose a starting seed, a seed count, and module graph sizes. The runner checks computed results and side effects in debug and release builds, and checks the diagnostics on invalid source. To repeat a failing seed, pass its printed number with `--seed` and use `--seeds 1`.
+
+```sh
+python3 tools/stress-compiler.py build/at --seed 20261206 --seeds 128 --modules 16 64 256 512 1024
+```
+
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
 The count-lines example counts newline bytes on standard input, like `wc -l`. It writes the count to standard output and reports read or write errors on standard error. [Example source](examples/count-lines/main.at)

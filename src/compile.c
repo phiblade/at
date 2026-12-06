@@ -5349,12 +5349,9 @@ static Expr *static_as(Parser *p, Expr *e, Type *to, StaticFrame *frame, unsigne
 
 static bool static_truth(Parser *p, Expr *value)
 {
-    if (value->kind == ADDRESS_OF || value->kind == FUNCTION_REF || value->kind == STATIC_DECAY ||
-        value->kind == WIDE_INTEGER) return true;
-    double x;
-    int64_t n;
-    if (is_float(value->type) && known_float(value, &x)) return x != 0;
-    if (known_integer(value, &n)) return n != 0;
+    if (value->kind == ADDRESS_OF || value->kind == FUNCTION_REF || value->kind == STATIC_DECAY) return true;
+    int64_t truth;
+    if (known_truth(value, &truth)) return truth != 0;
     runtime_initializer(p);
 }
 
@@ -5385,9 +5382,8 @@ static bool static_label(Parser *p, Expr *value, Expr *label)
         double actual, pattern;
         if (known_float(member, &actual) && known_float(label, &pattern)) return actual == pattern;
     }
-    int64_t actual, pattern;
-    if (known_integer(static_payload(value), &actual) && known_integer(label, &pattern))
-        return actual == pattern;
+    int order;
+    if (known_integer_order(member, label, &order)) return order == 0;
     runtime_initializer(p);
 }
 

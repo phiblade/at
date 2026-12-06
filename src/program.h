@@ -503,6 +503,8 @@ void emit_text(FILE *out, Token text);
 void emit_member_text(FILE *out, const RangeEntry *entry);
 void emit_integer(FILE *out, int64_t value);
 bool known_integer(const Expr *expr, int64_t *value);
+bool known_truth(const Expr *expr, int64_t *truth);
+bool known_integer_order(const Expr *left, const Expr *right, int *order);
 bool known_float(const Expr *expr, double *value);
 /* Truncated magnitude is magnitude * 2^shift. A negative shift means nonfinite. */
 int float_integer_magnitude(double value, uint64_t *magnitude);

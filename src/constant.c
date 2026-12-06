@@ -158,6 +158,11 @@ static bool fold_truth(const Expr *expr, int64_t *truth, bool require_constant)
     return true;
 }
 
+bool known_truth(const Expr *expr, int64_t *truth)
+{
+    return fold_truth(expr, truth, false);
+}
+
 bool known_float(const Expr *expr, double *value)
 {
     return fold_float(expr, value, false);
@@ -236,6 +241,31 @@ bool known_wide_integer(const Expr *expr, uint64_t *value)
 {
     return (unsigned_integer(expr->type) || expr->kind == WIDE_INTEGER) &&
            fold_bits(expr, value, false) && *value > INT64_MAX;
+}
+
+static bool nonnegative_operand(const Expr *expr)
+{
+    return unsigned_integer(expr->type) || expr->kind == WIDE_INTEGER ||
+           (expr->kind == LITERAL && expr->value >= 0 && !is_float(expr->type));
+}
+
+static bool fold_order(const Expr *left, const Expr *right, int *order, bool require_constant)
+{
+    if (nonnegative_operand(left) && nonnegative_operand(right)) {
+        uint64_t a, b;
+        if (!fold_bits(left, &a, require_constant) || !fold_bits(right, &b, require_constant)) return false;
+        *order = (a > b) - (a < b);
+    } else {
+        int64_t a, b;
+        if (!fold_integer(left, &a, require_constant) || !fold_integer(right, &b, require_constant)) return false;
+        *order = (a > b) - (a < b);
+    }
+    return true;
+}
+
+bool known_integer_order(const Expr *left, const Expr *right, int *order)
+{
+    return fold_order(left, right, order, false);
 }
 
 static bool fold_signed_shift(const Expr *expr, const IntegerRange *range, int64_t left, int64_t count, int64_t *value)
@@ -329,7 +359,12 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
         *value = check_key ? type_pattern_covers_key(tested, left) : type_pattern_covers(tested, subject->type);
         return true;
     }
-    case COMPARE: case ARITHMETIC:
+    case COMPARE: {
+        int order;
+        return fold_order(expr->operands.left, expr->operands.right, &order, require_constant) &&
+               calculate(expr->token.kind, order, 0, value);
+    }
+    case ARITHMETIC:
         if (expr->operands.left && !fold_integer(expr->operands.left, &left, require_constant))
             return false;
         if (!fold_integer(expr->operands.right, &right, require_constant))
