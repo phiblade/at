@@ -64,6 +64,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-06 | `b1bb875` | point-demo · `d6a67b5`, annotated³ | 2,287 | 3.94 (3.86–6.65) | 63.85 (61.91–80.85) | 127.10 (122.25–151.34) |
 | 2026-12-06 | `fe6b3b5` | warlock-at · `bf4a469`, annotated³ | 25,246 | 33.34 (29.50–71.11) | 631.06 (586.69–767.34) | 1,521.48 (1,432.20–1,679.97) |
 | 2026-12-06 | `b1bb875` | warlock-at · `bf4a469`, annotated³ | 25,246 | 33.03 (29.06–46.13) | 674.84 (597.31–860.27) | 1,603.86 (1,456.35–1,806.83) |
+| 2026-12-06 | `2d8053f` | point-demo · `d6a67b5`, annotated³ | 2,287 | 4.22 (3.79–5.21) | 71.49 (63.93–99.05) | 137.25 (126.78–153.15) |
+| 2026-12-06 | `3ae19b2` | point-demo · `d6a67b5`, annotated³ | 2,287 | 4.09 (3.75–15.30) | 70.64 (63.90–81.18) | 130.65 (125.82–152.06) |
+| 2026-12-06 | `2d8053f` | warlock-at · `bf4a469`, annotated³ | 25,246 | 32.38 (29.76–38.88) | 693.83 (592.12–807.05) | 1,600.19 (1,488.20–1,661.28) |
+| 2026-12-06 | `3ae19b2` | warlock-at · `bf4a469`, annotated³ | 25,246 | 35.25 (30.74–49.21) | 730.67 (630.98–876.04) | 1,778.89 (1,641.80–2,106.10) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -98,6 +102,8 @@ The runner then invokes the real C compiler twice on that file, once with `-std=
 For the project alias resolver (`52c91a1`), both compilers used the same pinned workloads. Warlock's emitted C matched byte-for-byte after normalizing the path to the compiler checkout. Across 40 additional paired front-end runs in alternating order, the median new-minus-old difference was −1.39 ms.
 
 For the `U64` constant-folding fix (`b1bb875`), the two compilers emitted identical C on both workloads after normalizing the library checkout paths in line directives.
+
+For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler read copies of the pinned workloads with only their imports migrated. Both compilers used GCC 14.2.0 with the same SDKs and object flags.
 
 ## Repeat the measurements
 
