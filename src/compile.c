@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include "compile.h"
 #include "program.h"
 #include "timing.h"
@@ -151,11 +151,13 @@ typedef struct Block {
 struct Compilation {
     Program program;
     Block *blocks;
+    char *entry_dir;
 };
 
 typedef struct {
     Compilation *unit;
     const char *const *import_dirs;
+    bool exclude_c_runtime;
     PackageIndex *package_indexes;
     SourceFile *file;
     Lexer lexer;
@@ -960,7 +962,6 @@ static bool file_name_taken(SourceFile *file, Token name)
 static Import *visible_import(SourceFile *file, Token name, bool qualified)
 {
     Import *import = !qualified || file->barrel ? find_import(file, name) : NULL;
-    if (qualified && import && import->implicit) return NULL;
     if (import) import->used = true;
     return import;
 }
@@ -1896,17 +1897,17 @@ static void select_module(Import *import, SourceFile *file, NamePart *path, Name
 
 /* Within one root the longest matching module owns the remaining names. */
 static bool load_from_root(Parser *p, Import *import, Token first, NamePart *path,
-                           const char *root, size_t dir, const AtPackage *package)
+                           const char *root, size_t dir, const AtPackage *package, const char *source_root)
 {
     Program *program = &p->unit->program;
     for (NamePart *part = path; part; part = part->next) {
         Token last = part->name;
         bool missing;
-        SourceFile *file = load_source(program, import_path(p, root, dir, first, last, ".at"), &missing, package);
+        SourceFile *file = load_source(program, import_path(p, root, dir, first, last, ".at"), &missing, package, source_root);
         if (file && token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
         if (missing)
-            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing, package);
+            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing, package, source_root);
         if (missing) continue;
         if (!file) fail(p, first, "could not load imported file or directory module");
         if (file == program->files) fail(p, first, "cannot import the entry file main.at");
@@ -1923,7 +1924,7 @@ static SourceFile *package_index(Parser *p, const AtPackage *package, Token wher
     Token index = {.text = "index", .length = 5};
     char *path = import_path(p, package->source_dir, strlen(package->source_dir), index, index, ".at");
     bool missing;
-    SourceFile *file = load_source(&p->unit->program, path, &missing, package);
+    SourceFile *file = load_source(&p->unit->program, path, &missing, package, package->source_dir);
     if (!file && !missing) fail(p, where, "could not load dependency index");
     if (file == p->unit->program.files) fail(p, where, "cannot import the entry file main.at");
     PackageIndex *i = &allocate(p)->package_index;
@@ -1940,7 +1941,7 @@ static void load_package_import(Parser *p, Import *import, Token first, NamePart
         while (head->next->next) head = head->next;
         head->next = NULL;
         if (load_from_root(p, import, head->name, path, target->source_dir,
-                           strlen(target->source_dir), target)) return;
+                           strlen(target->source_dir), target, target->source_dir)) return;
     } else {
         path = NULL;
     }
@@ -1949,37 +1950,74 @@ static void load_package_import(Parser *p, Import *import, Token first, NamePart
     select_module(import, index, path, NULL);
 }
 
-static void load_import(Parser *p, Import *import, Token first, NamePart *path)
+static size_t directory_length(const char *path)
 {
-    bool system_module = load_from_root(p, import, first, path, AT_LIBRARY_DIR, strlen(AT_LIBRARY_DIR), NULL);
-    const char *origin = p->file->path;
-    const char *slash = strrchr(origin, '/');
-    size_t dir = slash ? (size_t)(slash + 1 - origin) : 0;
+    const char *slash = strrchr(path, '/');
+    return slash ? (size_t)(slash + 1 - path) : 0;
+}
+
+/* One dot uses the spelling of the importing directory. For parent imports,
+   compare canonical directories so ".", symlinks and absolute entry paths
+   all observe the same source-root boundary. */
+static size_t relative_directory(Parser *p, Token where, size_t dots, const char **base)
+{
+    SourceFile *file = p->file;
+    *base = file->path;
+    size_t length = directory_length(*base);
+    if (dots == 1) return length;
+    if (!file->absolute_directory) {
+        char *dir = length ? strndup(file->path, length) : strdup(".");
+        if (dir) file->absolute_directory = realpath(dir, NULL);
+        free(dir);
+        if (!file->absolute_directory) fail(p, where, "could not resolve importing directory");
+    }
+    *base = file->absolute_directory;
+    char *root = realpath(file->source_root, NULL);
+    if (!root) fail(p, where, "could not resolve import root");
+    size_t limit = strlen(root);
+    bool inside = strncmp(*base, root, limit) == 0 &&
+                  (limit == 1 || (*base)[limit] == '/' || (*base)[limit] == '\0');
+    free(root);
+    length = strlen(*base);
+    while (--dots) {
+        if (!inside || length <= limit) fail(p, where, "relative import goes above the source root");
+        while (length > limit && (*base)[length - 1] != '/') --length;
+        if (length > limit) --length;
+    }
+    return length;
+}
+
+static void load_import(Parser *p, Import *import, Token first, NamePart *path, bool alias, size_t dots)
+{
     const AtPackage *package = p->file->package;
-    if (package) {
-        if (package->alias && token_is(first, package->alias)) {
-            if (system_module) fail(p, first, "module conflicts with package alias");
+    const char *root = p->file->source_root;
+    if (alias) {
+        if (package && package->alias && token_is(first, package->alias)) {
             load_package_import(p, import, first, path, package);
             return;
         }
-        for (size_t i = 0; i < package->dependency_count; ++i) {
+        for (size_t i = 0; package && i < package->dependency_count; ++i) {
             const AtDependency *dep = &package->dependencies[i];
-            if (!token_is(first, dep->name)) continue;
-            if (system_module || (!package->alias && load_from_root(p, import, first, path, origin, dir, package)))
-                fail(p, first, "module conflicts with package dependency (choose an alias with 'as')");
-            load_package_import(p, import, first, path, dep->target);
-            return;
+            if (token_is(first, dep->name)) {
+                load_package_import(p, import, first, path, dep->target);
+                return;
+            }
+        }
+        if (!p->exclude_c_runtime && load_from_root(p, import, first, path, AT_LIBRARY_DIR,
+                                                    strlen(AT_LIBRARY_DIR), NULL, AT_LIBRARY_DIR)) return;
+        fail(p, first, "unknown import alias");
+    }
+    if (dots) {
+        const char *base;
+        size_t dir = relative_directory(p, first, dots, &base);
+        if (load_from_root(p, import, first, path, base, dir, package, root)) return;
+    } else {
+        if (load_from_root(p, import, first, path, root, strlen(root), package, root)) return;
+        if (!package) {
+            for (const char *const *extra = p->import_dirs; *extra; ++extra)
+                if (load_from_root(p, import, first, path, *extra, strlen(*extra), NULL, *extra)) return;
         }
     }
-    if (system_module) return;
-    if (package && package->alias) {
-        char message[256];
-        snprintf(message, sizeof message, "unknown import namespace (qualify project modules with '%s')", package->alias);
-        fail(p, first, message);
-    }
-    if (load_from_root(p, import, first, path, origin, dir, package)) return;
-    for (const char *const *root = p->import_dirs; *root; ++root)
-        if (load_from_root(p, import, first, path, *root, strlen(*root), package)) return;
     fail(p, first, "could not load imported file or directory module");
 }
 
@@ -2006,6 +2044,10 @@ static void bind_import(Parser *p, const Import *module, Token name, Token selec
 static void import_files(Parser *p, ptrdiff_t top_indent)
 {
     take(p);
+    bool from_alias = accept(p, '@');
+    size_t dots = 0;
+    while (!from_alias && (p->token.kind == '.' || p->token.kind == TOK_SPREAD))
+        dots += take(p).length;
     Token first = p->token;
     NamePart *path = NULL;
     do {
@@ -2026,7 +2068,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent)
 
     Token module_name = path->name;
     Import module = {0};
-    load_import(p, &module, first, path);
+    load_import(p, &module, first, path, from_alias, dots);
     if (!selective) {
         bind_import(p, &module, alias.text ? alias : module_name, (Token){0});
         return;
@@ -5576,34 +5618,6 @@ static Expr *static_binding(Parser *p, Statement *s, unsigned depth)
     return s->static_value;
 }
 
-/* Implicit dependencies are local namespaces, including inside a barrel.
-   An explicit import of the namespace can still publish it from index.at. */
-static void bind_package_dependencies(Parser *p)
-{
-    SourceFile *file = p->file;
-    const AtPackage *package = file->package;
-    for (size_t i = 0; i < package->dependency_count; ++i) {
-        const AtDependency *dep = &package->dependencies[i];
-        Token name = {.kind = TOK_NAME, .text = dep->name, .line_start = dep->name,
-                      .length = strlen(dep->name), .line = 1};
-        SourceFile *index = package_index(p, dep->target, p->token);
-        Import *existing = find_import(file, name);
-        if (existing && index && existing->file == index && !existing->pending && !existing->selection.text)
-            continue;
-        if (builtin_type(name) || file_name_taken(file, name)) {
-            char message[200];
-            snprintf(message, sizeof message, "name conflicts with package dependency '%s'", dep->name);
-            fail(p, existing ? existing->name : p->token, message);
-        }
-        if (!index) continue; /* Files in the package can still be imported directly. */
-        Import *import = &allocate(p)->import;
-        import->name = name;
-        import->implicit = true;
-        import->file = import->source = index;
-        append_import(file, import);
-    }
-}
-
 static void check_escaping_failures(Parser *p)
 {
     for (SourceFile *file = p->unit->program.files; file; file = file->next) {
@@ -5702,7 +5716,6 @@ static bool check_files(Parser *p) {
         const char *text = file->text ? file->text : "";
         p->lexer = (Lexer){text, text, 1};
         parse_file(p);
-        if (file->package) bind_package_dependencies(p);
         if (file->bindings.first) has_initializers = true;
     }
     AT_PHASE(timer, "parse and load imports");
@@ -5805,7 +5818,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !i->implicit && !file->barrel)
+            if (!i->used && !file->barrel)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
@@ -6015,7 +6028,8 @@ static bool check_files(Parser *p) {
     return true;
 }
 
-Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package, size_t exception_slots) {
+Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package,
+                        size_t exception_slots, bool exclude_c_runtime) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
@@ -6024,11 +6038,14 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
     AT_TIMER(timer);
     unit->program.exception_slots = exception_slots;
     char *path = strdup(entry_path);
-    if (!path) {
+    size_t dir = directory_length(entry_path);
+    unit->entry_dir = dir ? strndup(entry_path, dir) : strdup(".");
+    if (!path || !unit->entry_dir) {
+        free(path);
         perror("at: allocating entry path");
-    } else if (load_source(&unit->program, path, NULL, package)) {
+    } else if (load_source(&unit->program, path, NULL, package, package ? package->source_dir : unit->entry_dir)) {
         AT_PHASE(timer, "read entry source");
-        Parser p = {.unit = unit, .import_dirs = import_dirs, .max_type_depth = text_type.depth};
+        Parser p = {.unit = unit, .import_dirs = import_dirs, .exclude_c_runtime = exclude_c_runtime, .max_type_depth = text_type.depth};
         if (check_files(&p))
             return unit;
     }
@@ -6057,6 +6074,7 @@ void at_free(Compilation *unit) {
     if (!unit)
         return;
     free_sources(&unit->program);
+    free(unit->entry_dir);
     while (unit->blocks) {
         Block *next = unit->blocks->next;
         free(unit->blocks);

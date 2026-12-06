@@ -45,7 +45,7 @@ static bool valid_namespace(const char *kind, const char *name)
     return false;
 }
 
-bool resolve_packages(PackageArgs *args)
+bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
 {
     for (size_t i = 0; i < args->count; ++i) {
         NamedPackage *p = &args->packages[i];
@@ -54,7 +54,8 @@ bool resolve_packages(PackageArgs *args)
             return false;
         }
         const char *alias = p->package.alias;
-        if (alias && (!valid_namespace("package alias", alias) || !available_name(AT_LIBRARY_DIR, alias)))
+        if (alias && (!valid_namespace("package alias", alias) ||
+                      (!exclude_c_runtime && !available_name(AT_LIBRARY_DIR, alias))))
             return false;
         struct stat info;
         if (stat(p->package.source_dir, &info) < 0 || !S_ISDIR(info.st_mode)) {
@@ -79,8 +80,7 @@ bool resolve_packages(PackageArgs *args)
                 fprintf(stderr, "at: duplicate dependency namespace '%s'\n", e.name);
                 return false;
             }
-        if (!available_name(AT_LIBRARY_DIR, e.name) ||
-            (!owner->alias && !available_name(owner->source_dir, e.name))) return false;
+        if (!exclude_c_runtime && !available_name(AT_LIBRARY_DIR, e.name)) return false;
         AtDependency *items = realloc(owner->dependencies, (owner->dependency_count + 1) * sizeof *items);
         if (!items) { perror("at"); return false; }
         owner->dependencies = items;

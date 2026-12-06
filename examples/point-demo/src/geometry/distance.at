@@ -1,4 +1,4 @@
-import point
+import .point
 
 milesPerBlock: Float := 0.5
 

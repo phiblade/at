@@ -160,6 +160,10 @@ static bool parse_exception_slots(const char *arg, size_t *slots)
 OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions *options)
 {
     const char *arg = argv[*index];
+    if (!strcmp(arg, "--exclude-c-runtime")) {
+        options->exclude_c_runtime = true;
+        return OPTION_PARSED;
+    }
     if (strcmp(arg, "--exception-slots") == 0) {
         (*index)++;
         if (*index >= argc || !parse_exception_slots(argv[*index], &options->exception_slots)) {
@@ -183,7 +187,7 @@ OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions 
 bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
                    const char *const *import_dirs, const AtPackage *package)
 {
-    Compilation *unit = at_compile(input, import_dirs, package, options.exception_slots);
+    Compilation *unit = at_compile(input, import_dirs, package, options.exception_slots, options.exclude_c_runtime);
     if (!unit)
         return false;
     bool success = false;

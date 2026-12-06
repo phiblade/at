@@ -33,7 +33,7 @@ Create a directory with a `main.at` entry point, compile it, and run it.
 
 ```sh
 mkdir hello && cd hello
-printf 'import stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
+printf 'import @stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
 at
 ./main
 ```
@@ -146,8 +146,8 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >
 > ```julia
 > # geometry/index.at
-> import point: Point
-> import distance: measure
+> import .point: Point
+> import .distance: measure
 >
 > # main.at
 > import geometry as geo
@@ -225,22 +225,23 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details open>
 <summary>Points, modules, and functions</summary>
 
-> **Imports.** `geo` names the geometry module. `import geometry: measure` also brings the function into scope as `measure(...)`. Each module gets its own import. [main.at](examples/point-demo/src/main.at#L1-L6)
+> **Imports.** `geo` names the geometry module. `import geometry: measure` also brings the function into scope as `measure(...)`. Each module gets its own import. [main.at](examples/point-demo/src/main.at#L1-L7)
 >
 > ```julia
+> import @math
+> import @stdlib
+> import @text
+>
 > import geometry as geo
 > import geometry: measure
 > import trace
-> import math
-> import stdlib
-> import text
 > ```
 
 > **Module exports.** A directory’s `index.at` lists the names it exposes. These two lines let callers find points and distance functions together under `geometry`. [geometry/index.at](examples/point-demo/src/geometry/index.at#L1-L2)
 >
 > ```julia
-> import point: Point, Offset, translate
-> import distance: milesPerBlock, Metric, measure, squaredLength, distanceSquared
+> import .distance: distanceSquared, measure, Metric, milesPerBlock, squaredLength
+> import .point: Offset, Point, translate
 > ```
 
 > **Structures.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
@@ -253,7 +254,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > struct Offset: dx: ~I64; dy: ~I64
 > ```
 
-> **Bindings and copies.** `{}` starts the origin at `(0, 0)`. Named fields can appear in either order. `:=` declares a binding, and `~geo.Point` makes `position` writable. `start` keeps a copy at `(3, 4)` as `position` moves. [main.at](examples/point-demo/src/main.at#L29-L33)
+> **Bindings and copies.** `{}` starts the origin at `(0, 0)`. Named fields can appear in either order. `:=` declares a binding, and `~geo.Point` makes `position` writable. `start` keeps a copy at `(3, 4)` as `position` moves. [main.at](examples/point-demo/src/main.at#L30-L34)
 >
 > ```julia
 > origin: geo.Point := {}
@@ -276,7 +277,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     metric(..delta)
 > ```
 
-> **Lambdas and Unicode.** The lambda takes a `Rune` and returns a `geo.Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L34-L39)
+> **Lambdas and Unicode.** The lambda takes a `Rune` and returns a `geo.Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L35-L40)
 >
 > ```julia
 > offset := (mark: Rune): geo.Offset =>
@@ -287,7 +288,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > steps: ~geo.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 > ```
 
-> **Conditional expressions.** Each `if … else` selects a coordinate’s absolute value. The lambda returns their sum, so it fits the same `Metric` type as `squaredLength`. [main.at](examples/point-demo/src/main.at#L41-L44)
+> **Conditional expressions.** Each `if … else` selects a coordinate’s absolute value. The lambda returns their sum, so it fits the same `Metric` type as `squaredLength`. [main.at](examples/point-demo/src/main.at#L42-L45)
 >
 > ```julia
 > manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
@@ -301,14 +302,14 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Arrays, pointers, and loops</summary>
 
-> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L18-L19)
+> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L19-L20)
 >
 > ```julia
 > struct Route:
 >     legs: geo.Point@[2][2]
 > ```
 
-> **Addresses and indexing.** `&` takes each point’s address. `route.legs[1]` selects the homeward row, and indexing that row selects its departure or arrival. [main.at](examples/point-demo/src/main.at#L46-L48)
+> **Addresses and indexing.** `&` takes each point’s address. `route.legs[1]` selects the homeward row, and indexing that row selects its departure or arrival. [main.at](examples/point-demo/src/main.at#L47-L49)
 >
 > ```julia
 > route := Route{[[&origin, &start], [&start, &origin]]}
@@ -316,7 +317,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > blocksToOrigin := measure(homeward[0], homeward[1], manhattan)
 > ```
 
-> **Walking an array by pointer.** `samples` has a fixed length computed from the checkpoint ordinals. In `~I64~@`, the first `~` allows writes to a sample and the second lets the pointer move. `sample += 1` advances one element, `sample@ =` fills it, and `first` keeps a read-only address at the start. [main.at](examples/point-demo/src/main.at#L56-L66)
+> **Walking an array by pointer.** `samples` has a fixed length computed from the checkpoint ordinals. In `~I64~@`, the first `~` allows writes to a sample and the second lets the pointer move. `sample += 1` advances one element, `sample@ =` fills it, and `first` keeps a read-only address at the start. [main.at](examples/point-demo/src/main.at#L57-L67)
 >
 > ```julia
 > stepCount := LastTurn - Departure
@@ -342,7 +343,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > shift := (axis: ~I64@, amount: I64): Void => @axis += amount
 > ```
 
-> **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L106-L110)
+> **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L107-L111)
 >
 > ```julia
 > for step: ~geo.Offset@ in steps:
@@ -397,7 +398,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Enums, variants, and matching</summary>
 
-> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `$LastTurn` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L8-L16)
+> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `$LastTurn` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L9-L17)
 >
 > ```julia
 > enum Checkpoint:
@@ -411,7 +412,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     TraceMismatch
 > ```
 
-> **Iterating over values.** An enum visits its entries in declaration order. `for _, distance` skips the key and packs the three distances into `255265`. Use `for k, distance` for both or `for k` for just the ordinal. [main.at](examples/point-demo/src/main.at#L77-L78)
+> **Iterating over values.** An enum visits its entries in declaration order. `for _, distance` skips the key and packs the three distances into `255265`. Use `for k, distance` for both or `for k` for just the ordinal. [main.at](examples/point-demo/src/main.at#L78-L79)
 >
 > ```julia
 > expectedCode: ~I64 := 0
@@ -428,7 +429,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > type EncodeResult = I64 | EncodeError
 > ```
 
-> **Testing a variant.** Subtracting pointers counts elements. `Samples` pairs the first address with the count, and `..view` passes both to `encode`. The `is I64` check makes the packed integer available on the matching branch. [main.at](examples/point-demo/src/main.at#L73-L76)
+> **Testing a variant.** Subtracting pointers counts elements. `Samples` pairs the first address with the count, and `..view` passes both to `encode`. The `is I64` check makes the packed integer available on the matching branch. [main.at](examples/point-demo/src/main.at#L74-L77)
 >
 > ```julia
 > view := trace.Samples{first, U32(sample - first + 1)}
@@ -437,7 +438,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > replay := trace.replay(code, U32(sampleCount))
 > ```
 
-> **Matching by type.** The hex and octal literals test both ends of `U8`. The `I64` arm binds the packed value to a typed lambda parameter. The `EncodeError` arm covers the other alternative. [main.at](examples/point-demo/src/main.at#L115-L120)
+> **Matching by type.** The hex and octal literals test both ends of `U8`. The `I64` arm binds the packed value to a typed lambda parameter. The `EncodeError` arm covers the other alternative. [main.at](examples/point-demo/src/main.at#L116-L121)
 >
 > ```julia
 > byteLimits: U8[] := [0x00, 0o377]
@@ -458,7 +459,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         *: code[0] /= 100
 > ```
 
-> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L123-L130)
+> **Exhaustive ordinal matches.** `k` belongs to `Failure`, so listing its two keys covers every case. The loop keeps the first failing ordinal. [main.at](examples/point-demo/src/main.at#L124-L131)
 >
 > ```julia
 > firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
@@ -497,7 +498,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     sampleAt(view, I64(view.count) - 1) ?: SampleFailure: UnreadableTrace({count = view.count})
 > ```
 
-> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `UnreadableTrace` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L79-L80)
+> **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `UnreadableTrace` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L80-L81)
 >
 > ```julia
 > readLast: trace.SampleReader := trace.last
@@ -513,7 +514,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     cursor@@
 > ```
 
-> **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L90-L91)
+> **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L91-L92)
 >
 > ```julia
 > prior := trace.previous(&reverse, newest) !: trace.MissingSample: -1
@@ -550,7 +551,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     @line.capacity = I64(next)
 > ```
 
-> **Byte-sized flags.** `0b01` sets the low bit. Shifting the `U8` left by one gives the reverse check its own bit, so one byte can record both results. [main.at](examples/point-demo/src/main.at#L81-L83)
+> **Byte-sized flags.** `0b01` sets the low bit. Shifting the `U8` left by one gives the reverse check its own bit, so one byte can record both results. [main.at](examples/point-demo/src/main.at#L82-L84)
 >
 > ```julia
 > forwardOK := U8(0b01)
@@ -558,7 +559,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > verified: ~U8 := forwardOK
 > ```
 
-> **Text and bytes.** The string initializes a writable, NUL-terminated byte array. `b"0"` supplies the ASCII digit zero. Iterating over checkpoint keys and values lets the demo check each sample and write its two decimal digits into the buffer. [main.at](examples/point-demo/src/main.at#L95-L99)
+> **Text and bytes.** The string initializes a writable, NUL-terminated byte array. `b"0"` supplies the ASCII digit zero. Iterating over checkpoint keys and values lets the demo check each sample and write its two decimal digits into the buffer. [main.at](examples/point-demo/src/main.at#L96-L100)
 >
 > ```julia
 > readings: ~U8[] := "00/00/00"
@@ -568,7 +569,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     readings[3 * k + 1] = U8(b"0" + samples[k] % 10)
 > ```
 
-> **Numeric conversions and C calls.** `CInt(...)` converts coordinates to the type that libc’s `abs` expects. `math.hypot` takes two doubles. The imported `Float` scale, `geo.milesPerBlock`, is initialized once before `main.at` runs. [main.at](examples/point-demo/src/main.at#L49-L53)
+> **Numeric conversions and C calls.** `CInt(...)` converts coordinates to the type that libc’s `abs` expects. `math.hypot` takes two doubles. The imported `Float` scale, `geo.milesPerBlock`, is initialized once before `main.at` runs. [main.at](examples/point-demo/src/main.at#L50-L54)
 >
 > ```julia
 > expectedBlocks := stdlib.abs(CInt(start.x)) + stdlib.abs(CInt(start.y))
@@ -578,7 +579,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 > ```
 
-> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L21-L27)
+> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L22-L28)
 >
 > ```julia
 > compareReadings := (left: Void@, right: Void@): CInt =>
@@ -588,7 +589,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     else: 1 if a > b
 > ```
 
-> **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L101-L102)
+> **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L102-L103)
 >
 > ```julia
 > stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
@@ -606,7 +607,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     false
 > ```
 
-> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L137-L143)
+> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L138-L144)
 >
 > ```julia
 > allPassed := (checks: Structure): Bool =>
@@ -616,7 +617,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     true
 > ```
 
-> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L132-L149)
+> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L133-L150)
 >
 > ```julia
 > reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
@@ -660,7 +661,7 @@ The array check applies when the compiler can work out the index. Runtime indice
 `stdio.putchar` reports failure with C’s `EOF` sentinel. Check it once in an At wrapper and every caller gets a checked exception carrying the byte that failed. The Rust-style `?` shows exactly where that failure can escape.
 
 ```julia
-import stdio
+import @stdio
 
 struct WriteFailed: byte: U8
 

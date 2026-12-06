@@ -14,7 +14,7 @@ with TemporaryDirectory() as temp:
     # Drive the demo's line reader to EOF, reusing one buffer for every line.
     source = root / "main.at"
     source.write_text(dedent(r"""
-        import cstdio
+        import @cstdio
         import lines
         file := cstdio.fopen("input", "rb")
         if file == 0: 1

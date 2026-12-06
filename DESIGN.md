@@ -854,15 +854,15 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
+A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import .point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
 Each import names one module. A dotted path descends into submodules. The last component becomes the local namespace unless `as` gives it another name. A colon introduces selected public names. Each name can have its own alias. To use both a namespace alias and selected names, write two imports.
 
 ```text
-import math as m
-import math: sin, cos as cosine
+import @math as m
+import @math: sin, cos as cosine
 ```
 
 A longer selection can continue on indented lines. Separate the names with commas. The last comma is optional.
@@ -874,13 +874,13 @@ import geometry:
     translate,
 ```
 
-The standalone compiler searches its bundled system library first, then the importing file's directory, then each user-supplied `-I DIR` in command-line order. A relative `-I` directory is resolved from the working directory. Generated runtime bindings will share the system library root.
+An `@` prefix selects a compiler alias in the importing package. A dependency alias names that package's root index or a public submodule. A package's own `--as NAME` also supplies an alias. The bundled library supplies aliases such as `@stdio` unless the compiler receives `--exclude-c-runtime`. The prefix appears only in imports. For example, `import @flecs` makes `flecs` the local name.
 
-A package declared with an internal alias resolves its own modules from its source root after that alias. This applies in every source file, including directory indexes. Its bare import roots are the bundled library and its declared dependency names. The alias is explicit at each use and does not implicitly initialize the package index. Packages without an internal alias retain the sibling and `-I` search described above.
+A bare import starts at the current source root. Standalone builds use the entry directory and can add fallback roots with `-I` in command-line order. A leading dot starts in the importing file’s directory. Each additional dot ascends one parent directory. Ascending above the source root is a compile error. A relative import searches only its designated directory.
 
 Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
-The first root with a matching module owns the import. For example, `import stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
+The first root with a matching module owns the import. For example, `import @stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
 
 For example, from the directory containing foo:
 
@@ -912,9 +912,9 @@ dependencies:
 
 Each dependency path identifies a directory containing its own manifest. Relative paths start at the declaring manifest, including when a library declares its own dependencies. Multiple paths to the same package directory share one instance.
 
-The dependency key supplies its namespace unless `as` gives an alias. The dependency's source-root `index.at`, when present, is implicitly imported throughout the consuming package. A package can re-export a dependency by explicitly importing it in its own `index.at`. Direct imports such as `import g.widgets` can load a dependency submodule even without a source-root index.
+The dependency key supplies the compiler alias unless `as` gives another name. A source file imports that dependency with `import @name`. An index can re-export a dependency by importing it. A direct import such as `import @g.widgets` can load a dependency submodule even without a source-root index.
 
-An alias must be an At identifier and must be unique within its manifest. A conflicting local or system module requires a different alias. Private names, including enum members, belong to their declaring package.
+An alias must be an At identifier and unique among the aliases visible to its owner. Local files may share an alias’s name. Private names, including enum members, belong to their declaring package.
 
 An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
 

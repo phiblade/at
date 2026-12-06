@@ -11,7 +11,7 @@ with TemporaryDirectory() as directory:
     root = Path(directory)
     entry = root / 'main.at'
     entry.write_text(dedent("""
-        import stdio
+        import @stdio
         struct Pair: a: ~I64; b: ~I64
         struct Fault: code: I64
         width := (T: Type) => sizeof(T)

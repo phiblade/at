@@ -501,6 +501,27 @@ static bool next_import_line(Lexer *scan, size_t indent, bool *grouped)
     return true;
 }
 
+enum { ALIAS_IMPORT, ROOT_IMPORT, RELATIVE_IMPORT };
+
+static int import_group(int first)
+{
+    if (first == '@') return ALIAS_IMPORT;
+    if (first == '.' || first == TOK_SPREAD) return RELATIVE_IMPORT;
+    return ROOT_IMPORT;
+}
+
+/* A blank line between imports belongs to the formatter. A standalone
+   comment is a boundary and stays with the following declaration. */
+static Token next_import_candidate(Lexer *scan)
+{
+    Token t;
+    do {
+        t = next_token(scan);
+        if (memchr(t.line_start, '#', t.text - t.line_start)) break;
+    } while (t.kind == TOK_NEWLINE);
+    return t;
+}
+
 static bool format_layout(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     const char *first_eol = strpbrk(source, "\r\n");
@@ -510,6 +531,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
     Lexer lexer = {source, source, 1};
     size_t parent = SIZE_MAX;
     bool keep = false, table = false, throws_list = false;
+    int last_group = -1;
     for (;;) {
         const char *gap = lexer.cursor;
         Token t = next_token(&lexer);
@@ -530,8 +552,21 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                     next_import_line(&lexer, l.indent, &keep)) continue;
             }
             if (parent == SIZE_MAX) {
+                int group = l.count >= 2 && l.parts[0].token.kind == TOK_IMPORT
+                    ? import_group(l.parts[1].token.kind) : -1;
+                if (!l.count && !keep && last_group >= 0 && t.kind == TOK_NEWLINE) {
+                    Lexer look = lexer;
+                    Token next = next_import_candidate(&look);
+                    if (next.kind == TOK_IMPORT) {
+                        lexer = (Lexer){next.line_start, next.line_start, next.line};
+                        l.start = lexer.cursor;
+                        continue;
+                    }
+                }
+                if (group >= 0 && last_group >= 0 && group != last_group) fputs(eol, out);
                 statement(&l, t.text, keep, table);
                 if (t.kind == TOK_NEWLINE || l.start != t.text) fputs(eol, out);
+                last_group = group;
                 l.count = 0;
                 l.start = lexer.cursor;
                 keep = table = throws_list = false;
@@ -591,7 +626,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
 /* Move whole entries while leaving their delimiters and whitespace in place. */
 typedef struct {
     const char *start, *end, *key, *key_end;
-    bool panic;
+    int group;
 } SortItem;
 
 typedef struct {
@@ -615,7 +650,7 @@ static bool append_item(SortList *list, SortItem item)
 static int compare_items(const void *left, const void *right)
 {
     const SortItem *a = left, *b = right;
-    if (a->panic != b->panic) return a->panic ? -1 : 1;
+    if (a->group != b->group) return a->group - b->group;
     const char *x = a->key, *y = b->key;
     int case_order = 0;
     for (;;) {
@@ -698,7 +733,7 @@ static bool order_throws(Lexer scan, const char *source, char **formatted)
             end = scan.cursor;
             t = next_token(&scan);
         }
-        if (!append_item(&list, (SortItem){start, end, start, key_end, panic})) {
+        if (!append_item(&list, (SortItem){start, end, start, key_end, !panic})) {
             ok = false;
             goto done;
         }
@@ -717,7 +752,11 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
     bool ok = true;
     for (;;) {
         Token first = next_token(&scan);
-        if (first.kind != TOK_NAME) break;
+        int group = import_group(first.kind);
+        Token name = first;
+        if (group == ALIAS_IMPORT) name = next_token(&scan);
+        while (group == RELATIVE_IMPORT && (name.kind == '.' || name.kind == TOK_SPREAD)) name = next_token(&scan);
+        if (name.kind != TOK_NAME) break;
         const char *path_end = scan.cursor;
         Token t = next_token(&scan);
         while (t.kind == '.') {
@@ -743,7 +782,7 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
                     end = scan.cursor;
                     t = next_token(&scan);
                 }
-                SortItem item = {member.text, end, member.text, member.text + member.length, false};
+                SortItem item = {member.text, end, member.text, member.text + member.length, 0};
                 if (!append_item(&names, item)) { ok = false; goto finish; }
                 if (t.kind != ',') break;
                 t = next_token(&scan);
@@ -751,13 +790,13 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
             } while (t.kind == TOK_NAME);
         }
         if (t.kind != TOK_NEWLINE && t.kind != TOK_END) break;
-        SortItem module = {keyword.line_start, t.text, first.text, path_end, false};
+        SortItem module = {keyword.line_start, t.text, name.text, path_end, group};
         if (!grouped && !memchr(module.start, '#', module.end - module.start))
             ok = sort_items(&names, source, formatted);
         if (!ok || !append_item(&modules, module)) { ok = false; break; }
         *lexer = scan;
         if (pinned || t.kind == TOK_END) break;
-        keyword = next_token(&scan);
+        keyword = next_import_candidate(&scan);
         if (keyword.kind != TOK_IMPORT || (size_t)(keyword.text - keyword.line_start) != indent) break;
     }
 finish:

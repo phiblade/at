@@ -1,6 +1,7 @@
-import stdio
+import @stdio
+import @text
+
 import lines
-import text
 
 enum EncodeError:
 	InvalidInput

@@ -1,4 +1,4 @@
-import flecs
+import @flecs
 
 struct Position:
     x: ~CFloat

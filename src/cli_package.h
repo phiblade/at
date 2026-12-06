@@ -19,7 +19,7 @@ typedef struct {
     size_t edge_count;
 } PackageArgs;
 
-bool resolve_packages(PackageArgs *args);
+bool resolve_packages(PackageArgs *args, bool exclude_c_runtime);
 void free_packages(PackageArgs *args);
 
 #endif

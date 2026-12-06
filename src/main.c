@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
+static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
                             "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       at --help\n";
 
@@ -14,12 +14,13 @@ int main(int argc, char **argv)
         fputs(usage, stdout);
         fputs("\nDefaults: read ./main.at and write ./main.\n"
               "--debug builds with -O0 -g (default). --release builds with -O2 -g0.\n"
-              "-I DIR adds an At import directory after the bundled library and the importing file's directory. Repeat in search order.\n"
+              "-I DIR adds a standalone import root after the entry directory. Repeat in search order.\n"
+              "--exclude-c-runtime disables the bundled import aliases (such as @stdio).\n"
               "--exception-slots N sets the static exception pool capacity (default 1024).\n"
               "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
               "--package ID DIR declares a package source directory. The first package owns the entry file.\n"
-              "  Add --as NAME to qualify all same-package imports, including siblings.\n"
-              "--dep OWNER NAME TARGET imports TARGET as NAME within OWNER. IDs refer to --package entries.\n"
+              "  Add --as NAME for an explicit @NAME alias of the package.\n"
+              "--dep OWNER NAME TARGET makes TARGET available as @NAME within OWNER. IDs refer to --package entries.\n"
               "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
@@ -88,7 +89,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
         goto done;
     }
-    if (!resolve_packages(&graph)) goto done;
+    if (!resolve_packages(&graph, options.exclude_c_runtime)) goto done;
     if (build_program(input, output ? output : "main", options, native, import_dirs,
                       graph.count ? &graph.packages[0].package : NULL))
         status = EXIT_SUCCESS;

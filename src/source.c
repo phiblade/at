@@ -16,13 +16,13 @@ const CHeaderBinding c_bindings[C_HEADER_COUNT] = {
 
 static CHeader binding_header(const char *path, const char *base)
 {
-    /* Unprefixed aliases live directly in the bundled library. A project's
-       own geometry/math.at remains an ordinary At module. */
+    /* Only the bundled aliases carry an implicit native header. */
     size_t dir = (size_t)(base - path);
     bool bundled = dir == strlen(AT_LIBRARY_DIR "/") && memcmp(path, AT_LIBRARY_DIR "/", dir) == 0;
+    if (!bundled) return C_NONE;
     for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i) {
         const char *module = c_bindings[i].module;
-        if (strcmp(base, module) == 0 || (bundled && strcmp(base, module + 1) == 0)) return i;
+        if (strcmp(base, module) == 0 || strcmp(base, module + 1) == 0) return i;
     }
     return C_NONE;
 }
@@ -49,7 +49,7 @@ static bool stat_directory(char *path, struct stat *info) {
     return ok;
 }
 
-SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package) {
+SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package, const char *source_root) {
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     CHeader header = binding_header(path, base);
@@ -73,7 +73,8 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
        An alias of the entry file is always the entry, regardless of directory. */
     for (SourceFile *seen = program->files; seen; seen = seen->next) {
         if (same_input(seen, &info) && (seen == program->files ||
-            (seen->package == package && seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
+            (seen->package == package && strcmp(seen->source_root, source_root) == 0 &&
+             seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
              seen->c_header == header && seen->barrel == barrel))) {
             file = seen;
             goto done;
@@ -101,6 +102,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
         goto done;
     }
     file->package = package;
+    file->source_root = source_root;
     file->path = path;
     file->text = text;
     file->c_header = header;
@@ -130,6 +132,7 @@ void free_sources(Program *program) {
     SourceFile *file = program->files;
     while (file) {
         SourceFile *next = file->next;
+        free(file->absolute_directory);
         free(file->text);
         free(file->path);
         free(file);

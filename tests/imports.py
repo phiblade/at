@@ -55,11 +55,11 @@ with TemporaryDirectory() as temp:
     entry.write_text("left.run() + right.run() + helper()\n"
                      "import lib.left\nimport lib.right\n"
                      "helper := () => 1\n")
-    (lib / "left.at").write_text("import shared as s\nrun := () => s.ten() + helper()\n"
+    (lib / "left.at").write_text("import .shared as s\nrun := () => s.ten() + helper()\n"
                                  "helper := () => 1\n")
-    (lib / "right.at").write_text("import shared\nrun := () => shared.ten() + helper()\n"
+    (lib / "right.at").write_text("import .shared\nrun := () => shared.ten() + helper()\n"
                                   "helper := () => 20\n")
-    (lib / "shared.at").write_text("import left\nten := () => 10\n"
+    (lib / "shared.at").write_text("import .left\nten := () => 10\n"
                                    "unused := () => left.helper()\n")
     build()
     assert subprocess.run([native]).returncode == 42
@@ -68,7 +68,7 @@ with TemporaryDirectory() as temp:
     for directory, value in (("a", 40), ("b", 2)):
         (src / directory).mkdir()
         (src / directory / "value.at").write_text(f"get := () => {value}\n")
-    (src / "a" / "reader.at").write_text("import value\nread := () => value.get()\n")
+    (src / "a" / "reader.at").write_text("import .value\nread := () => value.get()\n")
     os.link(src / "a" / "reader.at", src / "b" / "reader.at")
     entry.write_text("import a.reader as a\nimport b.reader as b\na.read() + b.read()\n")
     build()
@@ -141,9 +141,9 @@ with TemporaryDirectory() as temp:
     tools = src / "tools"
     tools.mkdir()
     index = tools / "index.at"
-    index.write_text("import shape as shapes\nimport shape: Point as P\nimport ops: answer as solve\n")
+    index.write_text("import .shape as shapes\nimport .shape: Point as P\nimport .ops: answer as solve\n")
     (tools / "shape.at").write_text("struct Point: x: I64\ntype Byte = U8\n")
-    (tools / "ops.at").write_text("import shape: Point\nanswer := (p: Point) => helper(p.x)\n"
+    (tools / "ops.at").write_text("import .shape: Point\nanswer := (p: Point) => helper(p.x)\n"
                                   "helper := (x: I64) => x + 1\n")
     entry.write_text("import tools as t\nimport tools: solve as answer\nimport tools.shapes: Byte as Byte\n"
                      "inspect := (p: t.shapes.Point | Bool) =>\n"
@@ -177,15 +177,15 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([native]).returncode == 42
     (src / "tools.at").unlink()
     entry.write_text("import tools\n42\n")
-    index.write_text("import index: y as x, x as y\n")
+    index.write_text("import .index: y as x, x as y\n")
     build(error="cyclic import alias")
-    index.write_text("import shape: absent as oops\n")
-    build(error="src/tools/index.at:1:15: error: unknown name in import")
-    index.write_text("import ops: answer as solve\n")
+    index.write_text("import .shape: absent as oops\n")
+    build(error="src/tools/index.at:1:16: error: unknown name in import")
+    index.write_text("import .ops: answer as solve\n")
     build("-o", "src/tools/index.at", error="output would overwrite input")
 
     # Selecting a bundled declaration still uses the C header of its defining file.
-    entry.write_text("import cstdlib: abs as absolute\nabsolute(-42)\n")
+    entry.write_text("import @cstdlib: abs as absolute\nabsolute(-42)\n")
     build()
     assert subprocess.run([native]).returncode == 42
 
@@ -194,20 +194,20 @@ with TemporaryDirectory() as temp:
     (src / "cstdio").mkdir()
     (src / "cstdio" / "fopen.at").write_text("decoy := () => 1\n")
     (src / "cstdio" / "projectOnly.at").write_text("decoy := () => 1\n")
-    entry.write_text('import cstdio as io\nimport cstdio: fopen as openFile\n'
+    entry.write_text('import @cstdio as io\nimport @cstdio: fopen as openFile\n'
                      'stream := openFile("src/main.at", "r")\n'
                      '42 if stream != 0 and io.fclose(stream) == 0\n')
     build()
     assert subprocess.run([native], cwd=root).returncode == 42
-    entry.write_text("import cstdio: projectOnly\n")
+    entry.write_text("import @cstdio: projectOnly\n")
     assert "/lib/cstdio.at" in build(error="unknown name in import")
 
     # The short and prefixed names share declarations, even across a re-export.
     (src / "streams").mkdir()
-    (src / "streams/index.at").write_text("import cstdio: FILE as Stream\nimport stdio: tmpfile as openFile\n")
+    (src / "streams/index.at").write_text("import @cstdio: FILE as Stream\nimport @stdio: tmpfile as openFile\n")
     (src / "stdio").mkdir()
     (src / "stdio/fclose.at").write_text("decoy := () => 1\n")
-    entry.write_text("import stdio: fclose\nimport streams\nimport stdlib\nimport string\nimport ctype\nimport errno\nimport math as m\n"
+    entry.write_text("import @stdio: fclose\nimport streams\nimport @stdlib\nimport @string\nimport @ctype\nimport @errno\nimport @math as m\n"
                      "handle: ~streams.Stream@ := streams.openFile()\n"
                      "ok := handle != 0 and fclose(handle) == 0 and errno.ERANGE != 0\n"
                      'wordOK := string.strlen("abc") == 3 and ctype.isalpha(b"A") != 0\n'
@@ -228,7 +228,7 @@ with TemporaryDirectory() as temp:
     second = root / "second"
     for directory in (first, second):
         (directory / "kit").mkdir(parents=True)
-    (first / "kit" / "index.at").write_text("import helper: answer\n")
+    (first / "kit" / "index.at").write_text("import .helper: answer\n")
     (first / "kit" / "helper.at").write_text("answer := () => 42\n")
     (second / "kit" / "answer.at").write_text("answer := () => 99\n")
     entry.write_text("import kit: answer as get\nget()\n")
@@ -250,10 +250,10 @@ with TemporaryDirectory() as temp:
     pkg = src / "startup"
     pkg.mkdir()
     (pkg / "shared.at").write_text("entry: ~I64 := 0\n")
-    (pkg / "left.at").write_text("import shared\nseed := () => 40\n"
+    (pkg / "left.at").write_text("import .shared\nseed := () => 40\n"
                                  "register := (): Void => shared.entry = seed() + 2\n")
-    (pkg / "right.at").write_text("import shared\nlookup := () => shared.entry\n")
-    (pkg / "index.at").write_text("import left: register, seed\nbase := seed()\n")
+    (pkg / "right.at").write_text("import .shared\nlookup := () => shared.entry\n")
+    (pkg / "index.at").write_text("import .left: register, seed\nbase := seed()\n")
     for imports in (["startup", "startup.right"], ["startup.right", "startup"]):
         entry.write_text("".join(f"import {mod}\n" for mod in imports) +
                          "first := right.lookup()\nstartup.register()\n"
@@ -264,8 +264,8 @@ with TemporaryDirectory() as temp:
         assert subprocess.run([rebuilt]).returncode == 42
 
     # Both files in an import cycle can own data. Only a value cycle is an error.
-    (pkg / "shared.at").write_text("import left\nvalue := 40\ninitial := () => value\n")
-    (pkg / "left.at").write_text("import shared\ncount: ~I64 := shared.initial()\n"
+    (pkg / "shared.at").write_text("import .left\nvalue := 40\ninitial := () => value\n")
+    (pkg / "left.at").write_text("import .shared\ncount: ~I64 := shared.initial()\n"
                                  "values: ~I64[] := [count, 1]\np := &count\n"
                                  "seed := () => 40\naddress := (): ~I64@ => values\n"
                                  "increment := (n: I64): Void => count += n\n")
@@ -274,7 +274,7 @@ with TemporaryDirectory() as temp:
                      "42 if l.p@ == 42 and l.address()[0] == 40\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "shared.at").write_text("import left\nvalue: I64 := left.count\ninitial := () => value\n")
+    (pkg / "shared.at").write_text("import .left\nvalue: I64 := left.count\ninitial := () => value\n")
     build(error="cyclic module initializer")
 
     entry.write_text("import startup.left as state\nstate.value\n")
@@ -289,9 +289,9 @@ with TemporaryDirectory() as temp:
         assert subprocess.run([native]).returncode == 42
     entry.write_text("import startup.left as state\n0\n")
     for module in [
-        "import cstdio: putchar\nvalue := putchar(65)\n",
-        "import cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); 42\n",
-        "import cstdio: putchar\nignore := (n: CInt) => 42\nvalue := ignore(putchar(65))\n",
+        "import @cstdio: putchar\nvalue := putchar(65)\n",
+        "import @cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); 42\n",
+        "import @cstdio: putchar\nignore := (n: CInt) => 42\nvalue := ignore(putchar(65))\n",
         "counter: ~I64 := 0\nbump := (): I64 => counter += 1; counter\nvalue := bump()\n",
         "value := alloc(I64)\n",
     ]:
@@ -301,7 +301,7 @@ with TemporaryDirectory() as temp:
     build(error="cyclic module initializer")
 
     (pkg / "left.at").write_text(
-        "import cstdio: putchar\nvalue := 42 if true else I64(putchar(65))\n")
+        "import @cstdio: putchar\nvalue := 42 if true else I64(putchar(65))\n")
     entry.write_text("import startup.left as state\nstate.value\n")
     build()
     result = subprocess.run([native], capture_output=True)

@@ -44,7 +44,7 @@ def expression(rng, depth):
 
 def expressions(at, root, rng):
     declarations = [
-        "import stdio",
+        "import @stdio",
         "mark := (trace: ~I64@, v: I64): I64 =>",
         "    trace @= (@trace * 19 + 1 + (v & 7)) % 65521",
         "    v",
@@ -127,7 +127,7 @@ def unsigned_constants(at, root):
     masks = [(0, "U64(0)"), (maximum, "!U64(0)")]
     masks.extend((1 << bit, f"U64(1) << {bit}") for bit in range(64))
     ops = ["==", "!=", "<", ">", "<=", ">="]
-    checks = ["import flags", "import stdio", "verify := (): I64 =>"]
+    checks = ["import flags", "import @stdio", "verify := (): I64 =>"]
     flags = ["truth := (x: U64): I64 => 41 if x else 1",
              "classify := (x: U64): I64 =>", "    match x:",
              "        0: 2", f"        {high}: 3", f"        {maximum}: 4", "        _: 5",
@@ -168,12 +168,12 @@ def modules(at, root, rng, size):
     for i in range(size):
         offset = rng.randint(1, 100)
         parents = [] if i == 0 else sorted({i - 1, rng.randrange(i)})
-        names = [f"import game.node{j} as p{j}" for j in parents]
+        names = [f"import node{j} as p{j}" for j in parents]
         total = " + ".join([str(offset), *(f"p{j}.value" for j in parents)])
         (app / f"node{i}.at").write_text("\n".join([*names, f"value := ({total}) % 251", ""]))
         values.append((offset + sum(values[j] for j in parents)) % 251)
-        imports.append(f"import game.node{i} as n{i}")
-    imports.extend(["import scores as external", "import game.scores as local"])
+        imports.append(f"import node{i} as n{i}")
+    imports.extend(["import @scores as external", "import scores as local"])
     # Check each node independently so swapping values cannot cancel out.
     body = ["verify := (): I64 =>",
             *(f"    if n{i}.value != {value}: return 1" for i, value in enumerate(values)),

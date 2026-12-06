@@ -160,7 +160,7 @@
     "imports": {
       "patterns": [
         {
-          "begin": "(?:^([ \\t]*))?\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
+          "begin": "(?:^([ \\t]*))?\\b(import)[ \\t]+((?:@|\\.+)?[a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
           "beginCaptures": {
             "2": { "name": "keyword.control.import.at" },
             "3": { "name": "entity.name.namespace.at" },
@@ -174,7 +174,7 @@
           ]
         },
         {
-          "match": "\\b(import)[ \\t]+([a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)(?:[ \\t]+(as)[ \\t]+([a-zA-Z_]\\w*))?",
+          "match": "\\b(import)[ \\t]+((?:@|\\.+)?[a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)(?:[ \\t]+(as)[ \\t]+([a-zA-Z_]\\w*))?",
           "captures": {
             "1": { "name": "keyword.control.import.at" },
             "2": { "name": "entity.name.namespace.at" },

@@ -430,7 +430,7 @@ typedef struct Import {
     NamePart *pending; /* Module path through public namespace aliases. */
     Token selection; /* Optional public name after the colon. */
     struct Import *parent; /* While resolving a chain of re-exports. */
-    bool used, implicit;
+    bool used;
     struct Import *next;
 } Import;
 
@@ -441,6 +441,8 @@ typedef struct {
 extern const CHeaderBinding c_bindings[C_HEADER_COUNT];
 
 struct SourceFile {
+    const char *source_root;
+    char *absolute_directory; /* Cached for imports that ascend directories. */
     const struct AtPackage *package;
     char *path;
     char *text;
@@ -511,7 +513,7 @@ int float_integer_magnitude(double value, uint64_t *magnitude);
 bool known_wide_integer(const Expr *expr, uint64_t *value);
 bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
-SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package);
+SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package, const char *source_root);
 SourceFile *find_input(const Program *program, const struct stat *info);
 void free_sources(Program *program);
 

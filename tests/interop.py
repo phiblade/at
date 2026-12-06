@@ -89,7 +89,7 @@ with TemporaryDirectory() as tmp:
             os.environ['CPATH'] = old_include
 
     build("""
-        import cstdlib
+        import @cstdlib
         type Unary = (Int): Int
         absolute: Unary := cstdlib.abs
         absolute(-42)
@@ -100,7 +100,7 @@ with TemporaryDirectory() as tmp:
     run()
 
     build("""
-        import cstdio as io
+        import @cstdio as io
         first := io.getchar()
         echo := io.putchar
         echo(first)
@@ -111,9 +111,9 @@ with TemporaryDirectory() as tmp:
     run(stdin=b'\xff', stdout=b'\xff!')
 
     (root / 'streams').mkdir()
-    (root / 'streams/index.at').write_text('import cstdio: stdin as input\n')
+    (root / 'streams/index.at').write_text('import @cstdio: stdin as input\n')
     build(r"""
-        import cstdio as io
+        import @cstdio as io
         import streams: input as source
         errors := (): ~io.FILE@ => io.stderr
         out: ~io.FILE@ := io.stdout
@@ -133,18 +133,18 @@ with TemporaryDirectory() as tmp:
     run(stdin=b'\xff', stderr=b'\xffdiagnostic\n')
 
     build("""
-        import cstdlib
+        import @cstdlib
         pick := (v: CInt | I64): I64 => v if v is CInt else 0
         flag: Bool | CInt := 2
         42 if pick(cstdlib.abs(-42)) == 42 and pick(42) == 0 and flag is CInt
     """)
     run()
-    build("import cstdlib\nn: I64 := 42\ncstdlib.abs(n)", error="expected type 'CInt'")
+    build("import @cstdlib\nn: I64 := 42\ncstdlib.abs(n)", error="expected type 'CInt'")
 
     # The host header supplies FILE. Exercise both the typed handle and C's
     # counted, untyped buffers, including NUL and a byte distinct from EOF.
     build(r"""
-        import cstdio as io
+        import @cstdio as io
         type Stream = io.FILE
         type Close = (~Stream@): CInt
 
@@ -185,7 +185,7 @@ with TemporaryDirectory() as tmp:
     run()
 
     build("""
-        import cstdio as io
+        import @cstdio as io
         matrix: U8[2][3] := [[1, 2, 3], [4, 5, 6]]
         stream := io.fopen("matrix.bin", "wb")
         if stream == 0: 1
@@ -198,7 +198,7 @@ with TemporaryDirectory() as tmp:
     assert (root / 'matrix.bin').read_bytes() == bytes(range(1, 7))
 
     build("""
-        import cstdio
+        import @cstdio
         erased := (p: Void@ | Bool) => p is Void@
         specific := (p: Void@ | I64@) => p is I64@
         stream := cstdio.tmpfile()
@@ -229,9 +229,9 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import bridge
-        import stdlib
-        import string
-        import stdio
+        import @stdlib
+        import @string
+        import @stdio
         type Seed = (CUInt): Void
         type Clear = (~stdio.FILE@): Void
         type Raw = ~Void@
@@ -283,7 +283,7 @@ with TemporaryDirectory() as tmp:
     subprocess.run([cc, '-std=c11', '-c', 'callbacks.c', '-o', 'callbacks.o'], cwd=root, check=True)
     build("""
         import bridge
-        import stdlib
+        import @stdlib
         type Seed = (CUInt): Void
         seedWith := (seed: Seed, n: CUInt): Void
         visit := (data: ~Void@, calls: ~CInt@): ~Void@
@@ -305,7 +305,7 @@ with TemporaryDirectory() as tmp:
         reject := (n: CUInt): Void throws E => throw E{n}
     """)
     build(seed_api + dedent("""
-        import stdio
+        import @stdio
         handled := (n: CUInt): Void =>
             reject(n) ?:
                 E: (e: E) => stdio.putchar(CInt(e.seed))
@@ -370,9 +370,9 @@ with TemporaryDirectory() as tmp:
     build('import bad\n0', '--cc-arg', '-I.', error='incompatible C binding for packet_size')
 
     for source, diagnostic in [
-        ('import stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
-        ('import stdlib\nvalue := () => stdlib.srand(3)\n42', 'does not produce a value'),
-        ('import stdlib\nseed := () => stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
+        ('import @stdlib\nn := stdlib.srand(3)\n42', 'does not produce a value'),
+        ('import @stdlib\nvalue := () => stdlib.srand(3)\n42', 'does not produce a value'),
+        ('import @stdlib\nseed := () => stdlib.srand\nx := seed()(7)\n42', 'does not produce a value'),
         ('bad := (x: Void) => 0', 'Void requires a pointer or a function result'),
         ('bad := (): Void | I64', 'Void requires a pointer or a function result'),
         ('import bridge\nbad := (p: Void@) => bridge.Bytes(p)', 'requires writable storage'),
@@ -383,7 +383,7 @@ with TemporaryDirectory() as tmp:
         ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
-        ('import bridge\nimport stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
+        ('import bridge\nimport @stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
         ('import bridge\nbad := (): ~U8@ => x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
         ('type Raw = Void@\nbad := (): Raw => data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
@@ -392,10 +392,10 @@ with TemporaryDirectory() as tmp:
 
     # Preserve embedded NULs and overlap when moving bytes in native storage.
     build(r"""
-        import cstring as s
-        import cctype as c
-        import cstdlib
-        import cstdio: EOF
+        import @cstring as s
+        import @cctype as c
+        import @cstdlib
+        import @cstdio: EOF
         bytes: ~U8[] := [65, 0, 66, 255, 0]
         s.memmove(&bytes[1], bytes, 4)
         copy: ~U8[] := [0, 0, 0, 0, 0]
@@ -412,9 +412,9 @@ with TemporaryDirectory() as tmp:
     run()
 
     build(r"""
-        import cstdio as io
-        import cstring as s
-        import cerrno
+        import @cstdio as io
+        import @cstring as s
+        import @cerrno
         initial := cerrno.errno
         missing := io.fopen("no-such-input", "rb")
         afterOpen := cerrno.errno
@@ -435,7 +435,7 @@ with TemporaryDirectory() as tmp:
 
     # An indirect import must link libm even for a runtime-selected call.
     (root / 'geometry').mkdir()
-    (root / 'geometry/index.at').write_text('import cmath: hypotf, modf\n'
+    (root / 'geometry/index.at').write_text('import @cmath: hypotf, modf\n'
                                             'length := (x: CFloat, y: CFloat) => hypotf(x, y)\n')
     build("""
         import geometry
@@ -450,25 +450,25 @@ with TemporaryDirectory() as tmp:
     run()
 
     for source, error in [
-        ('import cstring\ncstring.memset("literal", 0, 1)', 'requires writable storage'),
-        ('import cmath\nwhole: CDouble := 0.0\ncmath.modf(1.0, &whole)', 'requires writable storage'),
-        ('import cerrno\ncerrno.errno = 0\n42', 'assignment requires writable storage'),
+        ('import @cstring\ncstring.memset("literal", 0, 1)', 'requires writable storage'),
+        ('import @cmath\nwhole: CDouble := 0.0\ncmath.modf(1.0, &whole)', 'requires writable storage'),
+        ('import @cerrno\ncerrno.errno = 0\n42', 'assignment requires writable storage'),
         ('type Stream', 'requires a C header binding module'),
-        ('import cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
-        ('import cstdio: stdout as out\np := &out', 'address of a C header value'),
-        ('import cstdio\nbad := (s: cstdio.FILE) => 0', 'only be used through pointers'),
-        ('import cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
-        ('import cstdio\ntype F = (): cstdio.FILE', 'only be used through pointers'),
-        ('import cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
-        ('import cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
-        ('import cstdio\ns := cstdio.tmpfile(); s[0]', 'cannot dereference or index'),
-        ('import cstdio\ns := cstdio.tmpfile(); s - s', 'requires a known element size'),
-        ('import cstdio\ns: ~cstdio.FILE~@ := 0; s += 1; 0', 'requires a known element size'),
-        ('import cstdio\nn: ~I64 := 1; cstdio.fclose(&n)', "expected pointer of type '~FILE@'"),
-        ('import cstdio\nbad := (s: cstdio.FILE@) => cstdio.fgetc(s)', 'requires writable storage'),
-        ('import cstdio\nbad := (s: ~cstdio.FILE@) => cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
-        ('import cstdio\nbad := (s: ~cstdio.FILE@): CSize => a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
-        ('import cstdio\nbad := (p: ~Void@) => cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
+        ('import @cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
+        ('import @cstdio: stdout as out\np := &out', 'address of a C header value'),
+        ('import @cstdio\nbad := (s: cstdio.FILE) => 0', 'only be used through pointers'),
+        ('import @cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
+        ('import @cstdio\ntype F = (): cstdio.FILE', 'only be used through pointers'),
+        ('import @cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
+        ('import @cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
+        ('import @cstdio\ns := cstdio.tmpfile(); s[0]', 'cannot dereference or index'),
+        ('import @cstdio\ns := cstdio.tmpfile(); s - s', 'requires a known element size'),
+        ('import @cstdio\ns: ~cstdio.FILE~@ := 0; s += 1; 0', 'requires a known element size'),
+        ('import @cstdio\nn: ~I64 := 1; cstdio.fclose(&n)', "expected pointer of type '~FILE@'"),
+        ('import @cstdio\nbad := (s: cstdio.FILE@) => cstdio.fgetc(s)', 'requires writable storage'),
+        ('import @cstdio\nbad := (s: ~cstdio.FILE@) => cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
+        ('import @cstdio\nbad := (s: ~cstdio.FILE@): CSize => a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
+        ('import @cstdio\nbad := (p: ~Void@) => cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
         ('bad := (p: Void@) => @p', 'cannot dereference or index'),
     ]:
         build(source, error=error)
@@ -549,7 +549,7 @@ with TemporaryDirectory() as tmp:
     run()
     if int_bits < 64:
         limit = (1 << (int_bits - 1)) - 1
-        build(f"import cstdlib\nn := cstdlib.abs({limit})\n42 if n + 1 == {limit + 1}")
+        build(f"import @cstdlib\nn := cstdlib.abs({limit})\n42 if n + 1 == {limit + 1}")
         run()
         for kind in ('CInt', 'CInt | Bool'):
             build(f'n: {kind} := {limit + 1}\n42', error='literal outside target CInt range')
@@ -726,24 +726,24 @@ with TemporaryDirectory() as tmp:
 
     bindings = root / 'fixtures'
     bindings.mkdir()
-    (bindings / 'cstring.at').write_text('strlen := (s: ~CChar@): CSize\n')
+    (bindings / 'cstring.at').write_text('header "string.h"\nstrlen := (s: ~CChar@): CSize\n')
     build('import fixtures.cstring\n42', error='incompatible C binding for strlen')
     # Even unused opaque declarations must name real typedefs in the header.
-    (bindings / 'cstdio.at').write_text('type MissingNativeType\n')
+    (bindings / 'cstdio.at').write_text('header "stdio.h"\ntype MissingNativeType\n')
     err = build('import fixtures.cstdio\n42', error='MissingNativeType')
-    assert 'cstdio.at:1' in err, err
-    (bindings / 'cstdio.at').write_text('type FILE\nfopen := (path: U8@, mode: CChar@): ~FILE@\n')
+    assert 'cstdio.at:2' in err, err
+    (bindings / 'cstdio.at').write_text('header "stdio.h"\ntype FILE\nfopen := (path: U8@, mode: CChar@): ~FILE@\n')
     build('import fixtures.cstdio\n42', error='incompatible C binding for fopen')
-    (bindings / 'cstdio.at').write_text('stdout: CInt\n')
+    (bindings / 'cstdio.at').write_text('header "stdio.h"\nstdout: CInt\n')
     err = build('import fixtures.cstdio\n42', error='incompatible C binding for stdout')
-    assert 'cstdio.at:1' in err, err
+    assert 'cstdio.at:2' in err, err
 
     # Explicitly qualified binding files also get their native header checks.
-    (bindings / 'cstdlib.at').write_text('abs := (value: CInt): Bool\n')
+    (bindings / 'cstdlib.at').write_text('header "stdlib.h"\nabs := (value: CInt): Bool\n')
     err = build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
-    assert 'cstdlib.at:1' in err, err
+    assert 'cstdlib.at:2' in err, err
     if int_bits != 64:
-        (bindings / 'cstdlib.at').write_text('abs := (value: CInt): I64\n')
+        (bindings / 'cstdlib.at').write_text('header "stdlib.h"\nabs := (value: CInt): I64\n')
         build('import fixtures.cstdlib\ncstdlib.abs(-42)', error='incompatible C binding for abs')
-    (bindings / 'cstdlib.at').write_text('missingFromStdlib := (): CInt\n')
+    (bindings / 'cstdlib.at').write_text('header "stdlib.h"\nmissingFromStdlib := (): CInt\n')
     build('import fixtures.cstdlib\n42', error='missingFromStdlib')

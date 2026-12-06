@@ -1,9 +1,10 @@
+import @math
+import @stdlib
+import @text
+
 import geometry as geo
 import geometry: measure
 import trace
-import math
-import stdlib
-import text
 
 enum Checkpoint:
 	Departure = 25

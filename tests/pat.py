@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as directory:
                 if not line.startswith(b"#line ")]
 
     main = root / "main.at"
-    source = '''import stdio
+    source = '''import @stdio
 
 add:=(a:I64,b:I64)=>a+b
 value := add(
@@ -38,7 +38,7 @@ if value==3: stdio.puts("works, including #: ( )")
     assert "main.at" in run(pat, "--check", success=False)
     assert main.read_bytes() == source.replace('\n', '\r\n').encode()
     run(pat)
-    expected = '''import stdio
+    expected = '''import @stdio
 
 add := (a: I64, b: I64) => a + b
 value := add(4, -1)
@@ -80,6 +80,11 @@ if value == 3:
                   "import game as g\nimport game.Types as types") == (
         "import game as g\nimport game.Types: alpha as Z, Z as A\n"
         "import game.Types as types\nimport zoo as a  # native\n")
+    origins = ("import .zebra\nimport @math\n\nimport ..arena  # parent\n"
+               "import models\nimport @flecs: World, Entity\nimport game.actors")
+    assert layout(origins) == ("import @flecs: Entity, World\nimport @math\n\n"
+                               "import game.actors\nimport models\n\nimport ..arena  # parent\nimport .zebra\n")
+    run(pat, "--check", "main.at")
     # Mixed inline/indented selections and CRLF, with a missing final newline.
     main.write_bytes(b"import z: Z,\r\n    a as alias, b,\r\nimport a")
     run(pat, "main.at")
@@ -89,7 +94,7 @@ if value == 3:
     grouped = ("import y\nimport x\n\nimport w\nimport v\n"
                "# describes this particular module\nimport u\nimport t\nimport s\n"
                'label := "import z"\nimport r; print(label)\nimport q\nimport p\n')
-    assert layout(grouped) == ("import x\nimport y\n\nimport v\nimport w\n"
+    assert layout(grouped) == ("import v\nimport w\nimport x\nimport y\n"
                                "# describes this particular module\nimport u\nimport s\nimport t\n"
                                'label := "import z"\nimport r; print(label)\nimport p\nimport q\n')
     for separator in ("  # keep with Z\n", "\n\n"):
