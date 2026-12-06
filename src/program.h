@@ -30,6 +30,7 @@ typedef struct Type {
     struct Type *call_result; /* Non-null for a function pointer. */
     struct Member *parameters;
     struct FailureSpec *errors; /* Checked and panic entries of a callable type. */
+    Function *closure; /* Concrete literal whose captured values form this type. */
     size_t callable_id;
     size_t variant_id;
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
@@ -166,6 +167,12 @@ typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
                RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
+typedef struct Capture {
+    struct Expr *source;
+    size_t index;
+    struct Capture *next;
+} Capture;
+
 typedef struct Expr {
     ExprKind kind;
     Token token;
@@ -199,10 +206,14 @@ typedef struct Expr {
     union {
         int64_t value;
         uint64_t magnitude;
-        Function *function;
+        struct {
+            Function *function;
+            struct Expr *capture_values; /* Captured constants in a reduced module initializer. */
+        };
         struct {
             struct Statement *binding; /* NULL for a parameter. */
-            Member *type_argument; /* Lexical Type operand, including inside a noncapturing lambda. */
+            Member *type_argument; /* Lexical Type operand. */
+            Capture *capture; /* Read-only field of the current closure. */
             struct Expr *unrefined; /* Original name whose storage a narrowed read uses. */
             Type *tested; /* Set when refinement depends on the subject's inferred type. */
             bool matched;
@@ -411,6 +422,9 @@ struct Function {
     FailureSpec *errors;
     Body body;
     struct Function *next;
+    struct Capture *captures;
+    Type *closure_type;
+    struct GenericBody *callable_body; /* Source retained for concrete callback parameters. */
     bool body_bound;
     bool address_taken;
     bool unevaluated_lambda;

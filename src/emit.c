@@ -44,6 +44,8 @@ static void emit_type(FILE *out, const Type *type)
         name(out, "", type->name);
     } else if (type == &void_type) {
         fputs("void", out);
+    } else if (type->closure) {
+        fprintf(out, "struct at_closure_%zu", type->callable_id);
     } else if (type->call_result) {
         fprintf(out, "at_callable_%zu", type->callable_id);
     } else if (type->element) {
@@ -79,11 +81,16 @@ static void variable_name(FILE *out, size_t id, Token token)
     name(out, "", token);
 }
 
-static void parameters(FILE *out, Member *first, bool names, Type *result_out)
+static void parameters(FILE *out, Member *first, bool names, Type *result_out, Type *environment)
 {
     fputc('(', out);
     if (result_out == &void_type) result_out = NULL;
-    if (!first && !result_out)
+    if (environment) {
+        emit_type(out, environment);
+        if (names) fputs(" at_env", out);
+        if (first || result_out) fputs(", ", out);
+    }
+    if (!environment && !first && !result_out)
         fputs("void", out);
     for (Member *p = first; p; p = p->next) {
         emit_type(out, p->type.resolved);
@@ -113,7 +120,7 @@ static void signature(FILE *out, const Function *f)
     callable_result(out, f->result.resolved, f->errors);
     fputc(' ', out);
     function_name(out, f);
-    parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL);
+    parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, f->closure_type);
 }
 
 static bool array_decays(const Expr *expr)
@@ -229,13 +236,25 @@ static void emit_shift(FILE *out, const Expr *expr, const Expr *left)
     fputs("))", out);
 }
 
+static void emit_condition(FILE *out, const Expr *value)
+{
+    if (value->type->closure) fputs("((void)(", out);
+    emit_expr(out, value);
+    if (value->type->closure) fputs("), 1)", out);
+}
+
 static void emit_call(FILE *out, const Expr *expr, size_t result)
 {
-    if (expr->call.target)
-        function_name(out, expr->call.target);
+    Function *target = expr->call.target ? expr->call.target : expr->call.callee->type->closure;
+    if (target)
+        function_name(out, target);
     else
         emit_expr(out, expr->call.callee);
     fputc('(', out);
+    if (target && target->captures) {
+        emit_expr(out, expr->call.callee);
+        if (expr->call.arguments || result) fputs(", ", out);
+    }
     for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
         emit_value(out, arg);
         if (arg->next_argument)
@@ -322,7 +341,16 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_payload(out, expr->type);
         break;
     case FUNCTION_REF:
-        function_name(out, expr->function);
+        if (expr->function->captures) {
+            fputc('(', out);
+            emit_type(out, expr->type);
+            fputs("){", out);
+            for (Capture *c = expr->function->captures; c; c = c->next) {
+                if (c->index) fputs(", ", out);
+                emit_expr(out, c->source);
+            }
+            fputc('}', out);
+        } else function_name(out, expr->function);
         break;
     case HEADER_VALUE:
         name(out, "(", expr->binding->name);
@@ -331,6 +359,8 @@ static void emit_expr(FILE *out, const Expr *expr)
     case NAME_REF:
         if (expr->unrefined)
             emit_narrowed(out, expr->unrefined, expr->type);
+        else if (expr->capture)
+            fprintf(out, "at_env.at_c%zu", expr->capture->index);
         else
             variable_name(out, expr->binding ? expr->binding->local_id : 0,
                           expr->binding ? expr->binding->name : expr->token);
@@ -351,8 +381,12 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc(')', out);
         break;
     case LOGICAL_NOT:
+        fputs("(!", out);
+        emit_condition(out, expr->operands.right);
+        fputc(')', out);
+        break;
     case DEREFERENCE:
-        fputs(expr->kind == DEREFERENCE ? "(*" : "(!", out);
+        fputs("(*", out);
         emit_expr(out, expr->operands.right);
         fputc(')', out);
         break;
@@ -360,6 +394,11 @@ static void emit_expr(FILE *out, const Expr *expr)
     case COMPARE:
     case BITWISE:
     case ARITHMETIC:
+        if (expr->kind == COMPARE && (expr->operands.left->type->closure || expr->operands.right->type->closure)) {
+            if (expr->token.kind == TOK_EQ) fputc('!', out);
+            emit_condition(out, expr->operands.left->type->closure ? expr->operands.left : expr->operands.right);
+            break;
+        }
         if (shift_operator(expr->token)) {
             emit_shift(out, expr, expr->operands.left);
             break;
@@ -509,7 +548,8 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result);
 
 static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
-    if (expr->kind == LITERAL || expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL || expr->kind == FUNCTION_REF ||
+    if (expr->kind == LITERAL || expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL ||
+        (expr->kind == FUNCTION_REF && !expr->function->captures) ||
         (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
         return;
     expr->temporary = 0;
@@ -632,7 +672,7 @@ static void emit_match(Writer *w, Expr *expr)
             emit_inputs(w, arm->guard);
             statement_line(w, arm->guard->token);
             fputs("if (", out);
-            emit_expr(out, arm->guard);
+            emit_condition(out, arm->guard);
             fputs(") {\n", out);
             ++w->indent;
         }
@@ -695,10 +735,12 @@ static void emit_conditional(Writer *w, Expr *expr)
     fputs("if (", out);
     if (expr->token.kind == TOK_OR)
         fputc('!', out);
-    if (keep_left && !tagged_left)
+    if (keep_left && !tagged_left && expr->type->closure)
+        fputc('1', out);
+    else if (keep_left && !tagged_left)
         fprintf(out, "at_tmp_%zu", expr->temporary);
     else
-        emit_expr(out, branch->condition);
+        emit_condition(out, branch->condition);
     fputs(") {\n", out);
     emit_arm(w, &branch->yes, expr);
     if (branch->no.first) {
@@ -807,7 +849,7 @@ static void emit_argument_inputs(Writer *w, Expr *expr)
         first = expr->array.items;
     if (expr->kind == CALL && expr->call.spread_source) {
         Expr *source = expr->call.spread_source;
-        if (!expr->call.target)
+        if (!expr->call.target || expr->call.target->captures)
             emit_temporary(w, expr->call.callee, may_write(source));
         emit_access_inputs(w, source, false);
         return;
@@ -816,7 +858,7 @@ static void emit_argument_inputs(Writer *w, Expr *expr)
     for (Expr *arg = first; arg; arg = arg->next_argument)
         if (may_write(arg))
             last_write = arg;
-    if (expr->kind == CALL && !expr->call.target)
+    if (expr->kind == CALL && (!expr->call.target || expr->call.target->captures))
         emit_temporary(w, expr->call.callee, last_write != NULL);
     for (Expr *arg = first; arg; arg = arg->next_argument) {
         if (arg == last_write)
@@ -1329,7 +1371,7 @@ static void emit_loop(Writer *w, const Loop *loop)
     if (!transfers_control(test)) {
         statement_line(w, test->token);
         fputs("if (!(", w->out);
-        emit_expr(w->out, test);
+        emit_condition(w->out, test);
         fputs(")) break;\n", w->out);
     }
     if (loop->precondition)
@@ -1353,6 +1395,15 @@ static void binding_declaration(FILE *out, const Statement *s)
    copied as a whole would require a run-time read on a strict C compiler. */
 static void static_initializer(FILE *out, const Expr *v)
 {
+    if (v->kind == FUNCTION_REF && v->capture_values) {
+        fputc('{', out);
+        for (Expr *item = v->capture_values; item; item = item->next_argument) {
+            static_initializer(out, item);
+            if (item->next_argument) fputs(", ", out);
+        }
+        fputc('}', out);
+        return;
+    }
     if (v->kind == STATIC_VARIANT) {
         const Expr *member = v->operands.right;
         fprintf(out, "{.tag = %u, .data.", value_tag(member->type));
@@ -1518,7 +1569,7 @@ static void emit_callable_types(FILE *out, const Program *program)
         fputs("typedef ", out);
         callable_result(out, t->call_result, t->errors);
         fprintf(out, " (*at_callable_%zu)", t->callable_id);
-        parameters(out, t->parameters, false, t->errors ? t->call_result : NULL);
+        parameters(out, t->parameters, false, t->errors ? t->call_result : NULL, NULL);
         fputs(";\n", out);
     }
 }
@@ -1731,6 +1782,17 @@ void emit_program(FILE *out, Program *program) {
     }
     emit_callable_types(out, program);
     for (Type *layout = program->layouts; layout; layout = layout->next_layout) {
+        if (layout->closure) {
+            emit_type(out, layout);
+            fputs(" {", out);
+            for (Capture *c = layout->closure->captures; c; c = c->next) {
+                fputc(' ', out);
+                emit_type(out, c->source->type);
+                fprintf(out, " at_c%zu;", c->index);
+            }
+            fputs(" };\n", out);
+            continue;
+        }
         if (layout->element) {
             emit_type(out, layout);
             fputs(" { ", out);
@@ -1818,7 +1880,7 @@ void emit_program(FILE *out, Program *program) {
                 fputs(", ", out);
                 callable_result(out, f->result.resolved, f->errors);
                 fputs(" (*)", out);
-                parameters(out, f->parameters, false, f->errors ? f->result.resolved : NULL);
+                parameters(out, f->parameters, false, f->errors ? f->result.resolved : NULL, NULL);
                 name(out, ": 1, default: 0), \"incompatible C binding for ", f->name);
                 fputs("\");\n", out);
             }

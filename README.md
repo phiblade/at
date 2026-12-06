@@ -54,7 +54,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 | Choose among cases | A `match` statement can unpack sequences, mappings, and class instances. A subject may match no case. | A `match` expression produces a value. Its arms must cover the subject, so adding an enum member can reveal a missing case at compile time. |
 | Handle failure and cleanup | `try`, `except`, `finally`, and `with` can cover a block of operations. Python manages object lifetimes. | Mark a fallible call where it happens. Recover or propagate there, and use `*:` for cleanup. The caller can see where a buffer or file gets released. |
 | Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
-| Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Named functions and noncapturing lambdas fit typed function pointers, including C callbacks. State that must survive a callback can live in a structure. |
+| Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Closures capture locals by value and can be returned or passed to At functions. Named functions and noncapturing lambdas also fit C callback pointers. |
 
 </details>
 

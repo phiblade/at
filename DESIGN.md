@@ -431,7 +431,7 @@ change := (value: ~I64@): Void =>
 
 Returning a fresh value may construct it directly in caller-provided storage, avoiding unnecessary copying. A returned pointer keeps the lifetime of its backing storage. Functions can return `T@` or `~T@` explicitly or by inference. An explicit `T@` result can drop write access. The compiler rejects visible returns of local storage, including local arrays and addresses of by-value parameters. It follows pointer arithmetic and local aliases whose address binding stays fixed. The programmer is responsible for lifetimes through calls, stored pointers, and reassigned aliases.
 
-Lambda values are function pointers. Named functions and lambdas can access file-scope declarations and imported names. Capturing locals from an enclosing function is forbidden. A lambda bound inside a function is a local callback value.
+A lambda copies the enclosing locals and parameters it uses when the literal is evaluated. Each closure value owns that snapshot. Named functions and lambdas can access file-scope declarations and imported names directly. A lambda bound inside a function is a local callback value.
 
 Callable type aliases use `(parameter types): result type`. Parameter names are local to the function definition.
 
@@ -439,7 +439,7 @@ Callable type aliases use `(parameter types): result type`. Parameter names are 
 type Operation = (I64, I64): I64
 ```
 
-A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend represents a callable as a function pointer.
+A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend uses a function pointer for a noncapturing callable and an inline environment passed to a shared function for a concrete closure.
 
 Named functions and standalone lambdas currently require parameter types. Specializing unannotated parameters for the argument types used is a design proposal. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
@@ -953,7 +953,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
-- Consider C++-style closures. A directly called local helper could receive its captures as hidden arguments. For a callback that outlives its defining call, use a retained Flecs observer as the test case. Which values are copied or borrowed, who owns their storage, and how would the binding pass that state through the C callback's context pointer? Ordinary noncapturing lambdas already fit a C function pointer.
+- Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
 - Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
 - Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.

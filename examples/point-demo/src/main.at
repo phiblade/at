@@ -67,7 +67,8 @@ for step in steps:
 	sample@ = measure(&origin, &position, metric)
 
 # Measure the climb before walking home.
-vertical: geo.Metric := (_: I64, dy: I64) => dy
+projection := (wx: I64, wy: I64): geo.Metric => (dx: I64, dy: I64) => wx * dx + wy * dy
+vertical := projection(0, 1)
 rise := measure(&start, &position, vertical)
 
 # Read the saved trace in reverse and retrace the route.

@@ -63,6 +63,7 @@ typedef struct GenericBody {
     Lexer lexer;
     ptrdiff_t indent;
     Function *instances;
+    const Scope *parent; /* Lexical scope of a local callback receiver. */
 } GenericBody;
 
 typedef struct UnusedLocal {
@@ -139,6 +140,7 @@ typedef union {
     PendingInput input;
     TypeNameLiteral type_name_literal;
     GenericBody generic;
+    Capture capture;
     PointerOrigin origin;
     UnusedLocal unused;
 } Node;
@@ -1798,6 +1800,18 @@ static void callable_signature(Parser *p, Function *f)
     f->errors = parse_throws(p);
 }
 
+static void save_callable_source(Parser *p, Function *f, ptrdiff_t indent)
+{
+    if (!f->generic && f->parameters)
+        f->callable_body = &allocate(p)->generic;
+    GenericBody *source = f->generic ? f->generic : f->callable_body;
+    if (source) {
+        source->first = p->token;
+        source->lexer = p->lexer;
+        source->indent = indent;
+    }
+}
+
 static Expr *lambda_expression(Parser *p, unsigned depth)
 {
     Token opening = take(p);
@@ -1810,6 +1824,7 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     expect(p, TOK_ARROW, "expected '=>' before lambda body");
     bool indented = p->token.kind == TOK_NEWLINE;
     ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
+    save_callable_source(p, f, indent);
     parse_callable_body(p, &f->body, opening, indent, depth + 1,
                         "expected an indented lambda body", &f->result, false);
     if (indented) {
@@ -1852,11 +1867,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     expect(p, TOK_ARROW, "expected '=>' before function body");
     Function *outer_lambdas = p->lambdas;
     TypeNameLiteral *outer_names = p->type_names;
-    if (f->generic) {
-        f->generic->first = p->token;
-        f->generic->lexer = p->lexer;
-        f->generic->indent = top_indent;
-    }
+    save_callable_source(p, f, top_indent);
     parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", &f->result, false);
     if (f->generic) {
         p->lambdas = outer_lambdas;
@@ -2225,6 +2236,7 @@ static Statement *find_own_local(const Scope *scope, Token name) {
 typedef struct {
     Statement *local;
     Member *parameter;
+    const Scope *owner;
 } Binding;
 
 static bool is_function_scope(const Scope *scope)
@@ -2232,15 +2244,14 @@ static bool is_function_scope(const Scope *scope)
     return scope->function && (!scope->parent || scope->function != scope->parent->function);
 }
 
-static Binding find_binding(Parser *p, const Scope *scope, Token name)
+static Binding find_binding(const Scope *scope, Token name)
 {
     for (const Scope *s = scope; s; s = s->parent) {
         Binding binding = {.local = find_own_local(s, name)};
         if (!binding.local && is_function_scope(s))
             binding.parameter = find_member(s->function->parameters, name);
         if (binding.local || binding.parameter) {
-            if (s->function != scope->function && !(binding.local && binding.local->type_value))
-                fail(p, name, "lambda cannot capture an enclosing local or parameter");
+            binding.owner = s;
             return binding;
         }
     }
@@ -2275,7 +2286,7 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
     if (!type->name.text)
         return NULL;
     if (p->type_scope && !type->qualifiers && !type->type_argument) {
-        Binding binding = find_binding(p, p->type_scope, type->name);
+        Binding binding = find_binding(p->type_scope, type->name);
         if (binding.local && binding.local->type_value) {
             binding.local->used = true;
             type->type_argument = binding.local->type_value;
@@ -2351,12 +2362,15 @@ static void check_writable_type(Parser *p, const TypeRef *type, bool writable)
 
 static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
 {
-    if ((!type->record && !type->custom_layout && !type->element) || type->complete)
+    if ((!type->record && !type->custom_layout && !type->element && !type->closure) || type->complete)
         return tail;
     if (type->visiting)
         fail(p, where, "recursive structure has no finite by-value layout");
     type->visiting = true;
-    if (type->element) {
+    if (type->closure) {
+        for (Capture *c = type->closure->captures; c; c = c->next)
+            tail = resolve_layout(p, c->source->type, c->source->token, tail);
+    } else if (type->element) {
         tail = resolve_layout(p, type->element, where, tail);
     } else if (type->record) {
         Structure *s = type->record;
@@ -2403,15 +2417,40 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureS
 
 static Type *function_type(Parser *p, Function *f, Type *result)
 {
-    return callable_type(p, f->parameters, result, f->errors);
+    Type *signature = callable_type(p, f->parameters, result, f->errors);
+    if (!f->captures) return signature;
+    if (!f->closure_type) {
+        Type *type = f->closure_type = &allocate(p)->type;
+        type->name = signature->name;
+        type->call_result = result;
+        type->parameters = f->parameters;
+        type->errors = f->errors;
+        type->closure = f;
+        type->callable_id = ++p->next_shape_id;
+    }
+    return f->closure_type;
+}
+
+static void bind_function_body(Parser *p, Function *f);
+
+static void bind_callable_result(Parser *p, Function *f)
+{
+    if (f->name.kind == TOK_NAME && !is_external(f) && !f->generic && !f->instance_id &&
+        f->result.resolved && f->result.resolved->call_result && !f->body_bound) {
+        if (++p->instance_depth > MAX_DEPTH) fail(p, f->name, "callable result is too deeply nested");
+        bind_function_body(p, f);
+        --p->instance_depth;
+    }
 }
 
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
     if (f->generic) fail(p, expr->token, "a function with Type parameters requires a direct call");
+    bind_callable_result(p, f);
     if (!p->unevaluated) f->address_taken = true;
     expr->kind = FUNCTION_REF;
     expr->function = f;
+    expr->capture_values = NULL;
     if (f->result.resolved)
         expr->type = function_type(p, f, f->result.resolved);
     else
@@ -2432,6 +2471,7 @@ static void bind_storage(Expr *expr, Statement *s)
     /* A qualified reference was parsed as FIELD and still holds its base. */
     expr->kind = s->header_value ? HEADER_VALUE : NAME_REF;
     expr->binding = s;
+    expr->capture = NULL;
     expr->type_argument = NULL;
     expr->unrefined = NULL;
     expr->tested = NULL;
@@ -2443,9 +2483,42 @@ static void bind_storage(Expr *expr, Statement *s)
         expr->type_source = s->expr;
 }
 
+static void finish_inputs(Parser *p, PendingInput *stop);
+static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
+static Type *reflection_type(Parser *p, Expr *expr);
+
+/* Walk out by one function at a time. A grandparent local must travel through
+   the intermediate closure even when only the innermost literal reads it. */
+static void capture_name(Parser *p, const Scope *scope, Expr *expr)
+{
+    Function *f = scope->function;
+    Capture **slot = &f->captures;
+    size_t index = 0;
+    while (*slot && !same_name((*slot)->source->token, expr->token)) {
+        slot = &(*slot)->next;
+        ++index;
+    }
+    if (!*slot) {
+        while (scope && scope->function == f) scope = scope->parent;
+        Expr *source = node(p, NAME_REF, expr->token);
+        resolve(p, scope, source, NULL);
+        reflection_type(p, source);
+        *slot = &allocate(p)->capture;
+        (*slot)->source = source;
+        (*slot)->index = index;
+    }
+    expr->capture = *slot;
+    expr->type = (*slot)->source->type;
+}
+
 static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
 {
-    Binding binding = find_binding(p, scope, expr->token);
+    Binding binding = find_binding(scope, expr->token);
+    if (binding.owner && binding.owner->function != scope->function &&
+        !(binding.local && (binding.local->module_storage || binding.local->type_value))) {
+        capture_name(p, scope, expr);
+        return;
+    }
     if (binding.local) {
         if (binding.local->type_value) fail(p, expr->token, "Type cannot be used as a runtime value");
         bind_storage(expr, binding.local);
@@ -2568,7 +2641,7 @@ static SourceFile *expression_namespace(Parser *p, const Scope *scope, Expr *exp
 {
     SourceFile *file = p->file;
     if (expr->kind == NAME_REF) {
-        Binding binding = find_binding(p, scope, expr->token);
+        Binding binding = find_binding(scope, expr->token);
         if (binding.local || binding.parameter || expr->type_argument) return NULL;
     } else if (expr->kind == FIELD) {
         file = expression_namespace(p, scope, expr->operands.left, diagnose);
@@ -2589,7 +2662,7 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
         file = expression_namespace(p, scope, expr->operands.left, cast_type != NULL);
         if (!file) return NULL;
     } else if (expr->kind == NAME_REF) {
-        Binding binding = find_binding(p, scope, expr->token);
+        Binding binding = find_binding(scope, expr->token);
         if (binding.local && binding.local->type_value && cast_type) {
             binding.local->used = true;
             *cast_type = binding.local->type_value->type.resolved;
@@ -2622,8 +2695,6 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
     if (cast_type) unbound(p, scope, expr->token, "unknown function");
     return NULL;
 }
-
-static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 
 static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, bool use_result);
 
@@ -2906,7 +2977,7 @@ static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token
     }
     SourceFile *file = p->file;
     if (expr->kind == NAME_REF) {
-        Binding value = find_binding(p, scope, expr->token);
+        Binding value = find_binding(scope, expr->token);
         if (value.local && value.local->type_value) {
             value.local->used = true;
             if (spelling) *spelling = value.local->type_value->type.name;
@@ -2992,7 +3063,7 @@ static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, 
     if (expr->kind == NAME_REF || expr->kind == FIELD || expr->kind == TYPE_OF) {
         Type *type = named_type_operand(p, scope, expr, name);
         if (type && type->keys && !explicit_type && expr->kind == NAME_REF &&
-            !expr->type_argument && !find_binding(p, scope, expr->token).local)
+            !expr->type_argument && !find_binding(scope, expr->token).local)
             return NULL;
         return type;
     }
@@ -3276,7 +3347,7 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member 
     }
     for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) {
         if (!param) fail(p, arg->token, "too many arguments");
-        if (!param->structure_parameter)
+        if (!param->structure_parameter && !arg->file)
             resolve(p, scope, arg, param->type.resolved);
         param = param->next;
     }
@@ -3369,6 +3440,57 @@ static void check_fixed_signature(Parser *p, Function *f, TypeRef *type)
     }
 }
 
+static bool matches_capture_contract(Type *actual, Type *wanted)
+{
+    return wanted && wanted->call_result && !wanted->closure && actual && actual->closure &&
+           actual->call_result == wanted->call_result && same_parameters(actual->parameters, wanted->parameters) &&
+           same_failures(actual->errors, wanted->errors);
+}
+
+/* A signature annotation on a local or result constrains invocation. When
+   the initializer has a concrete environment it also supplies its layout. */
+static Type *concrete_result(Parser *p, Expr *value, Type *contract)
+{
+    if (transfers_control(value)) return &never_type;
+    TypeSources paths = {0};
+    if (value->kind == RESULT_BLOCK) paths = type_sources(value);
+    else if (value->kind == CONDITIONAL)
+        paths = (TypeSources){.first = body_result(&value->branch->yes), .second = alternative_value(value)};
+    else if (value->kind == MATCH) paths.arm = value->match->arms;
+    else {
+        if (value->kind == FUNCTION_REF && !value->function->captures) return contract;
+        Type *actual = reflection_type(p, value);
+        if (!matches_capture_contract(actual, contract)) return contract;
+        value->expected = actual;
+        return actual;
+    }
+    Type *common = NULL;
+    for (Expr *path; (path = next_source(&paths)); ) {
+        Type *t = concrete_result(p, path, contract);
+        if (t == &never_type) continue;
+        if (common && common != t) fail(p, path->token, "callable result needs a single capture layout");
+        common = t;
+    }
+    if (common && common->closure) {
+        if (value->kind == CONDITIONAL && !alternative_value(value))
+            fail(p, value->token, "a capturing function result requires an else value");
+        value->expected = value->type = common;
+        value->type_known = true;
+        if (value->kind == RESULT_BLOCK) value->result_block->expected = common;
+        return common;
+    }
+    return contract;
+}
+
+static void concrete_storage(Parser *p, TypeRef *storage, Expr *value)
+{
+    Type *contract = storage->resolved;
+    if (value && contract && contract->call_result && !contract->closure) {
+        Type *actual = concrete_result(p, value, contract);
+        if (actual->closure) storage->resolved = actual;
+    }
+}
+
 static void resolve_signature(Parser *p, Function *f)
 {
     for (Member *m = f->parameters; m; m = m->next) {
@@ -3423,6 +3545,17 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
             bound->type = (TypeRef){.name = spelling, .resolved = type};
             tail = &bound->next;
         } else {
+            if (m->type.resolved->call_result) {
+                resolve(p, scope, arg, m->type.resolved);
+                TypeRef storage = m->type;
+                concrete_storage(p, &storage, arg);
+                if (storage.resolved->closure) {
+                    Member *bound = *tail = &allocate(p)->member;
+                    bound->name = m->name;
+                    bound->type = storage;
+                    tail = &bound->next;
+                }
+            }
             at = &arg->next_argument;
         }
     }
@@ -3447,17 +3580,17 @@ static void finish_lambdas(Parser *p, size_t instance_id)
     }
 }
 
-static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function *definition)
+static Function *instantiate(Parser *p, Expr *call, Function *definition, GenericBody *body,
+                             Member *types, bool callbacks)
 {
-    Member *types = collect_type_arguments(p, scope, call, definition);
-    GenericBody *body = definition->generic;
     for (Function *f = body->instances; f; f = f->next_instance) {
         Member *a = f->type_arguments, *b = types;
-        while (a && a->type.resolved == b->type.resolved && same_name(a->type.name, b->type.name)) {
+        while (a && b && a->type.resolved == b->type.resolved && same_name(a->name, b->name) &&
+               same_name(a->type.name, b->type.name)) {
             a = a->next;
             b = b->next;
         }
-        if (!a) return f;
+        if (!a && !b) return f;
     }
     if (++p->instance_depth > MAX_DEPTH)
         fail(p, call->token, "Type instantiation is too deeply nested");
@@ -3469,6 +3602,8 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     f->file = p->file;
     f->name = definition->name;
     f->type_arguments = types;
+    f->captures = definition->captures;
+    f->closure_type = definition->closure_type;
     f->instance_id = ++p->next_instance_id;
     f->result = definition->result;
     f->next_instance = body->instances;
@@ -3479,8 +3614,8 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
         if (m->compile_time) continue;
         *param = &allocate(p)->member;
         **param = *m;
-        if (m->structure_parameter)
-            (*param)->type.resolved = find_member(types, m->name)->type.resolved;
+        Member *bound = find_member(types, m->name);
+        if (bound) (*param)->type.resolved = bound->type.resolved;
         param = &(*param)->next;
     }
     *param = NULL;
@@ -3488,7 +3623,7 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
 
     p->token = body->first;
     p->lexer = body->lexer;
-    p->parsing_types = types;
+    p->parsing_types = callbacks ? NULL : types;
     parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", &f->result, false);
     p->parsing_types = NULL;
     resolve_type_names(p);
@@ -3500,7 +3635,11 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->unevaluated = false;
     p->init = false;
     p->failures = failure_scope(p, f, NULL);
-    resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
+    ReturnBlock *returns = p->return_block;
+    p->return_block = NULL;
+    resolve_body(p, &f->body, (Scope){.function = f, .parent = body->parent}, f->result.resolved, f->result.resolved != &void_type);
+    concrete_storage(p, &f->result, body_result(&f->body));
+    p->return_block = returns;
     p->failures = outer;
     p->init = init;
     p->unevaluated = unevaluated;
@@ -3508,6 +3647,69 @@ static Function *specialize(Parser *p, const Scope *scope, Expr *call, Function 
     p->type_scope = caller_types;
     --p->instance_depth;
     return f;
+}
+
+/* A direct At receiver can use the concrete environment as its parameter
+   representation. All instances of a literal share this specialization. */
+static Function *known_receiver(Expr *expr)
+{
+    if (expr->type->closure) return expr->type->closure;
+    while (expr->kind == NAME_REF && expr->binding && !expr->binding->module_storage &&
+           !expr->binding->writable && expr->binding->expr)
+        expr = expr->binding->expr;
+    return expr->kind == FUNCTION_REF ? expr->function : NULL;
+}
+
+static Function *specialize_callbacks(Parser *p, Function *f, Expr *call)
+{
+    if (!f->callable_body) return f;
+    Member *types = NULL, **tail = &types;
+    Expr *arg = call->call.arguments;
+    Member *field = NULL;
+    if (call->call.spread.kind) {
+        Member *m = f->parameters;
+        while (m && !m->type.resolved->call_result) m = m->next;
+        if (!m) return f;
+        Type *source = reflection_type(p, arg);
+        if (!source->record) return f; /* check_spread diagnoses the operand. */
+        field = source->record->fields;
+    }
+    for (Member *m = f->parameters; m; m = m->next) {
+        Type *wanted = m->type.resolved;
+        Type *actual = NULL;
+        if (call->call.spread.kind) {
+            if (!field) break;
+            actual = field->type.resolved;
+            field = field->next;
+        } else {
+            if (wanted->call_result) {
+                TypeRef storage = m->type;
+                concrete_storage(p, &storage, arg);
+                actual = storage.resolved;
+            }
+            arg = arg->next_argument;
+        }
+        if (!matches_capture_contract(actual, wanted)) continue;
+        Member *bound = *tail = &allocate(p)->member;
+        bound->name = m->name;
+        bound->type.resolved = actual;
+        bound->type.name = actual->name;
+        tail = &bound->next;
+    }
+    return types ? instantiate(p, call, f, f->callable_body, types, true) : f;
+}
+
+static void bind_indirect_inputs(Parser *p, const Scope *scope, Expr *call, Type *signature)
+{
+    resolve_arguments(p, scope, call, signature->parameters);
+    Function *receiver = known_receiver(call->call.callee);
+    if (!receiver) return;
+    Function *instance = specialize_callbacks(p, receiver, call);
+    if (instance != receiver) {
+        call->call.target = instance;
+        call->type_source = instance->result.resolved ? NULL : body_result(&instance->body);
+        call->type = instance->result.resolved;
+    }
 }
 
 /* A structure name in the outcome position selects a wrapper. Ordinary values,
@@ -3726,11 +3928,19 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         resolve_signature(p, f);
         f->unevaluated_lambda = p->unevaluated;
         Scope lambda = {.function = f, .parent = scope};
+        PendingInput *outer_inputs = p->pending_inputs;
+        for (Member *m = f->parameters; m; m = m->next)
+            if (m->type.resolved && m->type.resolved->call_result) {
+                f->callable_body->parent = save_scope(p, scope);
+                break;
+            }
         bool outer = p->init;
         p->init = false;
         FailureScope *outer_failures = p->failures;
         p->failures = failure_scope(p, f, NULL);
         resolve_body(p, &f->body, lambda, f->result.resolved, f->result.resolved != &void_type);
+        if (p->pending_inputs != outer_inputs) finish_inputs(p, outer_inputs);
+        concrete_storage(p, &f->result, body_result(&f->body));
         p->init = outer;
         p->failures = outer_failures;
         function_reference(p, expr, f);
@@ -3794,6 +4004,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->type = expected;
         break;
     case LITERAL:
+        if (expected && expected->closure && is_zero_literal(expr))
+            fail(p, expr->token, "a concrete closure requires captured values");
         if (expected && (expected->pointee || expected->call_result) && is_zero_literal(expr))
             expr->type = expected;
         else if (expected == &u8_type && accepts_byte_literal(p, expr))
@@ -4046,15 +4258,19 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         FailureScope *outer = p->failures;
         expr->call.failure_scope = expr->call.handlers ? failure_scope(p, NULL, expr) : outer;
         Type *result;
-        Member *parameters;
         if (f) {
             if (f->generic) {
                 p->failures = expr->call.failure_scope;
-                f = specialize(p, scope, expr, f);
+                Member *types = collect_type_arguments(p, scope, expr, f);
+                f = instantiate(p, expr, f, f->generic, types, false);
                 p->failures = outer;
             }
+            p->failures = expr->call.failure_scope;
+            resolve_arguments(p, scope, expr, f->parameters);
+            f = specialize_callbacks(p, f, expr);
+            p->failures = outer;
+            bind_callable_result(p, f);
             expr->call.target = f;
-            parameters = f->parameters;
             result = f->result.resolved;
             if (result == &void_type && !expr->discarded)
                 fail(p, expr->token, "a Void call does not produce a value");
@@ -4070,7 +4286,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 break;
             }
             Type *signature = checked_callable(p, callee);
-            parameters = signature->parameters;
             result = signature->call_result;
         }
         if (expr->call.handlers) {
@@ -4078,7 +4293,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             else defer_inputs(p, expr, scope);
         }
         p->failures = expr->call.failure_scope;
-        resolve_arguments(p, scope, expr, parameters);
+        if (!f) bind_indirect_inputs(p, scope, expr, callee->type);
         p->failures = outer;
         break;
     }
@@ -4412,6 +4627,7 @@ static void bind_function_body(Parser *p, Function *f)
     p->init = false;
     p->failures = failure_scope(p, f, NULL);
     resolve_body(p, &f->body, (Scope){.function = f}, f->result.resolved, f->result.resolved != &void_type);
+    concrete_storage(p, &f->result, body_result(&f->body));
     p->failures = failures;
     p->init = init;
     p->file = file;
@@ -4428,9 +4644,10 @@ static void infer_type(Parser *p, Expr *expr)
     size_t index = 0;
     for (;;) {
         if (expr) {
-            if (expr->kind == CALL && expr->call.target && !expr->call.target->instance_id &&
-                !expr->call.target->result.resolved)
-                bind_function_body(p, expr->call.target);
+            Function *target = expr->kind == CALL ? expr->call.target :
+                               expr->kind == FUNCTION_REF ? expr->function : NULL;
+            if (target && target->name.kind == TOK_NAME && !target->instance_id && !target->result.resolved)
+                bind_function_body(p, target);
             if (!expr->file || (!expr->type_source && expr->kind != RESULT_BLOCK))
                 fail(p, expr->token, "reflection needs a known type; annotate the function result");
             Inference *f = &allocate(p)->inference;
@@ -4662,6 +4879,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         if (s->expr == result && s->expr->kind == RESULT_BLOCK && expected == &void_type)
             context = expected;
         bool constant = resolve(p, &scope, s->expr, context);
+        if (s->name.text) concrete_storage(p, &s->type, s->expr);
         if (yields)
             runtime_result = !constant;
         if (s->name.text) {
@@ -4787,6 +5005,8 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     }
     if (found->element)
         fail(p, where, "expected a scalar or structure value, got an array");
+    if (matches_capture_contract(found, wanted))
+        fail(p, where, "capturing function needs storage for its captures; a plain function pointer cannot hold it");
     if (found->call_result && wanted->call_result) {
         if (found->call_result == wanted->call_result && same_parameters(found->parameters, wanted->parameters))
             fail(p, where, "incompatible function signature (throws contracts differ)");
@@ -4895,6 +5115,8 @@ static Type *common_scalar_type(Parser *p, Token op, Expr *left, Expr *right)
     if (left->type == &never_type) return right->type;
     if (right->type == &never_type) return left->type;
     if (left->type == &rune_type && right->type == &rune_type) return &rune_type;
+    if ((left->type->closure || right->type->closure) && !is_zero_literal(left) && !is_zero_literal(right))
+        fail(p, op, "capturing function values cannot be compared");
     if (left->type->call_result || right->type->call_result) {
         if (is_zero_literal(left)) return right->type;
         if (is_zero_literal(right) || left->type == right->type) return left->type;
@@ -4993,7 +5215,7 @@ static void check_spread(Parser *p, Expr *call)
 
 static bool carries_pointer(const Type *type)
 {
-    if (type->pointee) return true;
+    if (type->pointee || type->closure) return true;
     for (Alternative *a = type->alternatives; a; a = a->next)
         if (a->type->pointee) return true;
     return false;
@@ -5028,6 +5250,11 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
         Expr *e = pending->expr;
         size_t loads = pending->loads;
         pending = pending->next;
+        if (e->kind == FUNCTION_REF && e->function->captures) {
+            for (Capture *c = e->function->captures; c; c = c->next)
+                if (carries_pointer(c->source->type))
+                    queue_pointer_source(p, &pending, c->source, 0);
+        }
         bool aggregate = kind != RETURN_VALUE && (e->type->record || e->type->element);
         if (aggregate && (e->kind == CONSTRUCT || e->kind == ARRAY_LITERAL)) {
             Expr *item = e->kind == CONSTRUCT ? e->construct.items : e->array.items;
@@ -5251,7 +5478,7 @@ static void order_module_declarations(Parser *p)
    normal run-time code; only this use of the function is specialized to data. */
 typedef struct {
     Statement *values;
-    Expr *returned;
+    Expr *returned, *capture_values;
 } StaticFrame;
 
 /* Limit both evaluation work and the expansion of shared values into C syntax. */
@@ -5460,8 +5687,19 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
     Expr *v = static_copy(p, e);
     v->static_nodes = v->height = 0;
     switch (e->kind) {
+    case FUNCTION_REF: {
+        Expr **tail = &v->capture_values;
+        for (Capture *c = e->function->captures; c; c = c->next) {
+            Expr *value = static_expr(p, c->source, frame, depth);
+            *tail = static_copy(p, value);
+            static_child(p, v, value);
+            tail = &(*tail)->next_argument;
+        }
+        *tail = NULL;
+        return v;
+    }
     case SIZE_OF: case ALIGN_OF: case LITERAL: case WIDE_INTEGER: case REAL_LITERAL:
-    case TEXT_LITERAL: case ASSOCIATED: case FUNCTION_REF: case TABLE_REF:
+    case TEXT_LITERAL: case ASSOCIATED: case TABLE_REF:
         return v;
     case HEADER_VALUE:
         /* Even a discarded argument evaluates the macro. Have the target
@@ -5471,6 +5709,12 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
     case NAME_REF:
         if (e->unrefined)
             return static_convert(p, static_payload(static_expr(p, e->unrefined, frame, depth)), e->type);
+        if (e->capture) {
+            Expr *value = frame->capture_values;
+            for (size_t i = 0; value && i < e->capture->index; ++i) value = value->next_argument;
+            if (!value) runtime_initializer(p);
+            return value;
+        }
         if (e->binding && e->binding->module_storage)
             return static_binding(p, e->binding, depth);
         for (Statement *s = frame->values; s; s = s->previous_binding)
@@ -5578,13 +5822,14 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
     }
     case CALL: {
         Function *f = e->call.target;
-        if (!f) {
+        StaticFrame call = {0};
+        if (!f || f->captures) {
             Expr *callee = static_expr(p, e->call.callee, frame, depth);
             if (callee->kind != FUNCTION_REF) runtime_initializer(p);
-            f = callee->function;
+            if (!f) f = callee->function;
+            call.capture_values = callee->capture_values;
         }
         if (is_external(f) || e->call.handlers) runtime_initializer(p);
-        StaticFrame call = {0};
         Member *parameter = f->parameters;
         for (Expr *arg = e->call.arguments; arg; arg = arg->next_argument) {
             Expr *value = static_as(p, arg, parameter->type.resolved, frame, depth);
@@ -5616,6 +5861,43 @@ static Expr *static_binding(Parser *p, Statement *s, unsigned depth)
     p->static_site = site;
     s->reducing = false;
     return s->static_value;
+}
+
+/* Deferred argument resolution can discover a free name. Finish a literal's
+   pending inputs before committing to its function-pointer or closure layout. */
+static void finish_inputs(Parser *p, PendingInput *stop)
+{
+    SourceFile *file = p->file;
+    FailureScope *failures = p->failures;
+    bool init = p->init, unevaluated = p->unevaluated;
+    while (p->pending_inputs != stop) {
+        PendingInput *input = p->pending_inputs;
+        p->pending_inputs = input->next;
+        p->init = input->init;
+        p->failures = input->failures;
+        Expr *e = input->operation;
+        p->unevaluated = e->unevaluated;
+        infer_type(p, e->type_source);
+        p->file = e->file;
+        if (e->kind == CALL && e->call.target) {
+            resolve_handlers(p, input->scope, e, e->type_source->type);
+        } else if (e->kind == CALL) {
+            Type *signature = checked_callable(p, e->call.callee);
+            if (e->call.handlers) resolve_handlers(p, input->scope, e, signature->call_result);
+            p->failures = e->call.failure_scope;
+            bind_indirect_inputs(p, input->scope, e, signature);
+            if (e->call.target && e->type_source) {
+                infer_type(p, e->type_source);
+                e->type = e->type_source->type;
+            }
+        } else {
+            resolve(p, input->scope, e->operands.right, assignment_context(p, e));
+        }
+    }
+    p->file = file;
+    p->failures = failures;
+    p->init = init;
+    p->unevaluated = unevaluated;
 }
 
 static void check_escaping_failures(Parser *p)
@@ -5789,26 +6071,7 @@ static bool check_files(Parser *p) {
         if (file == program->files)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
-    while (p->pending_inputs) {
-        PendingInput *input = p->pending_inputs;
-        p->pending_inputs = input->next;
-        p->init = input->init;
-        p->failures = input->failures;
-        Expr *e = input->operation;
-        p->unevaluated = e->unevaluated;
-        infer_type(p, e->type_source);
-        p->file = e->file;
-        if (e->kind == CALL && e->call.target) {
-            resolve_handlers(p, input->scope, e, e->type_source->type);
-        } else if (e->kind == CALL) {
-            Type *signature = checked_callable(p, e->call.callee);
-            if (e->call.handlers) resolve_handlers(p, input->scope, e, signature->call_result);
-            p->failures = e->call.failure_scope;
-            resolve_arguments(p, input->scope, e, signature->parameters);
-        } else {
-            resolve(p, input->scope, e->operands.right, assignment_context(p, e));
-        }
-    }
+    finish_inputs(p, NULL);
     AT_PHASE(timer, "resolve bodies and specialize");
     p->unevaluated = false;
     check_escaping_failures(p);
@@ -6017,6 +6280,10 @@ static bool check_files(Parser *p) {
             static_binding(p, s, 0);
         }
     }
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (Function *f = file->functions; f; f = f->next)
+            if (f->closure_type)
+                tail = resolve_layout(p, f->closure_type, f->name, tail);
     for (Structure *s = p->shapes; s; s = s->next)
         tail = resolve_layout(p, &s->type, s->type.name, tail);
     for (Type *v = program->variants; v; v = v->next)

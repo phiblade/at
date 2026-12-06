@@ -262,6 +262,129 @@ with TemporaryDirectory() as tmp:
         run()
     """)
 
+    # Each trip through the factory produces independent inline storage.
+    # Copies survive a return, array indexing and a cross-module callback.
+    check("""
+        import ops
+        makeAdder := (n: I64): ops.Step => (x: I64) => x + n
+        slots := [makeAdder(5), makeAdder(10)]
+        first: ops.Step := slots[0]
+        42 if ops.twice(first, 3) == 13 and ops.twice(slots[1], 3) == 23
+    """)
+
+    check("""
+        struct Hit: fraction: ~I64
+        test := (): I64 =>
+            hit: ~Hit := {40}
+            before := () => hit.fraction
+            out := &hit
+            record := (n: I64): Void => @out.fraction = n
+            record(2)
+            before() + hit.fraction
+        test()
+    """)
+
+    # The intermediate closure forwards captures to a nested literal.
+    check("""
+        bind := (n: I64) => (m: I64) => (x: I64) => n + m + x
+        step := bind(30)(5)
+        step(7)
+    """)
+
+    # Captures are taken before evaluating a later argument with side effects.
+    check("""
+        type Get = (): I64
+        get := (f: Get, ignored: I64) => f()
+        set := (p: ~I64@): I64 => p[0] = 0; p[0]
+        n: ~I64 := 42
+        get(() => n, set(&n))
+    """)
+
+    check("""
+        struct Fault: value: I64
+        type Get = (): I64 throws Fault
+        recover := (f: Get) => f() ?: Fault: (err: Fault) => err.value
+        make := (n: I64) => (): I64 throws Fault => throw Fault{n}
+        recover(make(42))
+    """)
+
+    check("""
+        f := (x: ~I64): I64 =>
+            change := (): Void => x = 4
+            change()
+            x
+        f(42)
+    """, "writable storage")
+
+    check("""
+        bad := (x: I64) => (f: I64) => f()
+    """, "parameter cannot be called")
+
+    check("""
+        type Get = (): I64
+        save := (): Get =>
+            local := 42
+            pointer := &local
+            () => @pointer
+    """, "cannot return the address of a local")
+
+    # Returned snapshots also work when the result follows an early return
+    # and a callable parameter is forwarded by a local helper.
+    check("""
+        type Step = (I64): I64
+        select := (n: I64): Step =>
+            add := (x: I64) => x + n
+            if n > 0: return add
+            add
+        runner := (base: I64) => (step: Step) => step(base) if step != 0 else 0
+        run := runner(12)
+        run(select(30))
+    """)
+
+    # A compile-time Type can name the concrete environment of a literal.
+    # The creation and replacement inside the loop use one known element type.
+    check("""
+        make := (n: I64) => () => n
+        Slot := typeof(make(0))
+        slots: ~Slot[3] := [make(0), make(0), make(0)]
+        for i from 0 to 3:
+            slots[i] = make(i + 13)
+        slots[0]() + slots[1]() + slots[2]()
+    """)
+
+    # A generic receiver and a spread both carry the concrete parameter.
+    check("""
+        type Get = (): I64
+        call := (f: Get) => f()
+        extra := (T: Type, f: Get): I64 => f() + sizeof(T)
+        make := (value: I64) => () => value
+        args := {make(19)}
+        call(..args) + extra(U8, make(22))
+    """)
+
+    # Forward resolution must discover a capture referenced only as an
+    # argument to an indirectly called, initially unresolved function.
+    check("""
+        make := (n: I64) => (): I64 => getOp()(n)
+        getOp := () => identity
+        identity := (x: I64) => x
+        make(42)()
+    """)
+
+    (root / 'config.at').write_text(dedent("""
+        make := (n: I64) => (x: I64) => x + n
+        plusSeven := make(7)
+        answer := plusSeven(35)
+    """))
+    check("import config\n42 if config.answer == 42 and config.plusSeven(1) == 8")
+
+    (root / 'foreign.at').write_text("type Step = (I64): I64\ninstall := (f: Step): I64\n")
+    check("""
+        import foreign
+        make := (n: I64) => (x: I64) => x + n
+        foreign.install(make(10))
+    """, "plain function pointer")
+
     # Previous declaration words are available as ordinary identifiers.
     check("""
         function := (structure: I64, range: I64) => structure + range
@@ -291,12 +414,7 @@ with TemporaryDirectory() as tmp:
         ('f := (): I64 =>\n  while false: 42', 'function must end with an expression'),
         ('f := (x: I64): I64 =>\n  x := 1\n  x', 'duplicate local name'),
         ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
-        ('type Getter = (): I64\nf := (): Getter =>\n  x := 42\n  () =>\n    x', 'lambda cannot capture'),
         ('f := (): I64 =>\n  n := 42\n  n\nn', 'unknown name'),
-        ('type F = (): I64\nn := 42\nf: F := () => n', 'lambda cannot capture'),
-        ('outer := (n: I64) => () => n', 'lambda cannot capture'),
-        ('f := () => 0\nouter := (f: I64) => () => f()', 'lambda cannot capture'),
-        ('outer := (x: I64) => () => x', 'lambda cannot capture'),
         ('f := () => missing', 'unknown name'),
         ('f := (x: I64) => &x', 'cannot return the address of a value parameter'),
         ('type Number = (I64): I64\nf: Number := (x: I64) => x == 42', 'incompatible function signature'),

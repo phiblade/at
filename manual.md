@@ -265,7 +265,7 @@ step := increment
 twice(step, 40)  # 42
 ```
 
-A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. A single expression can supply the result type. A body with several statements or an explicit `return` requires a declared result. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter is a compile error.
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. A single expression can supply the result type. A body with several statements or an explicit `return` requires a declared result. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter captures its value when the lambda is evaluated. Captures are read-only. Capturing a pointer copies its address and preserves the pointee permissions. The owner of the pointee determines how long that address is valid.
 
 ```text
 twice((x: I64) => x + 1, 40)  # 42
@@ -275,6 +275,18 @@ advance: Transform := (x: I64): I64 =>
 	doubled + 1
 advance(20)  # 41
 ```
+
+A factory can return a closure by value. Each call to `adder` below produces an independent snapshot. A direct call to an At function accepts a closure through a matching callable parameter.
+
+```text
+adder := (n: I64): Transform => (x: I64) => x + n
+five := adder(5)
+ten := adder(10)
+twice(five, 32)  # 42
+ten(32)          # 42
+```
+
+The compiler stores the captures inline and shares the generated function across instances of each literal. A local or result annotation can supply the signature when the compiler can determine a single concrete capture layout. Fields declared with only a callable signature, dynamically selected receiver functions, and native C callback parameters still use function pointers. Supporting arbitrary owning callback fields and adapting captures to C context pointers are separate features.
 
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 
