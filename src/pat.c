@@ -13,9 +13,11 @@
 #include <unistd.h>
 
 static const char usage[] =
-    "Usage: pat [--check] [--vertical-params N] [--vertical-exceptions N] [FILE.at | DIRECTORY ...]\n"
-    "  Wrap lists of up to N items one per line, then pack to 100 columns (both defaults: 16).\n";
-static PatOptions options = {.vertical_params = 16, .vertical_exceptions = 16};
+    "Usage: pat [--check] [--vertical-params N] [--vertical-exceptions N]\n"
+    "           [--vertical-imports N] [--vertical-alternatives N] [FILE.at | DIRECTORY ...]\n"
+    "  Wrap lists of up to N items one per line, then pack to 100 columns (default: 16 for each list).\n";
+static PatOptions options = {.vertical_params = 16, .vertical_exceptions = 16,
+                             .vertical_imports = 16, .vertical_alternatives = 16};
 static bool check;
 
 static bool save(const char *path, mode_t mode, const char *data, size_t length)
@@ -116,6 +118,8 @@ int main(int argc, char **argv)
         size_t *limit;
         if (!strcmp(argv[first], "--vertical-params")) limit = &options.vertical_params;
         else if (!strcmp(argv[first], "--vertical-exceptions")) limit = &options.vertical_exceptions;
+        else if (!strcmp(argv[first], "--vertical-imports")) limit = &options.vertical_imports;
+        else if (!strcmp(argv[first], "--vertical-alternatives")) limit = &options.vertical_alternatives;
         else { fputs(usage, stderr); return 1; }
         const char *option = argv[first++];
         const char *arg = argv[first];

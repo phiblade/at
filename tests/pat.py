@@ -69,8 +69,8 @@ if value == 3:
     assert subprocess.run([root / "game"]).returncode == 42
     assert run(pat, "--check", "main.at", success=False).strip() == "main.at"
     assert main.read_text() == imports
-    assert layout(imports) == ("import alpha as z\nimport zebra:\n    forty as second,\n"
-                               "    two as first,\nz.sum(first, second)\n")
+    assert layout(imports) == ("import alpha as z\nimport zebra: forty as second, two as first,\n"
+                               "z.sum(first, second)\n")
     run(at, "main.at", "-o", "game")
     assert subprocess.run([root / "game"]).returncode == 42
 
@@ -83,7 +83,7 @@ if value == 3:
     # Mixed inline/indented selections and CRLF, with a missing final newline.
     main.write_bytes(b"import z: Z,\r\n    a as alias, b,\r\nimport a")
     run(pat, "main.at")
-    assert main.read_bytes() == b"import a\r\nimport z: a as alias,\r\n    b, Z,\r\n"
+    assert main.read_bytes() == b"import a\r\nimport z: a as alias, b, Z,\r\n"
     run(pat, "--check", "main.at")
 
     grouped = ("import y\nimport x\n\nimport w\nimport v\n"
@@ -142,6 +142,61 @@ if value == 3:
     assert len(exact) == 100 and layout(exact + "\n") == exact + "\n"
     assert layout(exact.replace("E", "Ex", 1) + "\n").startswith("f := (v: I64): I64 throws\n        Ex")
 
+    # Imports break after the colon. Union aliases keep their first member on
+    # the header. Exactly 100 columns stays compact, regardless of item count.
+    for prefix, sep, flag in [("import zoo: ", ", ", "--vertical-imports"),
+                              ("type Choice = ", " | ", "--vertical-alternatives")]:
+        names = [f"Member{i:02}" for i in range(17)]
+        short = prefix + sep.join(["A", "B"]) + "\n"
+        assert layout(short.replace(sep, sep.rstrip() + "\n    "), flag, "0") == short
+        exact = prefix + "A" + sep
+        exact += "B" * (100 - len(exact))
+        assert layout(exact + "\n") == exact + "\n"
+        assert len(layout(exact + "B\n").splitlines()) > 1
+        for n in (16, 17):
+            text = prefix + sep.join(names[:n]) + "\n"
+            lines = layout(text).splitlines()
+            if prefix.startswith("import"):
+                vertical = [prefix.rstrip(), *["        " + name for name in names[:n]]]
+                for i in range(1, n):
+                    vertical[i] += ","
+            else:
+                vertical = [prefix + names[0], *["        " + name for name in names[1:n]]]
+                for i in range(n - 1):
+                    vertical[i] += " |"
+            assert layout(text, flag, str(n)).splitlines() == vertical
+            if n == 16:
+                assert lines == vertical
+            else:
+                assert len(lines) < len(vertical)
+                assert all(len(line) <= 100 for line in lines)
+                assert all(line.startswith("        ") for line in lines[1:])
+                assert " ".join(line.strip() for line in lines) == text.strip()
+                assert layout("\n".join(vertical) + "\n").splitlines() == lines
+
+    # Compile and execute both wrapped layouts through the normal entry point.
+    labels = [f"LongAlternative{i:02}" for i in range(8)]
+    (root / "choices.at").write_text("".join(f"struct {label}: n: I64\n" for label in labels))
+    sample = ("import choices: " + ", ".join(reversed(labels)) + "\n" +
+              "type Value = " + " | ".join(labels) + "\n" +
+              "pick := (v: Value): I64 => match v:\n"
+              f"    {labels[0]}: (part: {labels[0]}) => part.n\n    _: 0\n" +
+              f"pick({labels[0]}{{42}})\n")
+    for opts in [(), ("--vertical-alternatives", "0", "--vertical-imports", "0")]:
+        formatted = layout(sample, *opts)
+        assert formatted.startswith("import choices:\n        " + labels[0] + ",")
+        assert "type Value = " + labels[0] + " |" in formatted
+        run(at, "main.at", "-o", "game")
+        assert subprocess.run([root / "game"]).returncode == 42
+    independent = layout(sample, "--vertical-imports", "0", "--vertical-alternatives", "16")
+    assert "LongAlternative00, LongAlternative01," in independent
+    assert "type Value = LongAlternative00 |\n        LongAlternative01 |" in independent
+    assert layout("type Either = ~one.Position@ |\n    two.Velocity~@\n") == (
+        "type Either = ~one.Position@ | two.Velocity~@\n")
+    annotated_union = "type Foo = One | # explanation\n    Two |\n\n    Three\n"
+    assert layout(annotated_union) == annotated_union
+    assert layout("a := one | two\n") == "a := one | two\n"
+
     # Keep qualified names and union entries intact while sorting each severity.
     unordered = "Zoo, io.Zed!, files.Missing, Broken!, io.Aborted!, A | B"
     ordered = "Broken!, io.Aborted!, io.Zed!, A | B, files.Missing, Zoo"
@@ -187,7 +242,8 @@ if value == 3:
     assert layout(match_body) == match_body
 
     for opts in [("--vertical-params",), ("--vertical-exceptions", "-1"),
-                 ("--vertical-params", "2x"), ("--vertical-exceptions", "9" * 50)]:
+                 ("--vertical-params", "2x"), ("--vertical-exceptions", "9" * 50),
+                 ("--vertical-imports",), ("--vertical-alternatives", "-1")]:
         run(pat, *opts, success=False)
 
     main.write_text("".join(f"struct {e}:\n    code: I64\n" for e in errors)

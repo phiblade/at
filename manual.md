@@ -34,15 +34,17 @@ pat --check src tests
 pat --vertical-params 8 --vertical-exceptions 16 src
 ```
 
-Callable signatures stay on one line when they fit within 100 columns, including indentation and the body arrow. When a signature needs to wrap, Pat breaks the longer list first if either list would suffice. Wrapped parameters and exceptions indent eight spaces beyond the declaration. Each list gets one item per line through 16 items. From 17 onward, Pat packs whole items up to column 100. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
+Parameters, declared exceptions, selected imports, and union type aliases use the same three layouts. A declaration that fits in 100 columns stays on one line. Wrapped lists of up to 16 items use one item per line. Longer lists pack whole items into rows up to column 100. Continuation rows indent eight spaces beyond the declaration.
+
+A wrapped import puts the first selected name on the line after the colon. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
 
 Pat alphabetizes consecutive imports by their written module path, ignoring case. It also sorts selected names by their original spelling and keeps each alias with its name. For example, `import flecs: World as W, Entity` becomes `import flecs: Entity, World as W`. Imports of the same path retain their relative order.
 
-Blank lines separate import groups. A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments or blank lines within a selection preserve the order of its names.
+Blank lines separate import groups. A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments and blank lines inside selected imports and union aliases preserve their grouping.
 
 Pat puts panics first in a `throws` clause and alphabetizes each group by its written, qualified name, ignoring case. For example, `throws MissingFile, io.Fault!, BadState!` becomes `throws BadState!, io.Fault!, MissingFile`. A comment inside the list preserves the author's ordering so it stays with the entry it describes.
 
-Set the two limits independently with `--vertical-params N` and `--vertical-exceptions N`. A limit of zero packs every wrapped list of that kind. The same flags apply in check mode.
+Set the limits independently with `--vertical-params N`, `--vertical-exceptions N`, `--vertical-imports N`, and `--vertical-alternatives N`. A limit of zero packs every wrapped list of that kind. The same flags apply in check mode.
 
 Pat spaces ordinary expressions and expands simple inline control-flow bodies. When a call needs to wrap, a single continuation aligns with the first argument. Longer calls indent one level and put the closing parenthesis on its own line. Struct literals that exceed 100 columns wrap after `{`, with one field per line and the closing brace aligned with the statement. Existing statement indentation, comments, multiline data tables, and exception-handler layouts guide what it preserves. Types, imports, and control-flow choices belong to the author. Directory traversal skips hidden entries, `bin`, `build`, and symbolic links.
 

@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 typedef struct {
-    size_t vertical_params, vertical_exceptions;
+    size_t vertical_params, vertical_exceptions, vertical_imports, vertical_alternatives;
 } PatOptions;
 
 /* Format a NUL-terminated source file, preserving significant block boundaries. */

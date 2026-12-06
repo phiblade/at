@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 100, INDENT = 4 };
+enum { WIDTH = 100, INDENT = 4, CONTINUATION = 2 * INDENT };
 
 typedef struct {
     Token token;
@@ -100,12 +100,12 @@ static void newline(const Layout *l, size_t extra)
     spaces(l->out, extra);
 }
 
-/* Only commas belonging to this list are break points. Keep nested arguments whole. */
-static size_t next_argument(const Layout *l, size_t a, size_t close)
+/* Only top-level separators are break points. Keep nested items whole. */
+static size_t next_item(const Layout *l, size_t a, size_t close, int separator)
 {
     for (size_t i = a; i < close; ++i) {
         if (opening(l->parts[i].token.kind)) i = l->parts[i].mate;
-        else if (l->parts[i].token.kind == ',') return i + 1;
+        else if (l->parts[i].token.kind == separator) return i + 1;
     }
     return close;
 }
@@ -152,8 +152,8 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
         if (first == close) continue;
         size_t col = span(l, a, first, NULL, base + extra);
         size_t split = 0;
-        for (size_t i = next_argument(l, first, close); i < close;
-             i = next_argument(l, i, close)) {
+        for (size_t i = next_item(l, first, close, ','); i < close;
+             i = next_item(l, i, close, ',')) {
             if (span(l, a, i, NULL, base + extra) > WIDTH) break;
             if (span(l, i, b, NULL, col) <= WIDTH) {
                 split = i;
@@ -170,7 +170,7 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
         if (col > WIDTH || span(l, close, b, NULL, base + extra) > WIDTH) continue;
         bool fits = true;
         for (size_t i = first; i < close;) {
-            size_t end = next_argument(l, i, close);
+            size_t end = next_item(l, i, close, ',');
             if (span(l, i, end, NULL, indent) > WIDTH && wide_struct(l, i, end, indent) == end)
                 fits = false;
             i = end;
@@ -179,7 +179,7 @@ static bool wrap_list(const Layout *l, size_t a, size_t b, size_t base, size_t e
         span(l, a, first, l->out, base + extra);
         size_t row = first;
         for (size_t i = first; i < close;) {
-            size_t end = next_argument(l, i, close);
+            size_t end = next_item(l, i, close, ',');
             if (row != i && span(l, row, end, NULL, indent) > WIDTH) {
                 newline(l, extra + INDENT);
                 render(l, row, i, base, extra + INDENT);
@@ -200,7 +200,7 @@ static void struct_fields(const Layout *l, size_t open, size_t base, size_t extr
 {
     size_t close = l->parts[open].mate;
     for (size_t field = open + 1; field < close;) {
-        size_t end = next_argument(l, field, close);
+        size_t end = next_item(l, field, close, ',');
         newline(l, extra + INDENT);
         render(l, field, end, base, extra + INDENT);
         field = end;
@@ -257,25 +257,30 @@ static void table_rows(const Layout *l, const char *end)
     raw(l->out, from, end - from);
 }
 
-/* Include any final arrow when measuring the last packed row. */
-static size_t signature_rows(const Layout *l, size_t first, size_t stop, size_t tail,
-                             size_t base, size_t limit)
+/* start < first keeps the declaration prefix on the first row (a union alias).
+   tail includes any closing punctuation that stays on the last row. */
+static size_t list_rows(const Layout *l, size_t start, size_t first, size_t stop, size_t tail,
+                        size_t base, int separator, size_t limit)
 {
     size_t count = 0;
-    for (size_t i = first; i < stop; i = next_argument(l, i, stop)) ++count;
-    size_t indent = base + 2 * INDENT, row = first;
+    for (size_t i = first; i < stop; i = next_item(l, i, stop, separator)) ++count;
+    size_t row = start, col = base;
+    if (start == first) {
+        newline(l, CONTINUATION);
+        col += CONTINUATION;
+    }
     for (size_t i = first; i < stop;) {
-        size_t next = next_argument(l, i, stop);
+        size_t next = next_item(l, i, stop, separator);
         size_t end = next == stop ? tail : next;
-        if (i > row && (count <= limit || span(l, row, end, NULL, indent) > WIDTH)) {
-            newline(l, 2 * INDENT);
-            span(l, row, i, l->out, indent);
+        if (i != first && (count <= limit || span(l, row, end, NULL, col) > WIDTH)) {
+            span(l, row, i, l->out, col);
+            newline(l, CONTINUATION);
             row = i;
+            col = base + CONTINUATION;
         }
         i = next;
     }
-    newline(l, 2 * INDENT);
-    return span(l, row, tail, l->out, indent);
+    return span(l, row, tail, l->out, col);
 }
 
 /* Break the longer list when either list alone would fit. */
@@ -301,14 +306,14 @@ static size_t signature_header(const Layout *l, size_t start, size_t open, size_
     }
     if (params) {
         span(l, start, open + 1, l->out, col);
-        signature_rows(l, open + 1, close, close, base, l->options->vertical_params);
+        list_rows(l, open + 1, open + 1, close, close, base, ',', l->options->vertical_params);
         newline(l, 0);
         start = close;
         col = base;
     }
     col = span(l, start, failures ? errors + 1 : end, l->out, col);
     if (failures)
-        col = signature_rows(l, errors + 1, arrow, end, base, l->options->vertical_exceptions);
+        col = list_rows(l, errors + 1, errors + 1, arrow, end, base, ',', l->options->vertical_exceptions);
     return col;
 }
 
@@ -418,6 +423,33 @@ static void embedded_headers(const Layout *l, const char *end)
     raw(l->out, from, end - from);
 }
 
+static bool alias_rhs(const Layout *l)
+{
+    return l->count > 3 && token_is(l->parts[0].token, "type") && l->parts[1].token.kind == TOK_NAME &&
+           l->parts[2].token.kind == '=' && l->parts[3].token.kind != '(';
+}
+
+static bool declaration_list(const Layout *l, size_t base)
+{
+    const Part *p = l->parts;
+    if (p[0].token.kind == TOK_IMPORT) {
+        size_t colon = 1;
+        while (colon < l->count && p[colon].token.kind != ':') ++colon;
+        if (colon + 1 >= l->count) return false;
+        if (span(l, 0, l->count, NULL, base) <= WIDTH) {
+            span(l, 0, l->count, l->out, base);
+        } else {
+            span(l, 0, colon + 1, l->out, base);
+            list_rows(l, colon + 1, colon + 1, l->count, l->count, base, ',', l->options->vertical_imports);
+        }
+        return true;
+    }
+    if (!alias_rhs(l) || next_item(l, 3, l->count, '|') == l->count ||
+        span(l, 0, l->count, NULL, base) <= WIDTH) return false;
+    list_rows(l, 0, 3, l->count, l->count, base, '|', l->options->vertical_alternatives);
+    return true;
+}
+
 static void statement(const Layout *l, const char *end, bool keep, bool table)
 {
     if (keep) {
@@ -432,7 +464,7 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     const Part *p = l->parts;
     size_t base = columns(l->start, l->indent, 0);
     raw(l->out, l->start, l->indent);
-    if (signature(l, base)) return;
+    if (declaration_list(l, base) || signature(l, base)) return;
     int head = p[0].token.kind;
     if (head == TOK_IF || head == TOK_UNLESS || head == TOK_ELSE ||
         head == TOK_WHILE || head == TOK_FOR) {
@@ -453,6 +485,22 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     render(l, 0, l->count, base, 0);
 }
 
+/* Leave the next name pending for the caller. A trailing import comma must
+   not consume the next declaration, even across blank lines or comments. */
+static bool next_import_line(Lexer *scan, size_t indent, bool *grouped)
+{
+    Lexer look = *scan, before;
+    Token next;
+    do {
+        before = look;
+        next = next_token(&look);
+    } while (next.kind == TOK_NEWLINE);
+    if (next.kind != TOK_NAME || (size_t)(next.text - next.line_start) <= indent) return false;
+    if (next.line > scan->line) *grouped = true;
+    *scan = before;
+    return true;
+}
+
 static bool format_layout(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     const char *first_eol = strpbrk(source, "\r\n");
@@ -471,12 +519,15 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                 source_error(path, l.parts[parent].token, "unclosed delimiter");
                 break;
             }
-            if (parent == SIZE_MAX && throws_list && t.kind == TOK_NEWLINE) {
+            if (parent == SIZE_MAX && l.count && t.kind == TOK_NEWLINE) {
                 Token prev = l.parts[l.count - 1].token;
-                if (prev.kind == TOK_THROWS || prev.kind == ',' || prev.kind == '|') {
+                if ((throws_list && (prev.kind == TOK_THROWS || prev.kind == ',' || prev.kind == '|')) ||
+                    (prev.kind == '|' && alias_rhs(&l))) {
                     if (prev.line != t.line) keep = true;
                     continue;
                 }
+                if (l.parts[0].token.kind == TOK_IMPORT && (prev.kind == ':' || prev.kind == ',') &&
+                    next_import_line(&lexer, l.indent, &keep)) continue;
             }
             if (parent == SIZE_MAX) {
                 statement(&l, t.text, keep, table);
@@ -658,21 +709,6 @@ done:
     return ok;
 }
 
-/* The parser accepts a continued selection after the colon or a comma. Peek
-   past blank and comment lines without consuming the next top-level statement. */
-static void import_continuation(Lexer *scan, Token *t, size_t indent, bool *grouped)
-{
-    if (t->kind != TOK_NEWLINE) return;
-    Lexer look = *scan;
-    Token next;
-    do { next = next_token(&look); } while (next.kind == TOK_NEWLINE);
-    if (next.kind == TOK_NAME && (size_t)(next.text - next.line_start) > indent) {
-        if (next.line > t->line + 1) *grouped = true;
-        *scan = look;
-        *t = next;
-    }
-}
-
 static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinned,
                           const char *source, char **formatted)
 {
@@ -696,7 +732,7 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
             t = next_token(&scan);
         } else if (t.kind == ':') {
             t = next_token(&scan);
-            import_continuation(&scan, &t, indent, &grouped);
+            if (t.kind == TOK_NEWLINE && next_import_line(&scan, indent, &grouped)) t = next_token(&scan);
             if (t.kind != TOK_NAME) break;
             do {
                 Token member = t;
@@ -711,7 +747,7 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
                 if (!append_item(&names, item)) { ok = false; goto finish; }
                 if (t.kind != ',') break;
                 t = next_token(&scan);
-                import_continuation(&scan, &t, indent, &grouped);
+                if (t.kind == TOK_NEWLINE && next_import_line(&scan, indent, &grouped)) t = next_token(&scan);
             } while (t.kind == TOK_NAME);
         }
         if (t.kind != TOK_NEWLINE && t.kind != TOK_END) break;
