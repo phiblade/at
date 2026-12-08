@@ -72,6 +72,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-06 | `c9db81e` | point-demo · `d6a67b5`, annotated³ | 2,287 | 4.13 (3.76–24.82) | 63.70 (62.05–85.65) | 127.03 (122.01–134.75) |
 | 2026-12-06 | `35d112e` | warlock-at · `bf4a469`, annotated³ | 25,246 | 32.41 (28.65–43.19) | 638.63 (595.56–704.89) | 1,559.40 (1,465.45–1,635.34) |
 | 2026-12-06 | `c9db81e` | warlock-at · `bf4a469`, annotated³ | 25,246 | 31.09 (28.94–34.55) | 658.31 (586.76–768.73) | 1,488.35 (1,410.36–1,680.88) |
+| 2026-12-08 | `0ecad34` | point-demo · `d6a67b5`, annotated³ | 2,287 | 3.94 (3.68–5.99) | 66.95 (63.08–99.35) | 129.82 (123.30–165.76) |
+| 2026-12-08 | `3f8a68f` | point-demo · `d6a67b5`, annotated³ | 2,287 | 3.97 (3.58–5.08) | 65.90 (61.56–72.14) | 128.82 (123.10–174.77) |
+| 2026-12-08 | `0ecad34` | warlock-at · `bf4a469`, annotated³ | 25,246 | 33.76 (29.42–65.73) | 714.48 (609.89–756.86) | 1,556.08 (1,473.29–1,693.12) |
+| 2026-12-08 | `3f8a68f` | warlock-at · `bf4a469`, annotated³ | 25,246 | 32.52 (29.60–42.27) | 658.08 (606.49–724.35) | 1,548.72 (1,477.93–1,696.85) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
