@@ -286,7 +286,19 @@ twice(five, 32)  # 42
 ten(32)          # 42
 ```
 
-The compiler stores the captures inline and shares the generated function across instances of each literal. A local or result annotation can supply the signature when the compiler can determine a single concrete capture layout. Fields declared with only a callable signature, dynamically selected receiver functions, and native C callback parameters still use function pointers. Supporting arbitrary owning callback fields and adapting captures to C context pointers are separate features.
+The compiler stores the captures inline and shares the generated function across instances of each literal. A local or result annotation can supply the signature when the compiler can determine a single concrete capture layout. Fields declared with only a callable signature and dynamically selected receiver functions use function pointers.
+
+A native function can take a capturing lambda as a plain C callback. For example, suppose `buttons.bind` takes an item ID and a callback with the signature `(): Void`:
+
+```text
+items := [swordId, shieldId]
+for item in items:
+    buttons.bind(item, (): Void => selectItem(item))
+```
+
+If this loop runs once, At generates two C wrappers. Each registration stores a copy of its captures in a separate static slot, so C can invoke either wrapper after the loop or its enclosing function returns. A pointer capture still requires its pointee to live long enough for every callback that uses it.
+
+At counts registrations across direct calls and nested loops with known bounds. It assumes C may retain every registration. A runtime-sized loop, recursion or an indirectly invoked registering function can prevent a bound from being proved. In that case At diagnoses the capturing callback argument. A native API that accepts user data can already use a noncapturing function and an explicitly owned context pointer.
 
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 

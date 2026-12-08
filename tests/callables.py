@@ -13,14 +13,14 @@ with TemporaryDirectory() as tmp:
 
     def check(source, error=None):
         (root / 'main.at').write_text(dedent(source).strip() + '\n')
-        result = subprocess.run([compiler, '--emit-c'], cwd=root, capture_output=True,
+        result = subprocess.run([compiler, '--emit-c', '--cc-arg', '-I.'], cwd=root, capture_output=True,
                                 text=True, timeout=10)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
             return
         assert result.returncode == 0, (source, result.stderr)
         subprocess.run([os.environ.get('CC') or 'cc', '-std=c11', '-pedantic-errors',
-                        '-O2', 'main.c', '-o', 'run'], cwd=root, check=True)
+                        '-O2', '-I.', 'main.c', '-o', 'run'], cwd=root, check=True)
         assert subprocess.run([root / 'run'], timeout=5).returncode == 42, source
 
     (root / 'ops.at').write_text(dedent("""
@@ -378,12 +378,143 @@ with TemporaryDirectory() as tmp:
     """))
     check("import config\n42 if config.answer == 42 and config.plusSeven(1) == 8")
 
-    (root / 'foreign.at').write_text("type Step = (I64): I64\ninstall := (f: Step): I64\n")
+    (root / 'foreign.at').write_text(dedent("""
+        header "callbacks.h"
+        type Step = (I64): I64
+        install := (f: Step): I64
+        invoke := (index: I64, n: I64): I64
+        type Action = (): Void
+        saveAction := (action: Action): Void
+        runAction := (): Void
+        store := (n: I64): Void
+        load := (): I64
+    """))
+    (root / 'callbacks.h').write_text(dedent("""
+        #include <stdint.h>
+        typedef int64_t (*step)(int64_t);
+        static step saved[64];
+        static int64_t used, stored;
+        static void (*action)(void);
+        static void saveAction(void (*f)(void)) { action = f; }
+        static void runAction(void) { action(); }
+        static void store(int64_t n) { stored = n; }
+        static int64_t load(void) { return stored; }
+        static int64_t install(step f) { saved[used++] = f; return used; }
+        static int64_t invoke(int64_t i, int64_t n) { return saved[i](n); }
+    """))
+
+    check("""
+        import foreign
+        bind := (item: I64): Void => foreign.saveAction((): Void => foreign.store(item))
+        bind(42)
+        foreign.runAction()
+        foreign.load()
+    """)
+
+    check("""
+        import foreign
+        configure := (base: I64): I64 =>
+            bind := (n: I64) => foreign.install((x: I64) => x + n + base)
+            bind(10)
+            bind(12)
+        configure(10)
+        foreign.invoke(0, 0) + foreign.invoke(1, 0)
+    """)
+
+    check("""
+        import foreign
+        configure := (base: I64): I64 =>
+            registerMore := (n: I64) => foreign.install((x: I64) => x + n + base)
+            foreign.install(registerMore)
+        configure(10)
+    """, "cannot bound registrations")
+
+    # C retains callbacks after both the registration loop and the At helper
+    # return. Repeating the helper gets a separate set of captured values.
+    check("""
+        import foreign
+        bind := (base: I64): I64 =>
+            items := [base, base + 1, base + 2]
+            for item in items:
+                foreign.install((n: I64) => n + item)
+            0
+        bind(10)
+        bind(20)
+        42 if foreign.invoke(5, 1) == 23 and foreign.invoke(0, 4) == 14 and foreign.invoke(2, 0) == 12
+    """)
+
     check("""
         import foreign
         make := (n: I64) => (x: I64) => x + n
-        foreign.install(make(10))
-    """, "plain function pointer")
+        for j from 4 to 0 by -2:
+            for i from 1 to 4 by 2:
+                args := {make(i * j)}
+                foreign.install(..args)
+        42 if foreign.invoke(1, 0) == 12 and foreign.invoke(3, 0) == 6
+    """)
+
+    check("""
+        import foreign
+        bind := (n: I64) => foreign.install((x: I64) => x + n)
+        i: ~I64 := 0
+        while i < 3:
+            bind(i)
+            i += 1
+        42
+    """, "cannot bound registrations")
+
+    check("""
+        import foreign
+        bind := (n: I64): I64 =>
+            foreign.install((x: I64) => n + x)
+            bind(n - 1) if n > 0 else 42
+        bind(2)
+    """, "cannot bound registrations")
+
+    check("""
+        import foreign
+        bind := (n: I64): I64 =>
+            ptr := &n
+            foreign.install((x: I64) => @ptr + x)
+        bind(42)
+    """, "retained C callback captures the address")
+
+    check("""
+        import foreign
+        register := (n: I64) => foreign.install((x: I64) => n + x)
+        dispatch := (n: I64) => match n: _: (value: I64) => register(value)
+        i: ~I64 := 0
+        while i < 3:
+            dispatch(i)
+            i += 1
+        42
+    """, "cannot bound registrations")
+
+    # The single registration inside a callback gives no bound on how often C
+    # can invoke that callback, including a reentrant invocation.
+    check("""
+        import foreign
+        registerMore := (n: I64): I64 =>
+            foreign.install((x: I64) => x + n)
+        foreign.install(registerMore)
+    """, "cannot bound registrations")
+
+    # A plain function has no environment. No registration bound is needed.
+    check("""
+        import foreign
+        inc := (n: I64) => n + 1
+        i: ~I64 := 0
+        while i < 3:
+            foreign.install(inc)
+            i += 1
+        foreign.invoke(2, 41)
+    """)
+
+    check("""
+        import foreign
+        bind := (n: I64) => foreign.install((x: Bool) => n)
+        bind(42)
+    """, "incompatible function signature")
 
     # Previous declaration words are available as ordinary identifiers.
     check("""

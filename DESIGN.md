@@ -441,6 +441,8 @@ type Operation = (I64, I64): I64
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend uses a function pointer for a noncapturing callable and an inline environment passed to a shared function for a concrete closure.
 
+When a direct native call takes a bare function pointer, At can register a capturing callable if it can bound the number of registrations at compile time. Each registration receives its own static capture storage and a C wrapper with the declared signature. At counts calls from the entry point through direct At helpers, including fixed-array, known-enum and constant-range loops. C may retain every callback for the lifetime of the program. An unbounded registration is a compile error at the callback argument.
+
 Named functions and standalone lambdas currently require parameter types. Specializing unannotated parameters for the argument types used is a design proposal. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
 ## Exceptions and panics
@@ -953,6 +955,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
+- **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.
 - Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
 - Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
 - Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.

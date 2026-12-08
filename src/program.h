@@ -173,6 +173,13 @@ typedef struct Capture {
     struct Capture *next;
 } Capture;
 
+typedef struct NativeCallback {
+    struct Expr *call, *argument;
+    Type *signature;
+    size_t id, slots;
+    struct NativeCallback *next;
+} NativeCallback;
+
 typedef struct Expr {
     ExprKind kind;
     Token token;
@@ -193,6 +200,7 @@ typedef struct Expr {
     struct Expr *next_check;
     struct PointerOrigin *return_checks;
     Type *expected;
+    NativeCallback *native_callback; /* Adapt this argument at a native call boundary. */
     Type *injection; /* Destination alternative selected by a contextual conversion. */
     bool module_init; /* Checked in a module initializer, where array literals have static backing. */
     bool unevaluated; /* Inside a sizeof operand. */
@@ -238,7 +246,9 @@ typedef struct Expr {
             struct Expr *callee;
             Token spread;
             struct Expr *spread_source; /* Shared base of the checked field arguments. */
-            Function *target;
+            Function *target, *owner;
+            struct Loop *loop; /* Innermost repeating context within the caller. */
+            struct Expr *next_caller; /* Incoming direct calls, for native callback bounds. */
             int failure_suffix; /* '?', '!', or zero for an ordinary call. */
             bool argument_panic_bypasses_handlers;
             struct Match *handlers;
@@ -364,6 +374,7 @@ typedef struct {
 
 typedef struct Loop {
     Token keyword;
+    struct Loop *outer;
     Expr *precondition; /* For do/while, the body's final expression supplies the test. */
     ForLoop *iteration;
     FieldLoop *fields;
@@ -426,7 +437,10 @@ struct Function {
     Type *closure_type;
     struct GenericBody *callable_body; /* Source retained for concrete callback parameters. */
     bool body_bound;
-    bool address_taken;
+    bool address_taken, native_entry;
+    struct Expr *callers;
+    size_t invocations;
+    bool counting, counted;
     bool unevaluated_lambda;
 };
 
@@ -497,6 +511,7 @@ typedef struct {
     Type *variants;
     Type *callables; /* Dependency-first for C typedef declarations. */
     VariantConversion *conversions;
+    NativeCallback *native_callbacks;
     Type *arrays;
     RangeTable *tables;
     Alternative *exception_types;

@@ -31,6 +31,8 @@ typedef struct Scope {
     Function *function;
     Statement *locals;
     Statement *current;
+    Loop *loop;
+    Function *inline_owner; /* Isolated match/handler arm emitted inside this function. */
 } Scope;
 
 /* Lexical destinations for failures. Deferred type checks keep these arena nodes. */
@@ -141,6 +143,7 @@ typedef union {
     TypeNameLiteral type_name_literal;
     GenericBody generic;
     Capture capture;
+    NativeCallback native_callback;
     PointerOrigin origin;
     UnusedLocal unused;
 } Node;
@@ -177,7 +180,7 @@ typedef struct {
     unsigned static_steps;
     Member *parsing_types;
     const Scope *type_scope;
-    size_t next_instance_id, next_shape_id;
+    size_t next_instance_id, next_shape_id, next_callback_id;
     Structure *shapes;
     unsigned instance_depth;
     bool init;
@@ -3773,6 +3776,28 @@ static Type *handler_payload_type(Parser *p, Expr *labels)
     return variant_type(p, members);
 }
 
+static Loop *enclosing_loop(const Scope *scope)
+{
+    for (const Scope *s = scope; s && s->function == scope->function; s = s->parent)
+        if (s->loop) return s->loop;
+    return NULL;
+}
+
+static Function *execution_owner(const Scope *scope)
+{
+    for (const Scope *s = scope; s; s = s->parent) {
+        if (s->function) return s->function;
+        if (s->inline_owner) return s->inline_owner;
+    }
+    return NULL;
+}
+
+/* Arm parameters have an isolated name scope but the arm executes inline. */
+static Scope inline_arm_scope(const Scope *scope)
+{
+    return (Scope){.inline_owner = execution_owner(scope), .loop = enclosing_loop(scope)};
+}
+
 static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *result)
 {
     Match *handlers = call->call.handlers;
@@ -3794,7 +3819,7 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
         }
         Function *mapper = prepare_wrapper(p, scope, arm);
         Scope nested = {.function = scope->function, .parent = scope};
-        if (arm->lambda) nested = (Scope){0}; /* Same noncapturing parameter scope as match arms. */
+        if (arm->lambda) nested = inline_arm_scope(scope);
         if (arm->parameter) {
             Statement *param = arm->parameter;
             if (!arm->labels) fail(p, param->name, "use a typed handler to bind the exception payload");
@@ -4188,7 +4213,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             arm->input_type = narrow;
             if (arm->guard)
                 resolve(p, scope, arm->guard, &condition_context);
-            Scope arm_scope = arm->lambda ? (Scope){0} : nested;
+            Scope arm_scope = arm->lambda ? inline_arm_scope(scope) : nested;
             if (!arm->lambda) {
                 arm_scope.condition = arm->guard;
                 arm_scope.condition_true = true;
@@ -4255,6 +4280,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->contains_call = arg->contains_call;
             break;
         }
+        expr->call.owner = execution_owner(scope);
+        expr->call.loop = enclosing_loop(scope);
         FailureScope *outer = p->failures;
         expr->call.failure_scope = expr->call.handlers ? failure_scope(p, NULL, expr) : outer;
         Type *result;
@@ -4793,6 +4820,8 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
 {
     Scope nested = {.parent = scope, .function = scope->function};
     ForLoop *iteration = loop->iteration;
+    loop->outer = enclosing_loop(scope);
+    nested.loop = loop;
     if (loop->fields) {
         resolve_field_loop(p, scope, loop);
         return;
@@ -4820,7 +4849,7 @@ static void resolve_loop(Parser *p, const Scope *scope, Loop *loop)
             }
         }
     } else if (loop->precondition) {
-        resolve(p, scope, loop->precondition, &condition_context);
+        resolve(p, &nested, loop->precondition, &condition_context);
         nested.condition = loop->precondition;
         nested.condition_true = true;
     }
@@ -5187,6 +5216,30 @@ static Type *arithmetic_type(Parser *p, const Expr *expr)
     return right->type->pointee ? right->type : &i64_type;
 }
 
+static void native_callback_argument(Parser *p, Expr *call, Expr *arg, Member *param)
+{
+    Type *signature = param->type.resolved;
+    if (!signature->call_result || signature->closure) return;
+    Type *actual = concrete_result(p, arg, signature);
+    if (!matches_capture_contract(actual, signature)) return;
+    arg->expected = actual;
+    if (call->unevaluated) return;
+    Program *program = &p->unit->program;
+    NativeCallback *cb = &allocate(p)->native_callback;
+    *cb = (NativeCallback){.call = call, .argument = arg, .signature = signature,
+                          .id = ++p->next_callback_id, .next = program->native_callbacks};
+    program->native_callbacks = arg->native_callback = cb;
+    actual->closure->native_entry = true;
+}
+
+static Function *native_receiver(Expr *call)
+{
+    Function *f = call->call.target;
+    if (!f && call->call.callee->type_known)
+        f = known_receiver(call->call.callee);
+    return f && is_external(f) ? f : NULL;
+}
+
 static void check_spread(Parser *p, Expr *call)
 {
     Token where = call->call.spread;
@@ -5204,8 +5257,10 @@ static void check_spread(Parser *p, Expr *call)
         arg->type = field->type.resolved;
         arg->writable = source->writable && field->writable;
         arg->expected = param->type.resolved;
-        check_value_type(p, arg, arg->expected);
+        arg->type_known = true;
         arg->operands.field = field;
+        if (native_receiver(call)) native_callback_argument(p, call, arg, param);
+        check_value_type(p, arg, arg->expected);
         tail = &arg->next_argument;
         param = param->next;
     }
@@ -5233,7 +5288,7 @@ static void queue_pointer_source(Parser *p, PointerOrigin **pending, Expr *sourc
 
 /* Track addresses separately from the values loaded through them. Returning &p
    exposes the slot; returning *(&p) exposes whatever p holds. */
-typedef enum { RETURN_VALUE, MODULE_STORE, THROWN_PAYLOAD, HANDLER_RESULT } EscapeKind;
+typedef enum { RETURN_VALUE, MODULE_STORE, THROWN_PAYLOAD, HANDLER_RESULT, NATIVE_CALLBACK } EscapeKind;
 
 static bool outlives_handler(const Expr *base, size_t outer_local_id)
 {
@@ -5297,6 +5352,8 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
                 continue;
             if (base->kind == NAME_REF && kind == HANDLER_RESULT)
                 fail(p, e->token, "handler cannot return the address of a local");
+            if (base->kind == NAME_REF && kind == NATIVE_CALLBACK)
+                fail(p, e->token, "retained C callback captures the address of a local or parameter");
             if (base->kind == NAME_REF && kind == THROWN_PAYLOAD)
                 fail(p, e->token, "exception payload contains the address of a local or parameter");
             if (base->kind == NAME_REF && module_store)
@@ -5986,6 +6043,91 @@ static void check_implicit_result(Parser *p, Expr *value)
     }
 }
 
+/* A C declaration gives no upper bound on how long it can retain a callback.
+   Reserve a fresh slot for every possible registration over the program's life. */
+static size_t loop_iterations(const Loop *loop)
+{
+    const ForLoop *it = loop->iteration;
+    if (!it) return SIZE_MAX;
+    if (!it->stop) {
+        Type *source = it->variable.expr->operands.left->type;
+        if (source->table) return source->table->count;
+        if (source->element && (uint64_t)source->length < SIZE_MAX) return (size_t)source->length;
+        return SIZE_MAX;
+    }
+    int64_t start, stop, step;
+    if (!known_integer(it->variable.expr, &start) || !known_integer(it->stop, &stop) ||
+        !known_integer(it->step, &step) || !step) return SIZE_MAX;
+    if (step > 0 ? start >= stop : start <= stop) return 0;
+    uint64_t distance = step > 0 ? (uint64_t)stop - start : (uint64_t)start - stop;
+    uint64_t stride = step > 0 ? (uint64_t)step : 0 - (uint64_t)step;
+    uint64_t count = 1 + (distance - 1) / stride;
+    return count < SIZE_MAX ? (size_t)count : SIZE_MAX;
+}
+
+static size_t invocation_bound(Function *owner, unsigned depth);
+
+static size_t call_bound(const Expr *call, unsigned depth)
+{
+    size_t bound = 1;
+    for (Loop *loop = call->call.loop; loop; loop = loop->outer) {
+        size_t count = loop_iterations(loop);
+        if (!count) return 0;
+        bound = bound > SIZE_MAX / count ? SIZE_MAX : bound * count;
+    }
+    size_t calls = invocation_bound(call->call.owner, depth);
+    return calls > SIZE_MAX / bound ? SIZE_MAX : calls * bound;
+}
+
+static size_t invocation_bound(Function *f, unsigned depth)
+{
+    if (!f) return 1; /* Program entry. */
+    if (f->counted) return f->invocations;
+    /* Concrete At closure calls carry their target in the layout. A native
+       wrapper or an escaped thin pointer can also enter from unknown code. */
+    if (f->native_entry || (f->address_taken && !f->closure_type) || f->counting || depth >= MAX_DEPTH)
+        return SIZE_MAX;
+    f->counting = true;
+    size_t total = 0;
+    for (Expr *call = f->callers; call; call = call->call.next_caller) {
+        size_t count = call_bound(call, depth + 1);
+        if (count >= SIZE_MAX - total) { total = SIZE_MAX; break; }
+        total += count;
+    }
+    f->counting = false;
+    f->counted = true;
+    return f->invocations = total;
+}
+
+static void size_native_callbacks(Parser *p)
+{
+    Program *program = &p->unit->program;
+    if (!program->native_callbacks) return;
+    for (SourceFile *file = program->files; file; file = file->next) {
+        for (Expr *e = file->checks; e; e = e->next_check) {
+            if (e->kind != CALL || e->unevaluated) continue;
+            Function *f = e->call.target;
+            if (!f) f = known_receiver(e->call.callee);
+            if (!f || is_external(f)) continue;
+            e->call.next_caller = f->callers;
+            f->callers = e;
+        }
+    }
+    size_t total = 0;
+    for (NativeCallback *cb = program->native_callbacks; cb; cb = cb->next) {
+        p->file = cb->call->file;
+        cb->slots = call_bound(cb->call, 0);
+        if (cb->slots == SIZE_MAX)
+            fail(p, cb->argument->token, "cannot bound registrations of this capturing C callback; use a callback with a context pointer");
+        /* Even unreachable code needs a valid function pointer in generated C. */
+        if (!cb->slots) cb->slots = 1;
+        if (cb->slots > STATIC_LIMIT - total)
+            fail(p, cb->argument->token, "static C callback wrappers exceed the compiler's code generation limit");
+        total += cb->slots;
+        check_pointer_escape(p, cb->argument, NATIVE_CALLBACK, 0);
+    }
+}
+
 static bool check_files(Parser *p) {
     if (setjmp(p->failed))
         return false;
@@ -6072,6 +6214,18 @@ static bool check_files(Parser *p) {
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
     finish_inputs(p, NULL);
+    for (SourceFile *file = program->files; file; file = file->next) {
+        for (Expr *call = file->checks; call; call = call->next_check) {
+            if (call->kind != CALL || call->call.spread.kind) continue;
+            Function *f = native_receiver(call);
+            if (!f) continue;
+            Member *param = f->parameters;
+            for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument, param = param->next) {
+                p->file = file;
+                native_callback_argument(p, call, arg, param);
+            }
+        }
+    }
     AT_PHASE(timer, "resolve bodies and specialize");
     p->unevaluated = false;
     check_escaping_failures(p);
@@ -6270,6 +6424,7 @@ static bool check_files(Parser *p) {
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
     }
+    size_native_callbacks(p);
     AT_PHASE(timer, "check types, calls and escapes");
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         p->file = file;

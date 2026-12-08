@@ -256,7 +256,9 @@ static void emit_call(FILE *out, const Expr *expr, size_t result)
         if (expr->call.arguments || result) fputs(", ", out);
     }
     for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
+        if (arg->native_callback) fprintf(out, "at_bind_%zu(", arg->native_callback->id);
         emit_value(out, arg);
+        if (arg->native_callback) fputc(')', out);
         if (arg->next_argument)
             fputs(", ", out);
     }
@@ -1705,6 +1707,49 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "        e->next = at_free_slot;\n        at_free_slot = e;\n        e = next;\n    }\n    at_unlock_slots();\n}\n", out);
 }
 
+static void emit_native_callback(FILE *out, const NativeCallback *cb)
+{
+    Function *f = cb->argument->type->closure;
+    size_t id = cb->id;
+    source_file(out, cb->call->file->path);
+    fprintf(out, "#line %zu\nstatic ", cb->argument->token.line);
+    emit_type(out, f->closure_type);
+    fprintf(out, " at_env_%zu[%zu];\n", id, cb->slots);
+    for (size_t i = 0; i < cb->slots; ++i) {
+        fputs("static ", out);
+        callable_result(out, f->result.resolved, f->errors);
+        fprintf(out, " at_callback_%zu_%zu", id, i);
+        parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, NULL);
+        fputs(" { ", out);
+        if (f->result.resolved != &void_type || f->errors) fputs("return ", out);
+        function_name(out, f);
+        fprintf(out, "(at_env_%zu[%zu]", id, i);
+        for (Member *m = f->parameters; m; m = m->next) {
+            fputs(", ", out);
+            variable_name(out, 0, m->name);
+        }
+        if (f->errors && f->result.resolved != &void_type) fputs(", at_result", out);
+        fputs("); }\n", out);
+    }
+    fputs("static ", out);
+    emit_type(out, cb->signature);
+    fprintf(out, " at_bind_%zu(", id);
+    emit_type(out, f->closure_type);
+    fputs(" env) {\n", out);
+    if (cb->slots == 1) {
+        fprintf(out, "    at_env_%zu[0] = env; return at_callback_%zu_0;\n", id, id);
+    } else {
+        fputs("    static ", out);
+        emit_type(out, cb->signature);
+        fputs(" const wrappers[] = {", out);
+        for (size_t i = 0; i < cb->slots; ++i)
+            fprintf(out, "%sat_callback_%zu_%zu", i ? ", " : "", id, i);
+        fprintf(out, "};\n    static size_t next;\n    size_t slot = next++;\n"
+                     "    at_env_%zu[slot] = env; return wrappers[slot];\n", id);
+    }
+    fputs("}\n", out);
+}
+
 void emit_program(FILE *out, Program *program) {
     bool signed_shift_helper = false;
     for (SourceFile *file = program->files; file; file = file->next)
@@ -1910,6 +1955,8 @@ void emit_program(FILE *out, Program *program) {
             fputs(";\n", out);
         }
     }
+    for (NativeCallback *cb = program->native_callbacks; cb; cb = cb->next)
+        emit_native_callback(out, cb);
     for (Statement *s = program->static_backings.first; s; s = s->next)
         static_definition(out, s);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
