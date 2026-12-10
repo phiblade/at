@@ -2,7 +2,7 @@
 
 *at: where it's at*
 
-At is a small systems language for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
+At is a small general-purpose programming language with manual memory management for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
 `static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `enum tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
 
