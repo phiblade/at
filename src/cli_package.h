@@ -9,7 +9,7 @@ typedef struct {
 } NamedPackage;
 
 typedef struct {
-    const char *owner, *name, *target;
+    const char *owner, *name, *target, *directory;
 } PackageEdge;
 
 typedef struct {

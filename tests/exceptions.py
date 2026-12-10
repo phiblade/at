@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
@@ -13,7 +14,7 @@ with TemporaryDirectory() as temp:
 
     def build(source, slots=1, error=None):
         entry.write_text(dedent(source).strip() + "\n")
-        result = subprocess.run([compiler, "--emit-c", "--exception-slots", str(slots)],
+        result = subprocess.run([compiler, *package_args(root), "--emit-c", "--exception-slots", str(slots)],
                                 cwd=root, capture_output=True, text=True, timeout=10)
         if error:
             assert result.returncode == 1 and error in result.stderr, result
@@ -27,7 +28,7 @@ with TemporaryDirectory() as temp:
             assert message in result.stderr, result
         return result
 
-    (root / "ports.at").write_text(dedent("""
+    public_fixture(root, "ports", dedent("""
         struct InvalidPort: value: I64
         read := (x: I64): I64 throws InvalidPort =>
             if x > 65535: throw InvalidPort{x}
@@ -357,7 +358,7 @@ with TemporaryDirectory() as temp:
 
     # A read-only module callback can initialize another binding through an
     # indirect call. The declared contract needs no pool slots.
-    (root / "startup.at").write_text(dedent("""
+    public_fixture(root, "startup", dedent("""
         struct Error: n: I64
         type Reader = (): I64 throws Error
         read := (): I64 throws Error => 42

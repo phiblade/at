@@ -44,7 +44,7 @@ def expression(rng, depth):
 
 def expressions(at, root, rng):
     declarations = [
-        "import @stdio",
+        "import stdio",
         "mark := (trace: ~I64@, v: I64): I64 =>",
         "    trace @= (@trace * 19 + 1 + (v & 7)) % 65521",
         "    v",
@@ -127,7 +127,7 @@ def unsigned_constants(at, root):
     masks = [(0, "U64(0)"), (maximum, "!U64(0)")]
     masks.extend((1 << bit, f"U64(1) << {bit}") for bit in range(64))
     ops = ["==", "!=", "<", ">", "<=", ">="]
-    checks = ["import flags", "import @stdio", "verify := (): I64 =>"]
+    checks = ["import stdio", "verify := (): I64 =>"]
     flags = ["truth := (x: U64): I64 => 41 if x else 1",
              "classify := (x: U64): I64 =>", "    match x:",
              "        0: 2", f"        {high}: 3", f"        {maximum}: 4", "        _: 5",
@@ -145,8 +145,8 @@ def unsigned_constants(at, root):
             ("compare", f", U64({high})", expected),
         ]:
             flags.append(f"{name}{i} := {name}(mask{i}{args})")
-            checks.extend([f"    if flags.{name}{i} != {answer} or "
-                           f"flags.{name}(flags.mask{i}{args}) != {answer}:",
+            checks.extend([f"    if {name}{i} != {answer} or "
+                           f"{name}(mask{i}{args}) != {answer}:",
                            f'        stdio.puts("{name}({expr})")', "        return 1"])
     (root / "flags.at").write_text("\n".join(flags) + "\n")
     (root / "main.at").write_text("\n".join(checks + ["    0", "verify()", ""]))
@@ -159,8 +159,8 @@ def modules(at, root, rng, size):
     dep = root / "external"
     app.mkdir(exist_ok=True)
     dep.mkdir(exist_ok=True)
-    (dep / "index.at").write_text("value := 7\n")
-    (app / "scores.at").write_text("value := 19\n")
+    (dep / "index.at").write_text("export value := 7\n")
+    (app / "scores.at").write_text("local := 19\n")
     graph = ["--package", "app", str(app), "--as", "game", "--dep", "app", "scores", "dep",
              "--package", "dep", str(dep)]
     values = []
@@ -170,14 +170,17 @@ def modules(at, root, rng, size):
         parents = [] if i == 0 else sorted({i - 1, rng.randrange(i)})
         names = [f"import node{j} as p{j}" for j in parents]
         total = " + ".join([str(offset), *(f"p{j}.value" for j in parents)])
-        (app / f"node{i}.at").write_text("\n".join([*names, f"value := ({total}) % 251", ""]))
+        node_dir = app / f"node{i}"
+        node_dir.mkdir(exist_ok=True)
+        (node_dir / "data.at").write_text("\n".join([*names, f"export value := ({total}) % 251", ""]))
+        graph.extend(["--alias", "app", f"node{i}", "app", str(node_dir)])
         values.append((offset + sum(values[j] for j in parents)) % 251)
         imports.append(f"import node{i} as n{i}")
-    imports.extend(["import @scores as external", "import scores as local"])
+    imports.append("import scores as external")
     # Check each node independently so swapping values cannot cancel out.
     body = ["verify := (): I64 =>",
             *(f"    if n{i}.value != {value}: return 1" for i, value in enumerate(values)),
-            "    0 if local.value == 19 and external.value == 7 else 1", "verify()", ""]
+            "    0 if local == 19 and external.value == 7 else 1", "verify()", ""]
     for _ in range(2):
         rng.shuffle(imports)
         (app / "main.at").write_text("\n".join(imports + body))

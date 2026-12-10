@@ -1,2 +1,4 @@
 name: point-demo
 source: src
+aliases:
+  geometry: ./src/geometry

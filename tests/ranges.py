@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
         else:
@@ -87,7 +88,7 @@ with TemporaryDirectory() as temp:
     run(0)
 
     # The range is empty, but a dynamic zero step must still fail before the body.
-    (root / "lib.at").write_text("count := (by: I64): I64 =>\n  for i from 0 to 0 by by: i\n  42\n")
+    public_fixture(root, "lib", "count := (by: I64): I64 =>\n  for i from 0 to 0 by by: i\n  42\n")
     build("import lib\nlib.count(0)")
     run(1, "lib.at:2: range step must be nonzero")
 

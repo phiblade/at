@@ -13,35 +13,25 @@ static AtPackage *find_package(PackageArgs *args, const char *id)
     return NULL;
 }
 
-static bool available_name(const char *root, const char *name)
+static bool available_name(const char *name)
 {
-    char *path = malloc(strlen(root) + strlen(name) + sizeof "//index.at");
-    if (!path) { perror("at"); return false; }
-    const char *suffixes[] = {".at", "/index.at"};
-    for (size_t i = 0; i < 2; ++i) {
-        sprintf(path, "%s/%s%s", root, name, suffixes[i]);
-        struct stat info;
-        if (stat(path, &info) == 0) {
-            fprintf(stderr, "at: dependency namespace '%s' conflicts with %s (choose an alias)\n", name, path);
-            free(path);
-            return false;
-        }
-        if (errno != ENOENT && errno != ENOTDIR) {
-            perror(path);
-            free(path);
-            return false;
-        }
-    }
-    free(path);
-    return true;
+    if (!builtin_directory(name)) return true;
+    fprintf(stderr, "at: alias '%s' conflicts with a built-in package\n", name);
+    return false;
 }
 
 static bool valid_namespace(const char *kind, const char *name)
 {
     Lexer lexer = {name, name, 1};
-    Token token = next_token(&lexer);
-    if (token.kind == TOK_NAME && token.length == strlen(name)) return true;
-    fprintf(stderr, "at: %s '%s' must be an At identifier\n", kind, name);
+    const char *cursor = name;
+    for (;;) {
+        Token part = next_token(&lexer);
+        if (part.kind != TOK_NAME || part.text != cursor) break;
+        cursor += part.length;
+        if (!*cursor) return true;
+        if (*cursor++ != '.' || next_token(&lexer).kind != '.') break;
+    }
+    fprintf(stderr, "at: %s '%s' must contain dot-separated At identifiers\n", kind, name);
     return false;
 }
 
@@ -55,7 +45,7 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
         }
         const char *alias = p->package.alias;
         if (alias && (!valid_namespace("package alias", alias) ||
-                      (!exclude_c_runtime && !available_name(AT_LIBRARY_DIR, alias))))
+                      (!exclude_c_runtime && !available_name(alias))))
             return false;
         struct stat info;
         if (stat(p->package.source_dir, &info) < 0 || !S_ISDIR(info.st_mode)) {
@@ -80,11 +70,17 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
                 fprintf(stderr, "at: duplicate dependency namespace '%s'\n", e.name);
                 return false;
             }
-        if (!exclude_c_runtime && !available_name(AT_LIBRARY_DIR, e.name)) return false;
+        if (!exclude_c_runtime && !available_name(e.name)) return false;
+        const char *directory = e.directory ? e.directory : target->source_dir;
+        struct stat info;
+        if (stat(directory, &info) != 0 || !S_ISDIR(info.st_mode)) {
+            fprintf(stderr, "at: expected a directory for alias '%s': %s\n", e.name, directory);
+            return false;
+        }
         AtDependency *items = realloc(owner->dependencies, (owner->dependency_count + 1) * sizeof *items);
         if (!items) { perror("at"); return false; }
         owner->dependencies = items;
-        items[owner->dependency_count++] = (AtDependency){e.name, target};
+        items[owner->dependency_count++] = (AtDependency){e.name, target, directory};
     }
     return true;
 }

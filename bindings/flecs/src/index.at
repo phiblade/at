@@ -2,399 +2,399 @@
 
 header "flecs.h"
 
-type ecs_build_info_t
-type ecs_bulk_desc_t
-type ecs_component_desc_t:
+export type ecs_build_info_t
+export type ecs_bulk_desc_t
+export type ecs_component_desc_t:
     entity: ~ecs_entity_t
     type: ~ecs_type_info_t
-type ecs_component_record_t
-type ecs_ctx_free_t = (~Void@): Void
-type ecs_delete_empty_tables_desc_t
-type ecs_entities_t:
+export type ecs_component_record_t
+export type ecs_ctx_free_t = (~Void@): Void
+export type ecs_delete_empty_tables_desc_t
+export type ecs_entities_t:
     ids: ecs_entity_t@
     count: I32
     alive_count: I32
-type ecs_entity_desc_t:
+export type ecs_entity_desc_t:
     id: ~ecs_entity_t
     name: CChar~@
     symbol: CChar~@
     use_low_id: ~CBool
-type ecs_entity_t = ecs_id_t
-type ecs_event_desc_t
-type ecs_fini_action_t = (~ecs_world_t@, ~Void@): Void
-type ecs_flags32_t = U32
-type ecs_flags64_t = U64
-type ecs_id_t = U64
-type ecs_iter_action_t = (~ecs_iter_t@): Void
-type ecs_iter_t:
+export type ecs_entity_t = ecs_id_t
+export type ecs_event_desc_t
+export type ecs_fini_action_t = (~ecs_world_t@, ~Void@): Void
+export type ecs_flags32_t = U32
+export type ecs_flags64_t = U64
+export type ecs_id_t = U64
+export type ecs_iter_action_t = (~ecs_iter_t@): Void
+export type ecs_iter_t:
     world: ~ecs_world_t@
     count: I32
     entities: ecs_entity_t@
     delta_time: CFloat
     ctx: ~Void@
-type ecs_map_t
-type ecs_observer_desc_t
-type ecs_observer_t
-type ecs_pipeline_desc_t
-type ecs_poly_t = Void
-type ecs_query_count_t:
+export type ecs_map_t
+export type ecs_observer_desc_t
+export type ecs_observer_t
+export type ecs_pipeline_desc_t
+export type ecs_poly_t = Void
+export type ecs_query_count_t:
     results: I32
     entities: I32
     tables: I32
-type ecs_query_desc_t:
+export type ecs_query_desc_t:
     expr: CChar~@
     flags: ~ecs_flags32_t
-type ecs_query_group_info_t
-type ecs_query_t
-type ecs_ref_t:
+export type ecs_query_group_info_t
+export type ecs_query_t
+export type ecs_ref_t:
     entity: ecs_entity_t
-type ecs_size_t = I32
-type ecs_strbuf_t
-type ecs_system_desc_t:
+export type ecs_size_t = I32
+export type ecs_strbuf_t
+export type ecs_system_desc_t:
     entity: ~ecs_entity_t
     query: ~ecs_query_desc_t
     phase: ~ecs_entity_t
     callback: ~ecs_iter_action_t
     ctx: ~Void~@
-type ecs_system_t
-type ecs_table_range_t:
+export type ecs_system_t
+export type ecs_table_range_t:
     table: ~ecs_table_t@
     offset: I32
     count: I32
-type ecs_table_record_t
-type ecs_table_t
-type ecs_term_ref_t
-type ecs_term_t
-type ecs_type_hooks_t
-type ecs_type_info_t:
+export type ecs_table_record_t
+export type ecs_table_t
+export type ecs_term_ref_t
+export type ecs_term_t
+export type ecs_type_hooks_t
+export type ecs_type_info_t:
     size: ~ecs_size_t
     alignment: ~ecs_size_t
-type ecs_type_t
-type ecs_value_t
-type ecs_var_t
-type ecs_world_info_t
-type ecs_world_t
+export type ecs_type_t
+export type ecs_value_t
+export type ecs_var_t
+export type ecs_world_info_t
+export type ecs_world_t
 
-EcsAlias: ecs_entity_t
-EcsAny: ecs_entity_t
-EcsCanToggle: ecs_entity_t
-EcsChildOf: ecs_entity_t
-EcsConstant: ecs_entity_t
-EcsCopy: ecs_entity_t
-EcsDelete: ecs_entity_t
-EcsDependsOn: ecs_entity_t
-EcsDisabled: ecs_entity_t
-EcsDontFragment: ecs_entity_t
-EcsDontInherit: ecs_entity_t
-EcsEmpty: ecs_entity_t
-EcsExclusive: ecs_entity_t
-EcsFlecs: ecs_entity_t
-EcsFlecsCore: ecs_entity_t
-EcsInherit: ecs_entity_t
-EcsInheritable: ecs_entity_t
-EcsIsA: ecs_entity_t
-EcsModule: ecs_entity_t
-EcsMonitor: ecs_entity_t
-EcsName: ecs_entity_t
-EcsNotQueryable: ecs_entity_t
-EcsObserver: ecs_entity_t
-EcsOnAdd: ecs_entity_t
-EcsOnDelete: ecs_entity_t
-EcsOnDeleteTarget: ecs_entity_t
-EcsOnInstantiate: ecs_entity_t
-EcsOnInstantiateChildren: ecs_entity_t
-EcsOnLoad: ecs_entity_t
-EcsOnQueryCacheRevalidate: ecs_entity_t
-EcsOnRemove: ecs_entity_t
-EcsOnSet: ecs_entity_t
-EcsOnStart: ecs_entity_t
-EcsOnStore: ecs_entity_t
-EcsOnTableCreate: ecs_entity_t
-EcsOnTableDelete: ecs_entity_t
-EcsOnUpdate: ecs_entity_t
-EcsOnValidate: ecs_entity_t
-EcsOrderedChildren: ecs_entity_t
-EcsPairIsTag: ecs_entity_t
-EcsPanic: ecs_entity_t
-EcsParentDepth: ecs_entity_t
-EcsPhase: ecs_entity_t
-EcsPostFrame: ecs_entity_t
-EcsPostLoad: ecs_entity_t
-EcsPostUpdate: ecs_entity_t
-EcsPreFrame: ecs_entity_t
-EcsPreStore: ecs_entity_t
-EcsPreUpdate: ecs_entity_t
-EcsPredEq: ecs_entity_t
-EcsPredLookup: ecs_entity_t
-EcsPredMatch: ecs_entity_t
-EcsPrefab: ecs_entity_t
-EcsQuery: ecs_entity_t
-EcsReflexive: ecs_entity_t
-EcsRemove: ecs_entity_t
-EcsScopeClose: ecs_entity_t
-EcsScopeOpen: ecs_entity_t
-EcsSparse: ecs_entity_t
-EcsSymbol: ecs_entity_t
-EcsSystem: ecs_entity_t
-EcsThis: ecs_entity_t
-EcsTransitive: ecs_entity_t
-EcsTraversable: ecs_entity_t
-EcsVariable: ecs_entity_t
-EcsWildcard: ecs_entity_t
-EcsWith: ecs_entity_t
-EcsWorld: ecs_entity_t
+export EcsAlias: ecs_entity_t
+export EcsAny: ecs_entity_t
+export EcsCanToggle: ecs_entity_t
+export EcsChildOf: ecs_entity_t
+export EcsConstant: ecs_entity_t
+export EcsCopy: ecs_entity_t
+export EcsDelete: ecs_entity_t
+export EcsDependsOn: ecs_entity_t
+export EcsDisabled: ecs_entity_t
+export EcsDontFragment: ecs_entity_t
+export EcsDontInherit: ecs_entity_t
+export EcsEmpty: ecs_entity_t
+export EcsExclusive: ecs_entity_t
+export EcsFlecs: ecs_entity_t
+export EcsFlecsCore: ecs_entity_t
+export EcsInherit: ecs_entity_t
+export EcsInheritable: ecs_entity_t
+export EcsIsA: ecs_entity_t
+export EcsModule: ecs_entity_t
+export EcsMonitor: ecs_entity_t
+export EcsName: ecs_entity_t
+export EcsNotQueryable: ecs_entity_t
+export EcsObserver: ecs_entity_t
+export EcsOnAdd: ecs_entity_t
+export EcsOnDelete: ecs_entity_t
+export EcsOnDeleteTarget: ecs_entity_t
+export EcsOnInstantiate: ecs_entity_t
+export EcsOnInstantiateChildren: ecs_entity_t
+export EcsOnLoad: ecs_entity_t
+export EcsOnQueryCacheRevalidate: ecs_entity_t
+export EcsOnRemove: ecs_entity_t
+export EcsOnSet: ecs_entity_t
+export EcsOnStart: ecs_entity_t
+export EcsOnStore: ecs_entity_t
+export EcsOnTableCreate: ecs_entity_t
+export EcsOnTableDelete: ecs_entity_t
+export EcsOnUpdate: ecs_entity_t
+export EcsOnValidate: ecs_entity_t
+export EcsOrderedChildren: ecs_entity_t
+export EcsPairIsTag: ecs_entity_t
+export EcsPanic: ecs_entity_t
+export EcsParentDepth: ecs_entity_t
+export EcsPhase: ecs_entity_t
+export EcsPostFrame: ecs_entity_t
+export EcsPostLoad: ecs_entity_t
+export EcsPostUpdate: ecs_entity_t
+export EcsPreFrame: ecs_entity_t
+export EcsPreStore: ecs_entity_t
+export EcsPreUpdate: ecs_entity_t
+export EcsPredEq: ecs_entity_t
+export EcsPredLookup: ecs_entity_t
+export EcsPredMatch: ecs_entity_t
+export EcsPrefab: ecs_entity_t
+export EcsQuery: ecs_entity_t
+export EcsReflexive: ecs_entity_t
+export EcsRemove: ecs_entity_t
+export EcsScopeClose: ecs_entity_t
+export EcsScopeOpen: ecs_entity_t
+export EcsSparse: ecs_entity_t
+export EcsSymbol: ecs_entity_t
+export EcsSystem: ecs_entity_t
+export EcsThis: ecs_entity_t
+export EcsTransitive: ecs_entity_t
+export EcsTraversable: ecs_entity_t
+export EcsVariable: ecs_entity_t
+export EcsWildcard: ecs_entity_t
+export EcsWith: ecs_entity_t
+export EcsWorld: ecs_entity_t
 
-ecs_add_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
-ecs_add_path_w_sep := (world: ~ecs_world_t@, entity: ecs_entity_t, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@): ecs_entity_t
-ecs_atfini := (world: ~ecs_world_t@, action: ecs_fini_action_t, ctx: ~Void@): Void
-ecs_auto_override_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
-ecs_base_field_w_size := (it: ecs_iter_t@, size: CSize, index: I8): ~Void@
-ecs_bulk_init := (world: ~ecs_world_t@, desc: ecs_bulk_desc_t@): ecs_entity_t@
-ecs_bulk_new_w_id := (world: ~ecs_world_t@, component: ecs_id_t, count: I32): ecs_entity_t@
-ecs_children := (world: ecs_world_t@, parent: ecs_entity_t): ecs_iter_t
-ecs_children_next := (it: ~ecs_iter_t@): CBool
-ecs_children_w_rel := (world: ecs_world_t@, relationship: ecs_entity_t, parent: ecs_entity_t): ecs_iter_t
-ecs_clear := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
-ecs_clone := (world: ~ecs_world_t@, dst: ecs_entity_t, src: ecs_entity_t, copy_value: CBool): ecs_entity_t
-ecs_component_init := (world: ~ecs_world_t@, desc: ecs_component_desc_t@): ecs_entity_t
-ecs_count_id := (world: ecs_world_t@, entity: ecs_id_t): I32
-ecs_delete := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
-ecs_delete_empty_tables := (world: ~ecs_world_t@, desc: ecs_delete_empty_tables_desc_t@): I32
-ecs_delete_with := (world: ~ecs_world_t@, component: ecs_id_t): Void
-ecs_dim := (world: ~ecs_world_t@, entity_count: I32): Void
-ecs_each_id := (world: ecs_world_t@, component: ecs_id_t): ecs_iter_t
-ecs_each_next := (it: ~ecs_iter_t@): CBool
-ecs_emit := (world: ~ecs_world_t@, desc: ~ecs_event_desc_t@): Void
-ecs_emplace_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize, is_new: ~CBool@): ~Void@
-ecs_enable := (world: ~ecs_world_t@, entity: ecs_entity_t, enabled: CBool): Void
-ecs_enable_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, enable: CBool): Void
-ecs_enqueue := (world: ~ecs_world_t@, desc: ~ecs_event_desc_t@): Void
-ecs_ensure_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize): ~Void@
-ecs_entity_init := (world: ~ecs_world_t@, desc: ecs_entity_desc_t@): ecs_entity_t
-ecs_entity_str := (world: ecs_world_t@, entity: ecs_entity_t): ~CChar@
-ecs_exclusive_access_begin := (world: ~ecs_world_t@, thread_name: CChar@): Void
-ecs_exclusive_access_end := (world: ~ecs_world_t@, lock_world: CBool): Void
-ecs_exists := (world: ecs_world_t@, entity: ecs_entity_t): CBool
-ecs_field_at_w_size := (it: ecs_iter_t@, size: CSize, index: I8, row: I32): ~Void@
-ecs_field_column := (it: ecs_iter_t@, index: I8): I32
-ecs_field_id := (it: ecs_iter_t@, index: I8): ecs_id_t
-ecs_field_is_readonly := (it: ecs_iter_t@, index: I8): CBool
-ecs_field_is_self := (it: ecs_iter_t@, index: I8): CBool
-ecs_field_is_set := (it: ecs_iter_t@, index: I8): CBool
-ecs_field_is_writeonly := (it: ecs_iter_t@, index: I8): CBool
-ecs_field_size := (it: ecs_iter_t@, index: I8): CSize
-ecs_field_src := (it: ecs_iter_t@, index: I8): ecs_entity_t
-ecs_field_stride := (it: ecs_iter_t@, index: I8): CSize
-ecs_field_w_size := (it: ecs_iter_t@, size: CSize, index: I8): ~Void@
-ecs_fini := (world: ~ecs_world_t@): CInt
-ecs_frame_begin := (world: ~ecs_world_t@, delta_time: CFloat): CFloat
-ecs_frame_end := (world: ~ecs_world_t@): Void
-ecs_get_alive := (world: ecs_world_t@, e: ecs_entity_t): ecs_entity_t
-ecs_get_binding_ctx := (world: ecs_world_t@): ~Void@
-ecs_get_build_info := (): ecs_build_info_t@
-ecs_get_ctx := (world: ecs_world_t@): ~Void@
-ecs_get_depth := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t): I32
-ecs_get_entities := (world: ecs_world_t@): ecs_entities_t
-ecs_get_entity := (poly: ecs_poly_t@): ecs_entity_t
-ecs_get_hooks_id := (world: ecs_world_t@, component: ecs_entity_t): ecs_type_hooks_t@
-ecs_get_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void@
-ecs_get_lookup_path := (world: ecs_world_t@): ~ecs_entity_t@
-ecs_get_max_id := (world: ecs_world_t@): ecs_entity_t
-ecs_get_mut_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): ~Void@
-ecs_get_name := (world: ecs_world_t@, entity: ecs_entity_t): CChar@
-ecs_get_ordered_children := (world: ecs_world_t@, parent: ecs_entity_t): ecs_entities_t
-ecs_get_parent := (world: ecs_world_t@, entity: ecs_entity_t): ecs_entity_t
-ecs_get_path_w_sep := (world: ecs_world_t@, parent: ecs_entity_t, child: ecs_entity_t, sep: CChar@, prefix: CChar@): ~CChar@
-ecs_get_path_w_sep_buf := (world: ecs_world_t@, parent: ecs_entity_t, child: ecs_entity_t, sep: CChar@, prefix: CChar@, buf: ~ecs_strbuf_t@, escape: CBool): Void
-ecs_get_pipeline := (world: ecs_world_t@): ecs_entity_t
-ecs_get_scope := (world: ecs_world_t@): ecs_entity_t
-ecs_get_sparse_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize): ~Void@
-ecs_get_stage := (world: ecs_world_t@, stage_id: I32): ~ecs_world_t@
-ecs_get_stage_count := (world: ecs_world_t@): I32
-ecs_get_symbol := (world: ecs_world_t@, entity: ecs_entity_t): CChar@
-ecs_get_table := (world: ecs_world_t@, entity: ecs_entity_t): ~ecs_table_t@
-ecs_get_target := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t, index: I32): ecs_entity_t
-ecs_get_target_for_id := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t, component: ecs_id_t): ecs_entity_t
-ecs_get_type := (world: ecs_world_t@, entity: ecs_entity_t): ecs_type_t@
-ecs_get_type_info := (world: ecs_world_t@, component: ecs_id_t): ecs_type_info_t@
-ecs_get_typeid := (world: ecs_world_t@, component: ecs_id_t): ecs_entity_t
-ecs_get_version := (entity: ecs_entity_t): U32
-ecs_get_world := (poly: ecs_poly_t@): ecs_world_t@
-ecs_get_world_info := (world: ecs_world_t@): ecs_world_info_t@
-ecs_has_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
-ecs_id_flag_str := (component_flags: U64): CChar@
-ecs_id_from_str := (world: ecs_world_t@, expr: CChar@): ecs_id_t
-ecs_id_get_flags := (world: ecs_world_t@, component: ecs_id_t): ecs_flags32_t
-ecs_id_in_use := (world: ecs_world_t@, component: ecs_id_t): CBool
-ecs_id_is_any := (component: ecs_id_t): CBool
-ecs_id_is_pair := (component: ecs_id_t): CBool
-ecs_id_is_tag := (world: ecs_world_t@, component: ecs_id_t): CBool
-ecs_id_is_valid := (world: ecs_world_t@, component: ecs_id_t): CBool
-ecs_id_is_wildcard := (component: ecs_id_t): CBool
-ecs_id_match := (component: ecs_id_t, pattern: ecs_id_t): CBool
-ecs_id_str := (world: ecs_world_t@, component: ecs_id_t): ~CChar@
-ecs_id_str_buf := (world: ecs_world_t@, component: ecs_id_t, buf: ~ecs_strbuf_t@): Void
-ecs_init := (): ~ecs_world_t@
-ecs_init_w_args := (argc: CInt, argv: ~CChar~@@): ~ecs_world_t@
-ecs_insert_w_values := (world: ~ecs_world_t@, values: ecs_value_t@): ecs_entity_t
-ecs_is_alive := (world: ecs_world_t@, e: ecs_entity_t): CBool
-ecs_is_enabled_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
-ecs_is_fini := (world: ecs_world_t@): CBool
-ecs_is_stage := (world: ecs_world_t@): CBool
-ecs_is_valid := (world: ecs_world_t@, e: ecs_entity_t): CBool
-ecs_iter_changed := (it: ~ecs_iter_t@): CBool
-ecs_iter_count := (it: ~ecs_iter_t@): I32
-ecs_iter_fini := (it: ~ecs_iter_t@): Void
-ecs_iter_first := (it: ~ecs_iter_t@): ecs_entity_t
-ecs_iter_get_group := (it: ecs_iter_t@): U64
-ecs_iter_get_var := (it: ~ecs_iter_t@, var_id: I32): ecs_entity_t
-ecs_iter_get_var_as_range := (it: ~ecs_iter_t@, var_id: I32): ecs_table_range_t
-ecs_iter_get_var_as_table := (it: ~ecs_iter_t@, var_id: I32): ~ecs_table_t@
-ecs_iter_get_var_count := (it: ecs_iter_t@): I32
-ecs_iter_get_var_name := (it: ecs_iter_t@, var_id: I32): CChar@
-ecs_iter_get_vars := (it: ecs_iter_t@): ~ecs_var_t@
-ecs_iter_is_true := (it: ~ecs_iter_t@): CBool
-ecs_iter_next := (it: ~ecs_iter_t@): CBool
-ecs_iter_set_group := (it: ~ecs_iter_t@, group_id: U64): Void
-ecs_iter_set_var := (it: ~ecs_iter_t@, var_id: I32, entity: ecs_entity_t): Void
-ecs_iter_set_var_as_range := (it: ~ecs_iter_t@, var_id: I32, range: ecs_table_range_t@): Void
-ecs_iter_set_var_as_table := (it: ~ecs_iter_t@, var_id: I32, table: ecs_table_t@): Void
-ecs_iter_skip := (it: ~ecs_iter_t@): Void
-ecs_iter_var_is_constrained := (it: ~ecs_iter_t@, var_id: I32): CBool
-ecs_lookup := (world: ecs_world_t@, path: CChar@): ecs_entity_t
-ecs_lookup_child := (world: ecs_world_t@, parent: ecs_entity_t, name: CChar@): ecs_entity_t
-ecs_lookup_path_w_sep := (world: ecs_world_t@, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@, recursive: CBool): ecs_entity_t
-ecs_lookup_symbol := (world: ecs_world_t@, symbol: CChar@, lookup_as_path: CBool, recursive: CBool): ecs_entity_t
-ecs_make_alive := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
-ecs_make_alive_id := (world: ~ecs_world_t@, component: ecs_id_t): Void
-ecs_make_pair := (first: ecs_entity_t, second: ecs_entity_t): ecs_id_t
-ecs_measure_frame_time := (world: ~ecs_world_t@, enable: CBool): Void
-ecs_measure_system_time := (world: ~ecs_world_t@, enable: CBool): Void
-ecs_merge := (stage: ~ecs_world_t@): Void
-ecs_mini := (): ~ecs_world_t@
-ecs_modified_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
-ecs_new := (world: ~ecs_world_t@): ecs_entity_t
-ecs_new_from_path_w_sep := (world: ~ecs_world_t@, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@): ecs_entity_t
-ecs_new_low_id := (world: ~ecs_world_t@): ecs_entity_t
-ecs_new_w_id := (world: ~ecs_world_t@, component: ecs_id_t): ecs_entity_t
-ecs_new_w_parent := (world: ~ecs_world_t@, parent: ecs_entity_t, name: CChar@): ecs_entity_t
-ecs_new_w_table := (world: ~ecs_world_t@, table: ~ecs_table_t@): ecs_entity_t
-ecs_observer_get := (world: ecs_world_t@, observer: ecs_entity_t): ecs_observer_t@
-ecs_observer_init := (world: ~ecs_world_t@, desc: ecs_observer_desc_t@): ecs_entity_t
-ecs_observer_update := (world: ~ecs_world_t@, observer: ecs_entity_t, desc: ecs_observer_desc_t@): ecs_entity_t
-ecs_owns_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
-ecs_page_iter := (it: ecs_iter_t@, offset: I32, limit: I32): ecs_iter_t
-ecs_page_next := (it: ~ecs_iter_t@): CBool
-ecs_pipeline_init := (world: ~ecs_world_t@, desc: ecs_pipeline_desc_t@): ecs_entity_t
-ecs_pipeline_update := (world: ~ecs_world_t@, pipeline: ecs_entity_t, desc: ecs_pipeline_desc_t@): ecs_entity_t
-ecs_progress := (world: ~ecs_world_t@, delta_time: CFloat): CBool
-ecs_query_args_parse := (query: ~ecs_query_t@, it: ~ecs_iter_t@, expr: CChar@): CChar@
-ecs_query_changed := (query: ~ecs_query_t@): CBool
-ecs_query_count := (query: ecs_query_t@): ecs_query_count_t
-ecs_query_find_var := (query: ecs_query_t@, name: CChar@): I32
-ecs_query_fini := (query: ~ecs_query_t@): Void
-ecs_query_get := (world: ecs_world_t@, query: ecs_entity_t): ecs_query_t@
-ecs_query_get_cache_query := (query: ecs_query_t@): ecs_query_t@
-ecs_query_get_group_ctx := (query: ecs_query_t@, group_id: U64): ~Void@
-ecs_query_get_group_info := (query: ecs_query_t@, group_id: U64): ecs_query_group_info_t@
-ecs_query_get_groups := (query: ecs_query_t@): ecs_map_t@
-ecs_query_has := (query: ecs_query_t@, entity: ecs_entity_t, it: ~ecs_iter_t@): CBool
-ecs_query_has_range := (query: ecs_query_t@, range: ~ecs_table_range_t@, it: ~ecs_iter_t@): CBool
-ecs_query_has_table := (query: ecs_query_t@, table: ~ecs_table_t@, it: ~ecs_iter_t@): CBool
-ecs_query_init := (world: ~ecs_world_t@, desc: ecs_query_desc_t@): ~ecs_query_t@
-ecs_query_is_true := (query: ecs_query_t@): CBool
-ecs_query_iter := (world: ecs_world_t@, query: ecs_query_t@): ecs_iter_t
-ecs_query_match_count := (query: ecs_query_t@): I32
-ecs_query_next := (it: ~ecs_iter_t@): CBool
-ecs_query_plan := (query: ecs_query_t@): ~CChar@
-ecs_query_plan_w_profile := (query: ecs_query_t@, it: ecs_iter_t@): ~CChar@
-ecs_query_plans := (query: ecs_query_t@): ~CChar@
-ecs_query_str := (query: ecs_query_t@): ~CChar@
-ecs_query_update := (world: ~ecs_world_t@, entity: ecs_entity_t, desc: ecs_query_desc_t@): ~ecs_query_t@
-ecs_query_var_is_entity := (query: ecs_query_t@, var_id: I32): CBool
-ecs_query_var_name := (query: ecs_query_t@, var_id: I32): CChar@
-ecs_quit := (world: ~ecs_world_t@): Void
-ecs_readonly_begin := (world: ~ecs_world_t@, multi_threaded: CBool): CBool
-ecs_readonly_end := (world: ~ecs_world_t@): Void
-ecs_ref_from_ptr := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, ptr: ~Void@): ecs_ref_t
-ecs_ref_get_id := (world: ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): ~Void@
-ecs_ref_init_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): ecs_ref_t
-ecs_ref_modified_id := (world: ~ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): Void
-ecs_ref_update := (world: ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): Void
-ecs_remove_all := (world: ~ecs_world_t@, component: ecs_id_t): Void
-ecs_remove_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
-ecs_reset_clock := (world: ~ecs_world_t@): Void
-ecs_run := (world: ~ecs_world_t@, system: ecs_entity_t, delta_time: CFloat, param: ~Void@): ecs_entity_t
-ecs_run_aperiodic := (world: ~ecs_world_t@, flags: ecs_flags32_t): Void
-ecs_run_pipeline := (world: ~ecs_world_t@, pipeline: ecs_entity_t, delta_time: CFloat): Void
-ecs_run_post_frame := (world: ~ecs_world_t@, action: ecs_fini_action_t, ctx: ~Void@): Void
-ecs_run_worker := (world: ~ecs_world_t@, system: ecs_entity_t, stage_current: I32, stage_count: I32, delta_time: CFloat, param: ~Void@): ecs_entity_t
-ecs_search := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t, component_out: ~ecs_id_t@): I32
-ecs_search_offset := (world: ecs_world_t@, table: ecs_table_t@, offset: I32, component: ecs_id_t, component_out: ~ecs_id_t@): I32
-ecs_search_relation := (world: ecs_world_t@, table: ecs_table_t@, offset: I32, component: ecs_id_t, rel: ecs_entity_t, flags: ecs_flags64_t, tgt_out: ~ecs_entity_t@, component_out: ~ecs_id_t@, tr_out: ~ecs_table_record_t~@@): I32
-ecs_search_relation_for_entity := (world: ecs_world_t@, entity: ecs_entity_t, id: ecs_id_t, rel: ecs_entity_t, self: CBool, cr: ~ecs_component_record_t@, tgt_out: ~ecs_entity_t@, id_out: ~ecs_id_t@, tr_out: ~ecs_table_record_t~@@): I32
-ecs_set_alias := (world: ~ecs_world_t@, entity: ecs_entity_t, alias: CChar@): Void
-ecs_set_binding_ctx := (world: ~ecs_world_t@, ctx: ~Void@, ctx_free: ecs_ctx_free_t): Void
-ecs_set_child_order := (world: ~ecs_world_t@, parent: ecs_entity_t, children: ecs_entity_t@, child_count: I32): Void
-ecs_set_ctx := (world: ~ecs_world_t@, ctx: ~Void@, ctx_free: ecs_ctx_free_t): Void
-ecs_set_hooks_id := (world: ~ecs_world_t@, component: ecs_entity_t, hooks: ecs_type_hooks_t@): Void
-ecs_set_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize, ptr: Void@): Void
-ecs_set_lookup_path := (world: ~ecs_world_t@, lookup_path: ecs_entity_t@): ~ecs_entity_t@
-ecs_set_name := (world: ~ecs_world_t@, entity: ecs_entity_t, name: CChar@): ecs_entity_t
-ecs_set_name_prefix := (world: ~ecs_world_t@, prefix: CChar@): CChar@
-ecs_set_pipeline := (world: ~ecs_world_t@, pipeline: ecs_entity_t): Void
-ecs_set_scope := (world: ~ecs_world_t@, scope: ecs_entity_t): ecs_entity_t
-ecs_set_stage_count := (world: ~ecs_world_t@, stages: I32): Void
-ecs_set_symbol := (world: ~ecs_world_t@, entity: ecs_entity_t, symbol: CChar@): ecs_entity_t
-ecs_set_target_fps := (world: ~ecs_world_t@, fps: CFloat): Void
-ecs_set_task_threads := (world: ~ecs_world_t@, task_threads: I32): Void
-ecs_set_threads := (world: ~ecs_world_t@, threads: I32): Void
-ecs_set_time_scale := (world: ~ecs_world_t@, scale: CFloat): Void
-ecs_set_version := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
-ecs_should_quit := (world: ecs_world_t@): CBool
-ecs_shrink := (world: ~ecs_world_t@): Void
-ecs_stage_free := (stage: ~ecs_world_t@): Void
-ecs_stage_get_id := (world: ecs_world_t@): I32
-ecs_stage_is_readonly := (world: ecs_world_t@): CBool
-ecs_stage_new := (world: ~ecs_world_t@): ~ecs_world_t@
-ecs_strip_generation := (e: ecs_entity_t): ecs_id_t
-ecs_system_get := (world: ecs_world_t@, system: ecs_entity_t): ecs_system_t@
-ecs_system_init := (world: ~ecs_world_t@, desc: ecs_system_desc_t@): ecs_entity_t
-ecs_system_set_group := (world: ~ecs_world_t@, system: ecs_entity_t, group_id: U64): Void
-ecs_system_update := (world: ~ecs_world_t@, system: ecs_entity_t, desc: ecs_system_desc_t@): ecs_entity_t
-ecs_table_add_id := (world: ~ecs_world_t@, table: ~ecs_table_t@, component: ecs_id_t): ~ecs_table_t@
-ecs_table_clear_entities := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
-ecs_table_column_count := (table: ecs_table_t@): I32
-ecs_table_column_to_type_index := (table: ecs_table_t@, index: I32): I32
-ecs_table_count := (table: ecs_table_t@): I32
-ecs_table_entities := (table: ecs_table_t@): ecs_entity_t@
-ecs_table_find := (world: ~ecs_world_t@, ids: ecs_id_t@, id_count: I32): ~ecs_table_t@
-ecs_table_get_column := (table: ecs_table_t@, index: I32, offset: I32): ~Void@
-ecs_table_get_column_index := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): I32
-ecs_table_get_column_size := (table: ecs_table_t@, index: I32): CSize
-ecs_table_get_depth := (world: ecs_world_t@, table: ecs_table_t@, rel: ecs_entity_t): I32
-ecs_table_get_id := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t, offset: I32): ~Void@
-ecs_table_get_target := (world: ecs_world_t@, table: ecs_table_t@, relationship: ecs_entity_t, index: I32): ecs_entity_t
-ecs_table_get_type := (table: ecs_table_t@): ecs_type_t@
-ecs_table_get_type_index := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): I32
-ecs_table_has_flags := (table: ~ecs_table_t@, flags: ecs_flags32_t): CBool
-ecs_table_has_id := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): CBool
-ecs_table_has_traversable := (table: ecs_table_t@): CBool
-ecs_table_is_locked := (table: ecs_table_t@): CBool
-ecs_table_lock := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
-ecs_table_remove_id := (world: ~ecs_world_t@, table: ~ecs_table_t@, component: ecs_id_t): ~ecs_table_t@
-ecs_table_size := (table: ecs_table_t@): I32
-ecs_table_str := (world: ecs_world_t@, table: ecs_table_t@): ~CChar@
-ecs_table_swap_rows := (world: ~ecs_world_t@, table: ~ecs_table_t@, row_1: I32, row_2: I32): Void
-ecs_table_type_to_column_index := (table: ecs_table_t@, index: I32): I32
-ecs_table_unlock := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
-ecs_term_is_initialized := (term: ecs_term_t@): CBool
-ecs_term_match_0 := (term: ecs_term_t@): CBool
-ecs_term_match_this := (term: ecs_term_t@): CBool
-ecs_term_ref_is_set := (ref: ecs_term_ref_t@): CBool
-ecs_term_str := (world: ecs_world_t@, term: ecs_term_t@): ~CChar@
-ecs_type_str := (world: ecs_world_t@, type: ecs_type_t@): ~CChar@
-ecs_using_task_threads := (world: ~ecs_world_t@): CBool
-ecs_worker_iter := (it: ecs_iter_t@, index: I32, count: I32): ecs_iter_t
-ecs_worker_next := (it: ~ecs_iter_t@): CBool
-ecs_world_get_flags := (world: ecs_world_t@): ecs_flags32_t
+export ecs_add_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
+export ecs_add_path_w_sep := (world: ~ecs_world_t@, entity: ecs_entity_t, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@): ecs_entity_t
+export ecs_atfini := (world: ~ecs_world_t@, action: ecs_fini_action_t, ctx: ~Void@): Void
+export ecs_auto_override_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
+export ecs_base_field_w_size := (it: ecs_iter_t@, size: CSize, index: I8): ~Void@
+export ecs_bulk_init := (world: ~ecs_world_t@, desc: ecs_bulk_desc_t@): ecs_entity_t@
+export ecs_bulk_new_w_id := (world: ~ecs_world_t@, component: ecs_id_t, count: I32): ecs_entity_t@
+export ecs_children := (world: ecs_world_t@, parent: ecs_entity_t): ecs_iter_t
+export ecs_children_next := (it: ~ecs_iter_t@): CBool
+export ecs_children_w_rel := (world: ecs_world_t@, relationship: ecs_entity_t, parent: ecs_entity_t): ecs_iter_t
+export ecs_clear := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
+export ecs_clone := (world: ~ecs_world_t@, dst: ecs_entity_t, src: ecs_entity_t, copy_value: CBool): ecs_entity_t
+export ecs_component_init := (world: ~ecs_world_t@, desc: ecs_component_desc_t@): ecs_entity_t
+export ecs_count_id := (world: ecs_world_t@, entity: ecs_id_t): I32
+export ecs_delete := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
+export ecs_delete_empty_tables := (world: ~ecs_world_t@, desc: ecs_delete_empty_tables_desc_t@): I32
+export ecs_delete_with := (world: ~ecs_world_t@, component: ecs_id_t): Void
+export ecs_dim := (world: ~ecs_world_t@, entity_count: I32): Void
+export ecs_each_id := (world: ecs_world_t@, component: ecs_id_t): ecs_iter_t
+export ecs_each_next := (it: ~ecs_iter_t@): CBool
+export ecs_emit := (world: ~ecs_world_t@, desc: ~ecs_event_desc_t@): Void
+export ecs_emplace_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize, is_new: ~CBool@): ~Void@
+export ecs_enable := (world: ~ecs_world_t@, entity: ecs_entity_t, enabled: CBool): Void
+export ecs_enable_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, enable: CBool): Void
+export ecs_enqueue := (world: ~ecs_world_t@, desc: ~ecs_event_desc_t@): Void
+export ecs_ensure_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize): ~Void@
+export ecs_entity_init := (world: ~ecs_world_t@, desc: ecs_entity_desc_t@): ecs_entity_t
+export ecs_entity_str := (world: ecs_world_t@, entity: ecs_entity_t): ~CChar@
+export ecs_exclusive_access_begin := (world: ~ecs_world_t@, thread_name: CChar@): Void
+export ecs_exclusive_access_end := (world: ~ecs_world_t@, lock_world: CBool): Void
+export ecs_exists := (world: ecs_world_t@, entity: ecs_entity_t): CBool
+export ecs_field_at_w_size := (it: ecs_iter_t@, size: CSize, index: I8, row: I32): ~Void@
+export ecs_field_column := (it: ecs_iter_t@, index: I8): I32
+export ecs_field_id := (it: ecs_iter_t@, index: I8): ecs_id_t
+export ecs_field_is_readonly := (it: ecs_iter_t@, index: I8): CBool
+export ecs_field_is_self := (it: ecs_iter_t@, index: I8): CBool
+export ecs_field_is_set := (it: ecs_iter_t@, index: I8): CBool
+export ecs_field_is_writeonly := (it: ecs_iter_t@, index: I8): CBool
+export ecs_field_size := (it: ecs_iter_t@, index: I8): CSize
+export ecs_field_src := (it: ecs_iter_t@, index: I8): ecs_entity_t
+export ecs_field_stride := (it: ecs_iter_t@, index: I8): CSize
+export ecs_field_w_size := (it: ecs_iter_t@, size: CSize, index: I8): ~Void@
+export ecs_fini := (world: ~ecs_world_t@): CInt
+export ecs_frame_begin := (world: ~ecs_world_t@, delta_time: CFloat): CFloat
+export ecs_frame_end := (world: ~ecs_world_t@): Void
+export ecs_get_alive := (world: ecs_world_t@, e: ecs_entity_t): ecs_entity_t
+export ecs_get_binding_ctx := (world: ecs_world_t@): ~Void@
+export ecs_get_build_info := (): ecs_build_info_t@
+export ecs_get_ctx := (world: ecs_world_t@): ~Void@
+export ecs_get_depth := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t): I32
+export ecs_get_entities := (world: ecs_world_t@): ecs_entities_t
+export ecs_get_entity := (poly: ecs_poly_t@): ecs_entity_t
+export ecs_get_hooks_id := (world: ecs_world_t@, component: ecs_entity_t): ecs_type_hooks_t@
+export ecs_get_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void@
+export ecs_get_lookup_path := (world: ecs_world_t@): ~ecs_entity_t@
+export ecs_get_max_id := (world: ecs_world_t@): ecs_entity_t
+export ecs_get_mut_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): ~Void@
+export ecs_get_name := (world: ecs_world_t@, entity: ecs_entity_t): CChar@
+export ecs_get_ordered_children := (world: ecs_world_t@, parent: ecs_entity_t): ecs_entities_t
+export ecs_get_parent := (world: ecs_world_t@, entity: ecs_entity_t): ecs_entity_t
+export ecs_get_path_w_sep := (world: ecs_world_t@, parent: ecs_entity_t, child: ecs_entity_t, sep: CChar@, prefix: CChar@): ~CChar@
+export ecs_get_path_w_sep_buf := (world: ecs_world_t@, parent: ecs_entity_t, child: ecs_entity_t, sep: CChar@, prefix: CChar@, buf: ~ecs_strbuf_t@, escape: CBool): Void
+export ecs_get_pipeline := (world: ecs_world_t@): ecs_entity_t
+export ecs_get_scope := (world: ecs_world_t@): ecs_entity_t
+export ecs_get_sparse_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize): ~Void@
+export ecs_get_stage := (world: ecs_world_t@, stage_id: I32): ~ecs_world_t@
+export ecs_get_stage_count := (world: ecs_world_t@): I32
+export ecs_get_symbol := (world: ecs_world_t@, entity: ecs_entity_t): CChar@
+export ecs_get_table := (world: ecs_world_t@, entity: ecs_entity_t): ~ecs_table_t@
+export ecs_get_target := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t, index: I32): ecs_entity_t
+export ecs_get_target_for_id := (world: ecs_world_t@, entity: ecs_entity_t, rel: ecs_entity_t, component: ecs_id_t): ecs_entity_t
+export ecs_get_type := (world: ecs_world_t@, entity: ecs_entity_t): ecs_type_t@
+export ecs_get_type_info := (world: ecs_world_t@, component: ecs_id_t): ecs_type_info_t@
+export ecs_get_typeid := (world: ecs_world_t@, component: ecs_id_t): ecs_entity_t
+export ecs_get_version := (entity: ecs_entity_t): U32
+export ecs_get_world := (poly: ecs_poly_t@): ecs_world_t@
+export ecs_get_world_info := (world: ecs_world_t@): ecs_world_info_t@
+export ecs_has_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
+export ecs_id_flag_str := (component_flags: U64): CChar@
+export ecs_id_from_str := (world: ecs_world_t@, expr: CChar@): ecs_id_t
+export ecs_id_get_flags := (world: ecs_world_t@, component: ecs_id_t): ecs_flags32_t
+export ecs_id_in_use := (world: ecs_world_t@, component: ecs_id_t): CBool
+export ecs_id_is_any := (component: ecs_id_t): CBool
+export ecs_id_is_pair := (component: ecs_id_t): CBool
+export ecs_id_is_tag := (world: ecs_world_t@, component: ecs_id_t): CBool
+export ecs_id_is_valid := (world: ecs_world_t@, component: ecs_id_t): CBool
+export ecs_id_is_wildcard := (component: ecs_id_t): CBool
+export ecs_id_match := (component: ecs_id_t, pattern: ecs_id_t): CBool
+export ecs_id_str := (world: ecs_world_t@, component: ecs_id_t): ~CChar@
+export ecs_id_str_buf := (world: ecs_world_t@, component: ecs_id_t, buf: ~ecs_strbuf_t@): Void
+export ecs_init := (): ~ecs_world_t@
+export ecs_init_w_args := (argc: CInt, argv: ~CChar~@@): ~ecs_world_t@
+export ecs_insert_w_values := (world: ~ecs_world_t@, values: ecs_value_t@): ecs_entity_t
+export ecs_is_alive := (world: ecs_world_t@, e: ecs_entity_t): CBool
+export ecs_is_enabled_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
+export ecs_is_fini := (world: ecs_world_t@): CBool
+export ecs_is_stage := (world: ecs_world_t@): CBool
+export ecs_is_valid := (world: ecs_world_t@, e: ecs_entity_t): CBool
+export ecs_iter_changed := (it: ~ecs_iter_t@): CBool
+export ecs_iter_count := (it: ~ecs_iter_t@): I32
+export ecs_iter_fini := (it: ~ecs_iter_t@): Void
+export ecs_iter_first := (it: ~ecs_iter_t@): ecs_entity_t
+export ecs_iter_get_group := (it: ecs_iter_t@): U64
+export ecs_iter_get_var := (it: ~ecs_iter_t@, var_id: I32): ecs_entity_t
+export ecs_iter_get_var_as_range := (it: ~ecs_iter_t@, var_id: I32): ecs_table_range_t
+export ecs_iter_get_var_as_table := (it: ~ecs_iter_t@, var_id: I32): ~ecs_table_t@
+export ecs_iter_get_var_count := (it: ecs_iter_t@): I32
+export ecs_iter_get_var_name := (it: ecs_iter_t@, var_id: I32): CChar@
+export ecs_iter_get_vars := (it: ecs_iter_t@): ~ecs_var_t@
+export ecs_iter_is_true := (it: ~ecs_iter_t@): CBool
+export ecs_iter_next := (it: ~ecs_iter_t@): CBool
+export ecs_iter_set_group := (it: ~ecs_iter_t@, group_id: U64): Void
+export ecs_iter_set_var := (it: ~ecs_iter_t@, var_id: I32, entity: ecs_entity_t): Void
+export ecs_iter_set_var_as_range := (it: ~ecs_iter_t@, var_id: I32, range: ecs_table_range_t@): Void
+export ecs_iter_set_var_as_table := (it: ~ecs_iter_t@, var_id: I32, table: ecs_table_t@): Void
+export ecs_iter_skip := (it: ~ecs_iter_t@): Void
+export ecs_iter_var_is_constrained := (it: ~ecs_iter_t@, var_id: I32): CBool
+export ecs_lookup := (world: ecs_world_t@, path: CChar@): ecs_entity_t
+export ecs_lookup_child := (world: ecs_world_t@, parent: ecs_entity_t, name: CChar@): ecs_entity_t
+export ecs_lookup_path_w_sep := (world: ecs_world_t@, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@, recursive: CBool): ecs_entity_t
+export ecs_lookup_symbol := (world: ecs_world_t@, symbol: CChar@, lookup_as_path: CBool, recursive: CBool): ecs_entity_t
+export ecs_make_alive := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
+export ecs_make_alive_id := (world: ~ecs_world_t@, component: ecs_id_t): Void
+export ecs_make_pair := (first: ecs_entity_t, second: ecs_entity_t): ecs_id_t
+export ecs_measure_frame_time := (world: ~ecs_world_t@, enable: CBool): Void
+export ecs_measure_system_time := (world: ~ecs_world_t@, enable: CBool): Void
+export ecs_merge := (stage: ~ecs_world_t@): Void
+export ecs_mini := (): ~ecs_world_t@
+export ecs_modified_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
+export ecs_new := (world: ~ecs_world_t@): ecs_entity_t
+export ecs_new_from_path_w_sep := (world: ~ecs_world_t@, parent: ecs_entity_t, path: CChar@, sep: CChar@, prefix: CChar@): ecs_entity_t
+export ecs_new_low_id := (world: ~ecs_world_t@): ecs_entity_t
+export ecs_new_w_id := (world: ~ecs_world_t@, component: ecs_id_t): ecs_entity_t
+export ecs_new_w_parent := (world: ~ecs_world_t@, parent: ecs_entity_t, name: CChar@): ecs_entity_t
+export ecs_new_w_table := (world: ~ecs_world_t@, table: ~ecs_table_t@): ecs_entity_t
+export ecs_observer_get := (world: ecs_world_t@, observer: ecs_entity_t): ecs_observer_t@
+export ecs_observer_init := (world: ~ecs_world_t@, desc: ecs_observer_desc_t@): ecs_entity_t
+export ecs_observer_update := (world: ~ecs_world_t@, observer: ecs_entity_t, desc: ecs_observer_desc_t@): ecs_entity_t
+export ecs_owns_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): CBool
+export ecs_page_iter := (it: ecs_iter_t@, offset: I32, limit: I32): ecs_iter_t
+export ecs_page_next := (it: ~ecs_iter_t@): CBool
+export ecs_pipeline_init := (world: ~ecs_world_t@, desc: ecs_pipeline_desc_t@): ecs_entity_t
+export ecs_pipeline_update := (world: ~ecs_world_t@, pipeline: ecs_entity_t, desc: ecs_pipeline_desc_t@): ecs_entity_t
+export ecs_progress := (world: ~ecs_world_t@, delta_time: CFloat): CBool
+export ecs_query_args_parse := (query: ~ecs_query_t@, it: ~ecs_iter_t@, expr: CChar@): CChar@
+export ecs_query_changed := (query: ~ecs_query_t@): CBool
+export ecs_query_count := (query: ecs_query_t@): ecs_query_count_t
+export ecs_query_find_var := (query: ecs_query_t@, name: CChar@): I32
+export ecs_query_fini := (query: ~ecs_query_t@): Void
+export ecs_query_get := (world: ecs_world_t@, query: ecs_entity_t): ecs_query_t@
+export ecs_query_get_cache_query := (query: ecs_query_t@): ecs_query_t@
+export ecs_query_get_group_ctx := (query: ecs_query_t@, group_id: U64): ~Void@
+export ecs_query_get_group_info := (query: ecs_query_t@, group_id: U64): ecs_query_group_info_t@
+export ecs_query_get_groups := (query: ecs_query_t@): ecs_map_t@
+export ecs_query_has := (query: ecs_query_t@, entity: ecs_entity_t, it: ~ecs_iter_t@): CBool
+export ecs_query_has_range := (query: ecs_query_t@, range: ~ecs_table_range_t@, it: ~ecs_iter_t@): CBool
+export ecs_query_has_table := (query: ecs_query_t@, table: ~ecs_table_t@, it: ~ecs_iter_t@): CBool
+export ecs_query_init := (world: ~ecs_world_t@, desc: ecs_query_desc_t@): ~ecs_query_t@
+export ecs_query_is_true := (query: ecs_query_t@): CBool
+export ecs_query_iter := (world: ecs_world_t@, query: ecs_query_t@): ecs_iter_t
+export ecs_query_match_count := (query: ecs_query_t@): I32
+export ecs_query_next := (it: ~ecs_iter_t@): CBool
+export ecs_query_plan := (query: ecs_query_t@): ~CChar@
+export ecs_query_plan_w_profile := (query: ecs_query_t@, it: ecs_iter_t@): ~CChar@
+export ecs_query_plans := (query: ecs_query_t@): ~CChar@
+export ecs_query_str := (query: ecs_query_t@): ~CChar@
+export ecs_query_update := (world: ~ecs_world_t@, entity: ecs_entity_t, desc: ecs_query_desc_t@): ~ecs_query_t@
+export ecs_query_var_is_entity := (query: ecs_query_t@, var_id: I32): CBool
+export ecs_query_var_name := (query: ecs_query_t@, var_id: I32): CChar@
+export ecs_quit := (world: ~ecs_world_t@): Void
+export ecs_readonly_begin := (world: ~ecs_world_t@, multi_threaded: CBool): CBool
+export ecs_readonly_end := (world: ~ecs_world_t@): Void
+export ecs_ref_from_ptr := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, ptr: ~Void@): ecs_ref_t
+export ecs_ref_get_id := (world: ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): ~Void@
+export ecs_ref_init_id := (world: ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): ecs_ref_t
+export ecs_ref_modified_id := (world: ~ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): Void
+export ecs_ref_update := (world: ecs_world_t@, ref: ~ecs_ref_t@, component: ecs_id_t): Void
+export ecs_remove_all := (world: ~ecs_world_t@, component: ecs_id_t): Void
+export ecs_remove_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t): Void
+export ecs_reset_clock := (world: ~ecs_world_t@): Void
+export ecs_run := (world: ~ecs_world_t@, system: ecs_entity_t, delta_time: CFloat, param: ~Void@): ecs_entity_t
+export ecs_run_aperiodic := (world: ~ecs_world_t@, flags: ecs_flags32_t): Void
+export ecs_run_pipeline := (world: ~ecs_world_t@, pipeline: ecs_entity_t, delta_time: CFloat): Void
+export ecs_run_post_frame := (world: ~ecs_world_t@, action: ecs_fini_action_t, ctx: ~Void@): Void
+export ecs_run_worker := (world: ~ecs_world_t@, system: ecs_entity_t, stage_current: I32, stage_count: I32, delta_time: CFloat, param: ~Void@): ecs_entity_t
+export ecs_search := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t, component_out: ~ecs_id_t@): I32
+export ecs_search_offset := (world: ecs_world_t@, table: ecs_table_t@, offset: I32, component: ecs_id_t, component_out: ~ecs_id_t@): I32
+export ecs_search_relation := (world: ecs_world_t@, table: ecs_table_t@, offset: I32, component: ecs_id_t, rel: ecs_entity_t, flags: ecs_flags64_t, tgt_out: ~ecs_entity_t@, component_out: ~ecs_id_t@, tr_out: ~ecs_table_record_t~@@): I32
+export ecs_search_relation_for_entity := (world: ecs_world_t@, entity: ecs_entity_t, id: ecs_id_t, rel: ecs_entity_t, self: CBool, cr: ~ecs_component_record_t@, tgt_out: ~ecs_entity_t@, id_out: ~ecs_id_t@, tr_out: ~ecs_table_record_t~@@): I32
+export ecs_set_alias := (world: ~ecs_world_t@, entity: ecs_entity_t, alias: CChar@): Void
+export ecs_set_binding_ctx := (world: ~ecs_world_t@, ctx: ~Void@, ctx_free: ecs_ctx_free_t): Void
+export ecs_set_child_order := (world: ~ecs_world_t@, parent: ecs_entity_t, children: ecs_entity_t@, child_count: I32): Void
+export ecs_set_ctx := (world: ~ecs_world_t@, ctx: ~Void@, ctx_free: ecs_ctx_free_t): Void
+export ecs_set_hooks_id := (world: ~ecs_world_t@, component: ecs_entity_t, hooks: ecs_type_hooks_t@): Void
+export ecs_set_id := (world: ~ecs_world_t@, entity: ecs_entity_t, component: ecs_id_t, size: CSize, ptr: Void@): Void
+export ecs_set_lookup_path := (world: ~ecs_world_t@, lookup_path: ecs_entity_t@): ~ecs_entity_t@
+export ecs_set_name := (world: ~ecs_world_t@, entity: ecs_entity_t, name: CChar@): ecs_entity_t
+export ecs_set_name_prefix := (world: ~ecs_world_t@, prefix: CChar@): CChar@
+export ecs_set_pipeline := (world: ~ecs_world_t@, pipeline: ecs_entity_t): Void
+export ecs_set_scope := (world: ~ecs_world_t@, scope: ecs_entity_t): ecs_entity_t
+export ecs_set_stage_count := (world: ~ecs_world_t@, stages: I32): Void
+export ecs_set_symbol := (world: ~ecs_world_t@, entity: ecs_entity_t, symbol: CChar@): ecs_entity_t
+export ecs_set_target_fps := (world: ~ecs_world_t@, fps: CFloat): Void
+export ecs_set_task_threads := (world: ~ecs_world_t@, task_threads: I32): Void
+export ecs_set_threads := (world: ~ecs_world_t@, threads: I32): Void
+export ecs_set_time_scale := (world: ~ecs_world_t@, scale: CFloat): Void
+export ecs_set_version := (world: ~ecs_world_t@, entity: ecs_entity_t): Void
+export ecs_should_quit := (world: ecs_world_t@): CBool
+export ecs_shrink := (world: ~ecs_world_t@): Void
+export ecs_stage_free := (stage: ~ecs_world_t@): Void
+export ecs_stage_get_id := (world: ecs_world_t@): I32
+export ecs_stage_is_readonly := (world: ecs_world_t@): CBool
+export ecs_stage_new := (world: ~ecs_world_t@): ~ecs_world_t@
+export ecs_strip_generation := (e: ecs_entity_t): ecs_id_t
+export ecs_system_get := (world: ecs_world_t@, system: ecs_entity_t): ecs_system_t@
+export ecs_system_init := (world: ~ecs_world_t@, desc: ecs_system_desc_t@): ecs_entity_t
+export ecs_system_set_group := (world: ~ecs_world_t@, system: ecs_entity_t, group_id: U64): Void
+export ecs_system_update := (world: ~ecs_world_t@, system: ecs_entity_t, desc: ecs_system_desc_t@): ecs_entity_t
+export ecs_table_add_id := (world: ~ecs_world_t@, table: ~ecs_table_t@, component: ecs_id_t): ~ecs_table_t@
+export ecs_table_clear_entities := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
+export ecs_table_column_count := (table: ecs_table_t@): I32
+export ecs_table_column_to_type_index := (table: ecs_table_t@, index: I32): I32
+export ecs_table_count := (table: ecs_table_t@): I32
+export ecs_table_entities := (table: ecs_table_t@): ecs_entity_t@
+export ecs_table_find := (world: ~ecs_world_t@, ids: ecs_id_t@, id_count: I32): ~ecs_table_t@
+export ecs_table_get_column := (table: ecs_table_t@, index: I32, offset: I32): ~Void@
+export ecs_table_get_column_index := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): I32
+export ecs_table_get_column_size := (table: ecs_table_t@, index: I32): CSize
+export ecs_table_get_depth := (world: ecs_world_t@, table: ecs_table_t@, rel: ecs_entity_t): I32
+export ecs_table_get_id := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t, offset: I32): ~Void@
+export ecs_table_get_target := (world: ecs_world_t@, table: ecs_table_t@, relationship: ecs_entity_t, index: I32): ecs_entity_t
+export ecs_table_get_type := (table: ecs_table_t@): ecs_type_t@
+export ecs_table_get_type_index := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): I32
+export ecs_table_has_flags := (table: ~ecs_table_t@, flags: ecs_flags32_t): CBool
+export ecs_table_has_id := (world: ecs_world_t@, table: ecs_table_t@, component: ecs_id_t): CBool
+export ecs_table_has_traversable := (table: ecs_table_t@): CBool
+export ecs_table_is_locked := (table: ecs_table_t@): CBool
+export ecs_table_lock := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
+export ecs_table_remove_id := (world: ~ecs_world_t@, table: ~ecs_table_t@, component: ecs_id_t): ~ecs_table_t@
+export ecs_table_size := (table: ecs_table_t@): I32
+export ecs_table_str := (world: ecs_world_t@, table: ecs_table_t@): ~CChar@
+export ecs_table_swap_rows := (world: ~ecs_world_t@, table: ~ecs_table_t@, row_1: I32, row_2: I32): Void
+export ecs_table_type_to_column_index := (table: ecs_table_t@, index: I32): I32
+export ecs_table_unlock := (world: ~ecs_world_t@, table: ~ecs_table_t@): Void
+export ecs_term_is_initialized := (term: ecs_term_t@): CBool
+export ecs_term_match_0 := (term: ecs_term_t@): CBool
+export ecs_term_match_this := (term: ecs_term_t@): CBool
+export ecs_term_ref_is_set := (ref: ecs_term_ref_t@): CBool
+export ecs_term_str := (world: ecs_world_t@, term: ecs_term_t@): ~CChar@
+export ecs_type_str := (world: ecs_world_t@, type: ecs_type_t@): ~CChar@
+export ecs_using_task_threads := (world: ~ecs_world_t@): CBool
+export ecs_worker_iter := (it: ecs_iter_t@, index: I32, count: I32): ecs_iter_t
+export ecs_worker_next := (it: ~ecs_iter_t@): CBool
+export ecs_world_get_flags := (world: ecs_world_t@): ecs_flags32_t

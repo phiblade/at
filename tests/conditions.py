@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, env=env,
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, env=env,
                                 capture_output=True, text=True)
         if error:
             assert result.returncode == 1 and error in result.stderr, result.stderr
@@ -559,7 +560,7 @@ with TemporaryDirectory() as temp:
     ]:
         check(source, error=error)
     # Nest a loop in a branch and rebuild the generated code as strict C11.
-    (root / "lib.at").write_text("enabled := (n: I64): Bool => n != 0\n")
+    public_fixture(root, "lib", "enabled := (n: I64): Bool => n != 0\n")
     check("""
         import lib
         n := 40

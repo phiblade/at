@@ -273,6 +273,7 @@ static inline Expr *storage_base(Expr *expr)
 }
 
 struct RangeEntry {
+    RangeTable *table;
     Token name;
     int64_t key;
     Expr *value;
@@ -453,11 +454,8 @@ static inline Member *call_parameters(const Expr *call) {
 typedef struct Import {
     Token name;
     SourceFile *owner, *file;
-    SourceFile *source; /* Direct edge, even after resolving a re-export. */
     Token member; /* Empty for a namespace. Otherwise a declaration in file. */
-    NamePart *pending; /* Module path through public namespace aliases. */
     Token selection; /* Optional public name after the colon. */
-    struct Import *parent; /* While resolving a chain of re-exports. */
     bool used;
     struct Import *next;
 } Import;
@@ -468,9 +466,20 @@ typedef struct {
 } CHeaderBinding;
 extern const CHeaderBinding c_bindings[C_HEADER_COUNT];
 
+typedef struct PackageName {
+    Token name;
+    SourceFile *file;
+    bool exported;
+    RangeTable *table;
+    RangeEntry *ordinal;
+    struct PackageName *next;
+} PackageName;
+
+enum { PACKAGE_BUCKETS = 127 };
 struct SourceFile {
-    const char *source_root;
-    char *absolute_directory; /* Cached for imports that ascend directories. */
+    SourceFile *directory; /* Representative file; holds the directory's declaration index. */
+    PackageName **names;
+    bool discovered;
     const struct AtPackage *package;
     char *path;
     char *text;
@@ -481,7 +490,6 @@ struct SourceFile {
     size_t id;
     CHeader c_header;
     Token native_header;
-    bool barrel;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;
@@ -492,7 +500,6 @@ struct SourceFile {
     Body bindings;
     Body header_values; /* Declarations with no At storage or initializer. */
     SourceFile *next_init;
-    struct ModuleVisit *visit;
     SourceFile *next;
 };
 
@@ -544,6 +551,7 @@ bool constant_integer(const Expr *expr, int64_t *value);
 /* Takes ownership of path, including on failure or a cache hit. */
 SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package, const char *source_root);
 SourceFile *find_input(const Program *program, const struct stat *info);
+SourceFile *load_directory(Program *program, const char *path, const struct AtPackage *owner);
 void free_sources(Program *program);
 
 #endif

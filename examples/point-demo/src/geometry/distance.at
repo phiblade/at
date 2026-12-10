@@ -1,17 +1,15 @@
-import .point
+export milesPerBlock: Float := 0.5
 
-milesPerBlock: Float := 0.5
+export type Metric = (I64, I64): I64
 
-type Metric = (I64, I64): I64
-
-distanceSquared := (a: point.Point@, b: point.Point@): I64 =>
+export distanceSquared := (a: Point@, b: Point@): I64 =>
 	measure(a, b, squaredLength)
 
-measure := (a: point.Point@, b: point.Point@, metric: Metric): I64 =>
+export measure := (a: Point@, b: Point@, metric: Metric): I64 =>
 	delta := displacement(@a, @b)
 	metric(..delta)
 
-displacement := (a: point.Point, b: point.Point): point.Offset =>
+displacement := (a: Point, b: Point): Offset =>
 	{b.x - a.x, b.y - a.y}
 
-squaredLength := (x: I64, y: I64) => x * x + y * y
+export squaredLength := (x: I64, y: I64) => x * x + y * y

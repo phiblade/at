@@ -1,7 +1,6 @@
-import @stdio
-import @text
+import stdio
+import text
 
-import lines
 
 enum EncodeError:
 	InvalidInput
@@ -98,8 +97,8 @@ showSavedReadings := (path: CChar@): Bool =>
 	file := stdio.fopen(path, "rb")
 	if file == 0: false
 	else:
-		line: ~lines.Line := {}
-		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
+		line: ~Line := {}
+		ok: ~Bool := readLine(file, &line) == LineReady and text.write("first saved route: ")
 		for i from 0 to line.length:
 			if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
 		free(line.data)

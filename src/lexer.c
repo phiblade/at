@@ -141,6 +141,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_PANIC;
         else if (token_is(token, "struct"))
             token.kind = TOK_STRUCT;
+        else if (token_is(token, "export"))
+            token.kind = TOK_EXPORT;
         else if (token_is(token, "import"))
             token.kind = TOK_IMPORT;
         else if (token_is(token, "if"))

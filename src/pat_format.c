@@ -351,7 +351,7 @@ static bool signature(const Layout *l, size_t base)
         int kind = p[open].token.kind;
         if (kind == '(' && (!open || p[open - 1].token.kind == TOK_BIND ||
                             p[open - 1].token.kind == ':' ||
-                            (p[open - 1].token.kind == '=' && token_is(p[0].token, "type"))))
+                            (p[open - 1].token.kind == '=' && token_is(p[p[0].token.kind == TOK_EXPORT].token, "type"))))
             break;
         if (opening(kind)) open = p[open].mate;
         ++open;
@@ -362,8 +362,9 @@ static bool signature(const Layout *l, size_t base)
         p[after].token.kind != TOK_THROWS && p[after].token.kind != TOK_ARROW)) return false;
     size_t arrow = signature_end(l, open);
     if (arrow == l->count) {
-        bool native = open == 2 && p[0].token.kind == TOK_NAME && p[1].token.kind == TOK_BIND;
-        bool alias = open == 3 && token_is(p[0].token, "type") && p[2].token.kind == '=';
+        size_t head = p[0].token.kind == TOK_EXPORT;
+        bool native = open == head + 2 && p[head].token.kind == TOK_NAME && p[head + 1].token.kind == TOK_BIND;
+        bool alias = open == head + 3 && token_is(p[head].token, "type") && p[head + 2].token.kind == '=';
         if (!native && !alias) return false;
     } else if (p[arrow].token.kind != TOK_ARROW) return false;
     size_t end = arrow + (arrow < l->count);
@@ -425,8 +426,9 @@ static void embedded_headers(const Layout *l, const char *end)
 
 static bool alias_rhs(const Layout *l)
 {
-    return l->count > 3 && token_is(l->parts[0].token, "type") && l->parts[1].token.kind == TOK_NAME &&
-           l->parts[2].token.kind == '=' && l->parts[3].token.kind != '(';
+    size_t head = l->count && l->parts[0].token.kind == TOK_EXPORT;
+    return l->count > head + 3 && token_is(l->parts[head].token, "type") && l->parts[head + 1].token.kind == TOK_NAME &&
+           l->parts[head + 2].token.kind == '=' && l->parts[head + 3].token.kind != '(';
 }
 
 static bool declaration_list(const Layout *l, size_t base)
@@ -444,9 +446,10 @@ static bool declaration_list(const Layout *l, size_t base)
         }
         return true;
     }
-    if (!alias_rhs(l) || next_item(l, 3, l->count, '|') == l->count ||
+    size_t first = 3 + (p[0].token.kind == TOK_EXPORT);
+    if (!alias_rhs(l) || next_item(l, first, l->count, '|') == l->count ||
         span(l, 0, l->count, NULL, base) <= WIDTH) return false;
-    list_rows(l, 0, 3, l->count, l->count, base, '|', l->options->vertical_alternatives);
+    list_rows(l, 0, first, l->count, l->count, base, '|', l->options->vertical_alternatives);
     return true;
 }
 
@@ -501,15 +504,6 @@ static bool next_import_line(Lexer *scan, size_t indent, bool *grouped)
     return true;
 }
 
-enum { ALIAS_IMPORT, ROOT_IMPORT, RELATIVE_IMPORT };
-
-static int import_group(int first)
-{
-    if (first == '@') return ALIAS_IMPORT;
-    if (first == '.' || first == TOK_SPREAD) return RELATIVE_IMPORT;
-    return ROOT_IMPORT;
-}
-
 /* A blank line between imports belongs to the formatter. A standalone
    comment is a boundary and stays with the following declaration. */
 static Token next_import_candidate(Lexer *scan)
@@ -531,7 +525,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
     Lexer lexer = {source, source, 1};
     size_t parent = SIZE_MAX;
     bool keep = false, table = false, throws_list = false;
-    int last_group = -1;
+    bool last_import = false;
     for (;;) {
         const char *gap = lexer.cursor;
         Token t = next_token(&lexer);
@@ -552,9 +546,8 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                     next_import_line(&lexer, l.indent, &keep)) continue;
             }
             if (parent == SIZE_MAX) {
-                int group = l.count >= 2 && l.parts[0].token.kind == TOK_IMPORT
-                    ? import_group(l.parts[1].token.kind) : -1;
-                if (!l.count && !keep && last_group >= 0 && t.kind == TOK_NEWLINE) {
+                bool is_import = l.count && l.parts[0].token.kind == TOK_IMPORT;
+                if (!l.count && !keep && last_import && t.kind == TOK_NEWLINE) {
                     Lexer look = lexer;
                     Token next = next_import_candidate(&look);
                     if (next.kind == TOK_IMPORT) {
@@ -563,10 +556,9 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                         continue;
                     }
                 }
-                if (group >= 0 && last_group >= 0 && group != last_group) fputs(eol, out);
                 statement(&l, t.text, keep, table);
                 if (t.kind == TOK_NEWLINE || l.start != t.text) fputs(eol, out);
-                last_group = group;
+                last_import = is_import;
                 l.count = 0;
                 l.start = lexer.cursor;
                 keep = table = throws_list = false;
@@ -751,11 +743,7 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
     Lexer scan = *lexer;
     bool ok = true;
     for (;;) {
-        Token first = next_token(&scan);
-        int group = import_group(first.kind);
-        Token name = first;
-        if (group == ALIAS_IMPORT) name = next_token(&scan);
-        while (group == RELATIVE_IMPORT && (name.kind == '.' || name.kind == TOK_SPREAD)) name = next_token(&scan);
+        Token name = next_token(&scan);
         if (name.kind != TOK_NAME) break;
         const char *path_end = scan.cursor;
         Token t = next_token(&scan);
@@ -790,7 +778,7 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
             } while (t.kind == TOK_NAME);
         }
         if (t.kind != TOK_NEWLINE && t.kind != TOK_END) break;
-        SortItem module = {keyword.line_start, t.text, name.text, path_end, group};
+        SortItem module = {keyword.line_start, t.text, name.text, path_end, 0};
         if (!grouped && !memchr(module.start, '#', module.end - module.start))
             ok = sort_items(&names, source, formatted);
         if (!ok || !append_item(&modules, module)) { ok = false; break; }

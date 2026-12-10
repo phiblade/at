@@ -1,11 +1,11 @@
 # A coordinate write requires permission on both the Point and the field.
-struct Point:
+export struct Point:
 	x: ~I64
 	y: ~I64
 
-struct Offset: dx: ~I64; dy: ~I64
+export struct Offset: dx: ~I64; dy: ~I64
 
-translate := (point: ~Point@, step: Offset): Void =>
+export translate := (point: ~Point@, step: Offset): Void =>
 	shift(&@point.x, step.dx)
 	@point.y += step.dy
 

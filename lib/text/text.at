@@ -1,15 +1,15 @@
-import @stdio
+import stdio
 
-type Arg = U8@ | I64
+export type Arg = U8@ | I64
 
 # Compare NUL-terminated strings in unsigned byte order.
-compare := (left: U8@, right: U8@): I64 =>
+export compare := (left: U8@, right: U8@): I64 =>
 	i: ~I64 := 0
 	while left[i] != 0 and left[i] == right[i]: i += 1
 	I64(left[i]) - I64(right[i])
 
 # Write the bytes up to the first NUL to stdout.
-write := (s: U8@): Bool =>
+export write := (s: U8@): Bool =>
 	ok: ~Bool := s != 0
 	i: ~I64 := 0
 	while ok and s[i] != 0:
@@ -29,7 +29,7 @@ writeArg := (spec: U8, arg: Arg): Bool =>
 		spec == b"d" and (arg >= 0 or stdio.putchar(b"-") >= 0) and writeDigits(magnitude)
 
 # %s writes text, %d writes a signed decimal integer, and %% writes a percent.
-print := (format: U8@, args: Arg@, count: I64): Bool =>
+export print := (format: U8@, args: Arg@, count: I64): Bool =>
 	ok: ~Bool := format != 0 and count >= 0 and (count == 0 or args != 0)
 	i: ~I64 := 0
 	used: ~I64 := 0

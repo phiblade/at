@@ -1,10 +1,9 @@
-import @math
-import @stdlib
-import @text
+import math
+import stdlib
+import text
 
 import geometry as geo
 import geometry: measure
-import trace
 
 enum Checkpoint:
 	Departure = 25
@@ -72,27 +71,27 @@ vertical := projection(0, 1)
 rise := measure(&start, &position, vertical)
 
 # Read the saved trace in reverse and retrace the route.
-view := trace.Samples{first, U32(sample - first + 1)}
-encoded: trace.EncodeResult := trace.encode(..view)
+view := Samples{first, U32(sample - first + 1)}
+encoded: EncodeResult := encode(..view)
 code := encoded if encoded is I64 else -1
-replay := trace.replay(code, U32(sampleCount))
+replayed := replay(code, U32(sampleCount))
 expectedCode: ~I64 := 0
 for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
-readLast: trace.SampleReader := trace.last
-last := readLast(view) ?: trace.UnreadableTrace: 0
+readLast: SampleReader := last
+lastSample := readLast(view) ?: UnreadableTrace: 0
 forwardOK := U8(0b01)
 reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
-if replay != 0:
-	newest := @replay.data
-	if @replay.count == sampleCount and first != newest and last != 0 and @last == $LastTurn and newest[0] == @last:
+if replayed != 0:
+	newest := @replayed.data
+	if @replayed.count == sampleCount and first != newest and lastSample != 0 and @lastSample == $LastTurn and newest[0] == @lastSample:
 		verified |= reverseOK
 		reverse: I64~@ := newest + sampleCount
 		for reading: I64@ in samples:
-			prior := trace.previous(&reverse, newest) !: trace.MissingSample: -1
+			prior := previous(&reverse, newest) !: MissingSample: -1
 			if prior != @reading: verified &= !reverseOK
 	free(newest)
-	free(replay)
+	free(replayed)
 
 readings: ~U8[] := "00/00/00"
 for k, distance in Checkpoint:
@@ -112,16 +111,16 @@ for j from stepCount - 1 to -1 by -1:
 	geo.translate(&position, steps[j])
 
 home := geo.distanceSquared(&position, &start) == 0
-traceOK := code == expectedCode and trace.checkDigit(code) == 5
+traceOK := code == expectedCode and checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
 byteLimits: U8[] := [0x00, 0o377]
-zeroPacked := match trace.encode([byteLimits[0]], 1):
+zeroPacked := match encode([byteLimits[0]], 1):
 	I64: (packed: I64) => packed == 0
 	EncodeError: false
-large := trace.encode([byteLimits[1]], 1)
+large := encode([byteLimits[1]], 1)
 largeRejected := large is EncodeError and large == InvalidReading
-emptyRejected := trace.invalidInput(trace.encode(samples, 0))
-nullRejected := trace.invalidInput(trace.encode(0, 1))
+emptyRejected := invalidInput(encode(samples, 0))
+nullRejected := invalidInput(encode(0, 1))
 firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
 	status: ~I64 := 0
 	for k in Failure:
@@ -146,6 +145,6 @@ if not allPassed({route = routeOK, samples = samplesOK}):
 	status := firstFailure(routeOK, samplesOK)
 	RouteType := typeof(route)
 	reportFailure(RouteType, readings, status)
-	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
-	else: trace.showSavedReadings("route-failure.txt")
+	if saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
+	else: showSavedReadings("route-failure.txt")
 	status

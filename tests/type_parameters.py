@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 from pathlib import Path
 import os
 import re
@@ -10,7 +11,7 @@ at = Path(sys.argv[1]).resolve()
 with TemporaryDirectory() as directory:
     root = Path(directory)
     entry = root / "main.at"
-    (root / "layout.at").write_text(dedent("""
+    public_fixture(root, "layout", dedent("""
         struct Layout: name: CChar@; bytes: I64; alignment: I64
         layout := (T: Type): Layout => {nameof(T), sizeof(T), alignof(T)}
         forward := (T: Type) => layout(T)
@@ -32,7 +33,7 @@ with TemporaryDirectory() as directory:
             data: U8[sizeof(T)] := "x"
             sizeof(data)
     """).strip() + "\n")
-    (root / "motion.at").write_text(dedent("""
+    public_fixture(root, "motion", dedent("""
         import layout
         struct Velocity: x: CFloat; y: CFloat
         type Speed = Velocity
@@ -42,7 +43,7 @@ with TemporaryDirectory() as directory:
         import motion as m
         import motion: Velocity as V
         import layout as l
-        import @stdio
+        import stdio
         bump := (p: ~I64@): I64 => @p += 1; @p
         first := l.forward(V)
         alias := l.layout(m.Speed)
@@ -59,7 +60,7 @@ with TemporaryDirectory() as directory:
         0 if compound and first.bytes == sizeof(V) and alias.alignment == alignof(V) and m.velocity.bytes == caught and two == 12 and n == 2 and cb() == 1 and cb2() == 8 and l.recursive(U8, 3) == 1 and l.scratch(I16) == 2 else 1
     """).strip() + "\n")
     for profile in ('--debug', '--release'):
-        subprocess.run([at, profile, '--emit-c'], cwd=root, check=True)
+        subprocess.run([at, *package_args(root), profile, '--emit-c'], cwd=root, check=True)
         assert subprocess.check_output([root / 'main'], cwd=root) == b'Velocity\nSpeed\nFILE\n'
         c = (root / 'main.c').read_text()
         layouts = re.findall(r'^static struct \w+ (\w+_fn_layout)\(void\)\n\{', c, re.M)
@@ -82,6 +83,6 @@ with TemporaryDirectory() as directory:
         ('f := (T: Type) => 1\nf()', 'too few arguments'),
     ]:
         entry.write_text(source + '\n')
-        run = subprocess.run([at], cwd=root, env={**os.environ, 'CC': str(root / 'missing-cc')},
+        run = subprocess.run([at, *package_args(root)], cwd=root, env={**os.environ, 'CC': str(root / 'missing-cc')},
                              text=True, capture_output=True)
         assert run.returncode == 1 and message in run.stderr, (source, run.stderr)

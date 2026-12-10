@@ -101,6 +101,17 @@ For grouped exception handlers (`d71077a`), both compilers emitted byte-identica
 
 With exception unions (`93c0e6f`), both pinned workloads emitted byte-identical C with either compiler. Across 40 paired runs, the median change in At-to-C time was −0.06 ms for point-demo and +0.14 ms for Warlock.
 
+### Directory package migration
+
+The old compiler built the point demo at `7b49b15`. The new compiler built the same demo after its three source modules adopted directory visibility and explicit exports. On the same host the old and new medians in milliseconds were:
+
+| Point demo | Generated C lines | At to C | C to debug object | C to release object |
+| --- | ---: | ---: | ---: | ---: |
+| Before | 2,360 | 4.20 | 77.13 | 131.50 |
+| After | 2,356 | 4.14 | 70.01 | 128.33 |
+
+The pinned Warlock sources and bindings use the former import grammar. The two compilers require different source revisions for that workload, so these figures cover the point demo only.
+
 ## What the clock covers
 
 The runner discards one warm-up for each stage. Each measured iteration starts a fresh At process, resolves imports, checks the program, and writes C to disk. At’s `--emit-c` driver expects its backend to create an output file, so the runner supplies a shell stub that creates an empty placeholder. The At time includes that handoff and publication of the C file.
@@ -123,7 +134,8 @@ unset CPPFLAGS
 meson setup build-bench --buildtype=release
 meson compile -C build-bench at
 compiler_repo=$(pwd)
-python3 tools/time-compile.py ./build-bench/at examples/point-demo/src/main.at
+python3 tools/time-compile.py ./build-bench/at examples/point-demo/src/main.at \
+    --package demo examples/point-demo/src --alias demo geometry demo examples/point-demo/src/geometry
 ```
 
 For Warlock, start in its checkout at `1a6e8de`, keep `compiler_repo` from above, and make the native SDKs visible to pkg-config. The package paths below come from the game's lockfile.

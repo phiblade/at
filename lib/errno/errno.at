@@ -1,0 +1,4 @@
+export errno: CInt
+export EDOM: CInt
+export EILSEQ: CInt
+export ERANGE: CInt

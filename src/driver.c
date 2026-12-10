@@ -185,9 +185,9 @@ OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions 
 }
 
 bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
-                   const char *const *import_dirs, const AtPackage *package)
+                   const AtPackage *package)
 {
-    Compilation *unit = at_compile(input, import_dirs, package, options.exception_slots, options.exclude_c_runtime);
+    Compilation *unit = at_compile(input, package, options.exception_slots, options.exclude_c_runtime);
     if (!unit)
         return false;
     bool success = false;

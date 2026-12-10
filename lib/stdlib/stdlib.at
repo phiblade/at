@@ -1,0 +1,19 @@
+export EXIT_SUCCESS: CInt
+export EXIT_FAILURE: CInt
+export RAND_MAX: CInt
+
+export abs := (value: CInt): CInt
+export labs := (value: CLong): CLong
+export llabs := (value: CLongLong): CLongLong
+
+export atoi := (s: CChar@): CInt
+export atol := (s: CChar@): CLong
+export atoll := (s: CChar@): CLongLong
+export atof := (s: CChar@): CDouble
+
+export type Compare = (Void@, Void@): CInt
+export qsort := (data: ~Void@, count: CSize, size: CSize, compare: Compare): Void
+
+export srand := (seed: CUInt): Void
+export rand := (): CInt
+export system := (command: CChar@): CInt

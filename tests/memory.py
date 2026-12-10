@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import ctypes
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
         else:
@@ -25,7 +26,7 @@ with TemporaryDirectory() as temp:
             run = subprocess.run([root / "main"], cwd=root, timeout=5)
             assert run.returncode == expected, (source, run.returncode)
 
-    (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\ntype Number = I64\n")
+    public_fixture(root, "geometry", "struct Point: x: I64; y: ~I64\ntype Number = I64\n")
     check("""
         import geometry as g
         make := () => alloc(g.Point{x = 40, y = 1})
@@ -152,7 +153,7 @@ with TemporaryDirectory() as temp:
         42 if same and ok and x == 0 and small == 17 and sizeof(~I64@@) == POINTER and sizeof(Padded) == PADDED
     """.replace("POINTER", str(ctypes.sizeof(ctypes.c_void_p))).replace("PADDED", str(ctypes.sizeof(Padded))))
 
-    (root / "startup.at").write_text("bytes := sizeof(read())\nread := () => later\nlater := 42\n")
+    public_fixture(root, "startup", "bytes := sizeof(read())\nread := () => later\nlater := 42\n")
     check("import startup\n42 if startup.bytes == 8")
     check("""
         type Number = I64
@@ -214,7 +215,7 @@ with TemporaryDirectory() as temp:
         ("p := alloc(42, 3)", "counted allocation requires a type"),
         ("p := alloc(I64, 1.5)", "allocation count must be an integer"),
         ("p := alloc(Void)", "complete object type"),
-        ("import @cstdio\nsizeof(cstdio.FILE)", "complete object type"),
+        ("import cstdio\nsizeof(cstdio.FILE)", "complete object type"),
         ("sizeof(unknown)", "unknown name"),
         ("free(42)", "object pointer"),
         ("free([1, 2])", "object pointer"),
@@ -225,7 +226,7 @@ with TemporaryDirectory() as temp:
         ("realloc([1, 2], 3)", "pointer to a complete object type"),
         ("f := (): I64 => 42\nrealloc(f, 3)", "pointer to a complete object type"),
         ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
-        ("import @cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
+        ("import cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
         ("p := alloc(1); realloc(p, true)", "allocation count must be an integer"),
         ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
         ("f := (): I64@ => x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),

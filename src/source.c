@@ -2,28 +2,34 @@
 #include "program.h"
 
 #include <errno.h>
+#include <dirent.h>
 #include <stdlib.h>
 #include <string.h>
 
 const CHeaderBinding c_bindings[C_HEADER_COUNT] = {
-    [C_STDIO]  = {"cstdio.at",  "stdio.h"},
-    [C_STDLIB] = {"cstdlib.at", "stdlib.h"},
-    [C_CTYPE]  = {"cctype.at",  "ctype.h"},
-    [C_STRING] = {"cstring.at", "string.h"},
-    [C_ERRNO]  = {"cerrno.at",  "errno.h"},
-    [C_MATH]   = {"cmath.at",   "math.h"},
+    [C_STDIO]  = {"stdio",  "stdio.h"},
+    [C_STDLIB] = {"stdlib", "stdlib.h"},
+    [C_CTYPE]  = {"ctype",  "ctype.h"},
+    [C_STRING] = {"string", "string.h"},
+    [C_ERRNO]  = {"errno",  "errno.h"},
+    [C_MATH]   = {"math",   "math.h"},
 };
 
-static CHeader binding_header(const char *path, const char *base)
+const char *builtin_directory(const char *alias)
 {
-    /* Only the bundled aliases carry an implicit native header. */
-    size_t dir = (size_t)(base - path);
-    bool bundled = dir == strlen(AT_LIBRARY_DIR "/") && memcmp(path, AT_LIBRARY_DIR "/", dir) == 0;
-    if (!bundled) return C_NONE;
-    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i) {
-        const char *module = c_bindings[i].module;
-        if (strcmp(base, module) == 0 || strcmp(base, module + 1) == 0) return i;
-    }
+    if (!strcmp(alias, "text")) return AT_LIBRARY_DIR "/text";
+    static const char *const dirs[] = {NULL, AT_LIBRARY_DIR "/stdio", AT_LIBRARY_DIR "/stdlib",
+        AT_LIBRARY_DIR "/ctype", AT_LIBRARY_DIR "/string", AT_LIBRARY_DIR "/errno", AT_LIBRARY_DIR "/math"};
+    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
+        if (!strcmp(alias, c_bindings[i].module) ||
+            (alias[0] == 'c' && !strcmp(alias + 1, c_bindings[i].module))) return dirs[i];
+    return NULL;
+}
+
+static CHeader binding_header(const char *directory)
+{
+    for (CHeader i = C_STDIO; i < C_HEADER_COUNT; ++i)
+        if (!strcmp(directory, builtin_directory(c_bindings[i].module))) return i;
     return C_NONE;
 }
 
@@ -50,10 +56,7 @@ static bool stat_directory(char *path, struct stat *info) {
 }
 
 SourceFile *load_source(Program *program, char *path, bool *missing, const struct AtPackage *package, const char *source_root) {
-    const char *base = strrchr(path, '/');
-    base = base ? base + 1 : path;
-    CHeader header = binding_header(path, base);
-    bool barrel = strcmp(base, "index.at") == 0;
+    CHeader header = !package ? binding_header(source_root) : C_NONE;
     if (missing) *missing = false;
     FILE *input = fopen(path, "rb");
     if (!input) {
@@ -69,13 +72,12 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
         perror(path);
         goto done;
     }
-    /* The directory determines where relative imports in this file will resolve.
-       An alias of the entry file is always the entry, regardless of directory. */
+    SourceFile *representative = NULL;
     for (SourceFile *seen = program->files; seen; seen = seen->next) {
-        if (same_input(seen, &info) && (seen == program->files ||
-            (seen->package == package && strcmp(seen->source_root, source_root) == 0 &&
-             seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
-             seen->c_header == header && seen->barrel == barrel))) {
+        if (seen->package != package || seen->directory_device != directory.st_dev ||
+            seen->directory_inode != directory.st_ino || seen->c_header != header) continue;
+        representative = seen->directory;
+        if (same_input(seen, &info)) {
             file = seen;
             goto done;
         }
@@ -102,12 +104,11 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
         goto done;
     }
     file->package = package;
-    file->source_root = source_root;
     file->path = path;
     file->text = text;
     file->c_header = header;
     if (header) program->c_headers[header] = true;
-    file->barrel = barrel;
+    file->directory = representative ? representative : file;
     file->device = info.st_dev;
     file->inode = info.st_ino;
     file->directory_device = directory.st_dev;
@@ -128,11 +129,61 @@ done:
     return file;
 }
 
+static int source_name(const struct dirent *entry)
+{
+    size_t n = strlen(entry->d_name);
+    return n > 3 && strcmp(entry->d_name + n - 3, ".at") == 0;
+}
+
+static int sort_names(const struct dirent **left, const struct dirent **right)
+{
+    return strcmp((*left)->d_name, (*right)->d_name);
+}
+
+SourceFile *load_directory(Program *program, const char *path, const struct AtPackage *owner)
+{
+    struct stat dir;
+    if (stat(path, &dir) < 0) { perror(path); return NULL; }
+    SourceFile *result = NULL;
+    for (SourceFile *f = program->files; f; f = f->next)
+        if (f->package == owner && f->directory_device == dir.st_dev && f->directory_inode == dir.st_ino) {
+            result = f->directory;
+            if (result->discovered) return result;
+            break;
+        }
+    struct dirent **entries;
+    int count = scandir(path, &entries, source_name, sort_names);
+    if (count < 0) { perror(path); return NULL; }
+    bool ok = true;
+    for (int i = 0; i < count; ++i) {
+        if (ok) {
+            const char *name = entries[i]->d_name;
+            char *file = malloc(strlen(path) + strlen(name) + 2);
+            if (!file) { perror("at"); ok = false; }
+            else {
+                sprintf(file, "%s/%s", path, name);
+                struct stat info;
+                if (stat(file, &info) < 0) { perror(file); free(file); ok = false; }
+                else if (!S_ISREG(info.st_mode)) free(file);
+                else {
+                    SourceFile *loaded = load_source(program, file, NULL, owner, path);
+                    if (!loaded) ok = false;
+                    else result = loaded->directory;
+                }
+            }
+        }
+        free(entries[i]);
+    }
+    free(entries);
+    if (ok && result) result->discovered = true;
+    return ok ? result : NULL;
+}
+
 void free_sources(Program *program) {
     SourceFile *file = program->files;
     while (file) {
         SourceFile *next = file->next;
-        free(file->absolute_directory);
+        free(file->names);
         free(file->text);
         free(file->path);
         free(file);

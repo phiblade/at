@@ -4,8 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
-                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
+static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
+                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--alias OWNER NAME TARGET DIR]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       at --help\n";
 
 int main(int argc, char **argv)
@@ -14,13 +14,13 @@ int main(int argc, char **argv)
         fputs(usage, stdout);
         fputs("\nDefaults: read ./main.at and write ./main.\n"
               "--debug builds with -O0 -g (default). --release builds with -O2 -g0.\n"
-              "-I DIR adds a standalone import root after the entry directory. Repeat in search order.\n"
               "--exclude-c-runtime disables the bundled import aliases (such as @stdio).\n"
               "--exception-slots N sets the static exception pool capacity (default 1024).\n"
               "--emit-c also writes OUTPUT.c. Set CC to the C compiler executable.\n"
               "--package ID DIR declares a package source directory. The first package owns the entry file.\n"
-              "  Add --as NAME for an explicit @NAME alias of the package.\n"
-              "--dep OWNER NAME TARGET makes TARGET available as @NAME within OWNER. IDs refer to --package entries.\n"
+              "  Add --as NAME for an explicit NAME alias of the package.\n"
+              "--alias OWNER NAME TARGET DIR exposes exactly DIR under NAME using TARGET's project aliases.\n"
+              "--dep OWNER NAME TARGET makes TARGET available as NAME within OWNER. IDs refer to --package entries.\n"
               "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
@@ -28,12 +28,6 @@ int main(int argc, char **argv)
 
     const char *input = NULL, *output = NULL;
     BuildOptions options = {.exception_slots = DEFAULT_EXCEPTION_SLOTS};
-    size_t dir_count = 0;
-    const char **import_dirs = calloc((size_t)argc + 1, sizeof *import_dirs);
-    if (!import_dirs) {
-        perror("at: allocating import path");
-        return EXIT_FAILURE;
-    }
     int status = EXIT_FAILURE;
     NativeInputs native = {.objects.items = argv + 1}; /* Reuse already consumed argument slots. */
     PackageArgs graph = {0};
@@ -52,10 +46,6 @@ int main(int argc, char **argv)
         if (parsed == OPTION_PARSED) continue;
         if (strcmp(arg, "-o") == 0 && !output && i + 1 < argc && *argv[i + 1]) {
             output = argv[++i];
-        } else if (strcmp(arg, "-I") == 0 && i + 1 < argc && *argv[i + 1]) {
-            import_dirs[dir_count++] = argv[++i];
-        } else if (strncmp(arg, "-I", 2) == 0 && arg[2]) {
-            import_dirs[dir_count++] = arg + 2;
         } else if (!strcmp(arg, "--package") && argc - i > 2 && *argv[i + 1] && *argv[i + 2]) {
             NamedPackage package = {argv[i + 1], {.source_dir = argv[i + 2]}};
             i += 2;
@@ -64,8 +54,11 @@ int main(int argc, char **argv)
                 i += 2;
             }
             graph.packages[graph.count++] = package;
+        } else if (!strcmp(arg, "--alias") && argc - i > 4) {
+            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4]};
+            i += 4;
         } else if (!strcmp(arg, "--dep") && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
-            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3]};
+            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3], NULL};
             i += 3;
         } else if (!strcmp(arg, "--cc-arg") && i + 1 < argc) {
             native.cflags.items[native.cflags.count++] = argv[++i];
@@ -90,13 +83,12 @@ int main(int argc, char **argv)
         goto done;
     }
     if (!resolve_packages(&graph, options.exclude_c_runtime)) goto done;
-    if (build_program(input, output ? output : "main", options, native, import_dirs,
+    if (build_program(input, output ? output : "main", options, native,
                       graph.count ? &graph.packages[0].package : NULL))
         status = EXIT_SUCCESS;
 done:
     free_packages(&graph);
     free(native.cflags.items);
     free(native.libs.items);
-    free(import_dirs);
     return status;
 }

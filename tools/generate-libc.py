@@ -46,8 +46,8 @@ def main():
     args = parser.parse_args()
     stale = False
     for name, lines in [('cctype', ctype()), ('cmath', math())]:
-        path = LIB / f'{name}.at'
-        source = BANNER + '\n'.join(lines) + '\n'
+        path = LIB / name[1:] / f'{name[1:]}.at'
+        source = BANNER + '\n'.join('export ' + line if line else line for line in lines) + '\n'
         if args.check:
             if not path.exists() or path.read_text() != source:
                 print(f'{path.name} is stale. Run python3 tools/generate-libc.py')

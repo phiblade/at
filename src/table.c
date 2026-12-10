@@ -30,7 +30,7 @@ void emit_integer(FILE *out, int64_t value)
 
 void emit_member_text(FILE *out, const RangeEntry *entry)
 {
-    fputs("at_text_", out);
+    fprintf(out, "at_text_%zu_", entry->table->id);
     fwrite(entry->name.text, 1, entry->name.length, out);
 }
 

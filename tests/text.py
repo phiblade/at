@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -18,7 +19,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True,
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, capture_output=True,
                                 encoding="utf-8", errors="backslashreplace", env=env)
         if error:
             assert result.returncode == 1 and error in result.stderr, result.stderr
@@ -28,7 +29,7 @@ with TemporaryDirectory() as temp:
         assert (run.returncode, run.stdout) == (0, output), (run, source)
 
     check(r'''
-        import @text
+        import text
         type Byte = U8
         change := (p: ~U8@): Void => p[0] = b"X"
         original := "猫\n\0!"
@@ -44,7 +45,7 @@ with TemporaryDirectory() as temp:
     ''', "猫\n".encode())
 
     check(r'''
-        import @text
+        import text
         picked := (first: Bool): Bool =>
             word: ~U8[] := "cat" if first else "dog"
             word[2] = b"b"
@@ -56,7 +57,7 @@ with TemporaryDirectory() as temp:
         0 if picked(true) and picked(false) and code[0] == 65 and order and text.compare("a\0b", "a\0c") == 0 else 1
     ''')
     check(r'''
-        import @text
+        import text
         label: ~U8[] := "value"
         args: text.Arg[] := [label, -9223372036854775808, 0, 9223372036854775807]
         label[0] = b"V"
@@ -64,7 +65,7 @@ with TemporaryDirectory() as temp:
         0 if ok and text.print("%%", 0, 0) and text.write("") else 1
     ''', b"Value -9223372036854775808/0/9223372036854775807 %\n%")
     check(r'''
-        import @text
+        import text
         nullText: U8@ := 0
         formats := not text.print("%", 0, 0) and not text.print("%x", [2], 1)
         counts := not text.print("%d", 0, 0) and not text.print("", [2], 1) and not text.print("", 0, -1)
@@ -128,21 +129,19 @@ with TemporaryDirectory() as temp:
     ]:
         check(source, error=error)
 
-    (root / "exports").mkdir()
-    (root / "exports" / "motion.at").write_text("struct Velocity: x: I64\ntype Speed = I64\n")
-    (root / "exports" / "index.at").write_text("import .motion: Velocity as Movement, Speed as Rate\n")
+    public_fixture(root, "exports", "struct Velocity: x: I64\ntype Speed = I64\n")
     check(r'''
         import exports as api
-        import exports: Movement as V
-        import @stdio
-        import @text
+        import exports: Velocity as V
+        import stdio
+        import text
         enum Labels:
             First = nameof(Later)
         struct Later: label: CChar@
-        label := (): CChar@ => nameof(api.Movement)
+        label := (): CChar@ => nameof(api.Velocity)
         copy: ~U8[] := nameof(V)
         copy[0] = b"v"
-        item: Later := {nameof(api.Rate)}
+        item: Later := {nameof(api.Speed)}
         stdio.puts(label())
         stdio.puts(item.label)
         stdio.puts(nameof(CInt))
@@ -155,5 +154,5 @@ with TemporaryDirectory() as temp:
     check("sideEffect := () => 1\nnameof(sideEffect())", error="expected ')' after the named type")
 
     (root / "text.at").write_text("local := () => 42\n")
-    check('import @text\ntext.compare("at", "at")')
-    check("import @text: local", error="unknown name in import")
+    check('import text\ntext.compare("at", "at")')
+    check("import text: local as selected", error="not exported")

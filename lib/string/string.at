@@ -1,0 +1,17 @@
+export memcpy := (dest: ~Void@, src: Void@, count: CSize): ~Void@
+export memmove := (dest: ~Void@, src: Void@, count: CSize): ~Void@
+export memset := (dest: ~Void@, value: CInt, count: CSize): ~Void@
+export memcmp := (left: Void@, right: Void@, count: CSize): CInt
+
+export strlen := (s: CChar@): CSize
+export strcmp := (left: CChar@, right: CChar@): CInt
+export strncmp := (left: CChar@, right: CChar@, count: CSize): CInt
+export strcoll := (left: CChar@, right: CChar@): CInt
+export strspn := (s: CChar@, accept: CChar@): CSize
+export strcspn := (s: CChar@, reject: CChar@): CSize
+export strxfrm := (dest: ~CChar@, src: CChar@, count: CSize): CSize
+
+export strcpy := (dest: ~CChar@, src: CChar@): ~CChar@
+export strncpy := (dest: ~CChar@, src: CChar@, count: CSize): ~CChar@
+export strcat := (dest: ~CChar@, src: CChar@): ~CChar@
+export strncat := (dest: ~CChar@, src: CChar@, count: CSize): ~CChar@

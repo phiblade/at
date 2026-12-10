@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +16,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, env=env, capture_output=True, text=True)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
         else:
@@ -113,7 +114,7 @@ with TemporaryDirectory() as temp:
             b[0]
         second(true)
     """)
-    (root / "lib.at").write_text("struct Box: n: ~I64\n")
+    public_fixture(root, "lib", "struct Box: n: ~I64\n")
     check("""
         import lib as item
         boxes: ~item.Box[] := [{10}, {20}]
@@ -243,7 +244,7 @@ with TemporaryDirectory() as temp:
         flags := [true]
         forward(flags)
     """)
-    (root / "lib.at").write_text("struct Box: n: ~I64\nread := (p: Box@) => (@p).n\n")
+    public_fixture(root, "lib", "struct Box: n: ~I64\nread := (p: Box@) => (@p).n\n")
     check("""
         import lib
         second := (boxes: lib.Box@) => boxes[1].n

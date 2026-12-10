@@ -44,7 +44,7 @@ Parameters, declared exceptions, selected imports, and union type aliases use th
 
 A wrapped import puts the first selected name on the line after the colon. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
 
-Pat groups imports by origin: compiler aliases first, project-root paths second, and relative paths last. It separates the groups with a blank line and alphabetizes the module paths within each group, ignoring case and the origin prefix. It sorts selected names by their original spelling and keeps aliases with their names. For example, `import @flecs: World as W, Entity` becomes `import @flecs: Entity, World as W`. Imports of the same path retain their relative order.
+Pat alphabetizes consecutive imports by their configured alias and sorts selected names in each list. Comments retain their association with the following import.
 
 A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments and blank lines inside a selection or union alias preserve its grouping.
 
@@ -107,11 +107,9 @@ dependencies:
     as: arith
 ```
 
-If `../arithmetic/src/index.at` defines `answer := () => 42`, write `import @arith` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. Use `import @arith.ops` to load a submodule and call `ops.add(2, 3)`. Direct submodule imports also work in packages that omit the root `index.at`.
+In any file directly inside `../arithmetic/src`, declare `export answer := () => 42`. The calculator can use `import arith` and call `arith.answer()`. A local source directory needs only an exact alias. For example, add `aliases: {geometry: ./src/geometry}` to the manifest. When geometry becomes a separate Git package, change the value to `owner/geometry-at`. The source import stays the same.
 
-A top-level `as: game` in the manifest also makes the package's own source root available as `@game`. From any file in that package, `import @game.components: Position` and `import components: Position` select the same declaration. The compiler spelling is `--package ID DIR --as NAME`. Each package chooses its own dependency names and internal alias.
-
-With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import @flecs`. The dependency can also be written directly in `ap.yml`.
+With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import flecs`. The dependency can also be written directly in `ap.yml`.
 
 ```yaml
 dependencies:
@@ -563,7 +561,7 @@ Each iteration binds `p` to the address of the current element. Use `T@` for rea
 A string literal normally supplies a read-only `U8@` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
 
 ```text
-import @text
+import text
 
 label: ~U8[] := "port"
 label[0] = b"P"
@@ -717,57 +715,48 @@ values[0] + values[1]  # 42
 
 `buffer.data` points into `values`. Copying the structure copies the address and count. The array must stay alive while either copy uses it. Here `~I64@` lets the program write an element through a fixed field. To redirect a field, put `~` immediately before its `@`, as in `data: I64~@`, and use a writable structure.
 
-## Import a file or directory module
+## Import a package
 
-Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.
+A package comprises the `.at` files directly in one directory. Every declaration in those files is available to its siblings, including forward references. File names carry no namespace. Keep application code and test entry files in separate directories.
 
-```text
-import geometry
-geometry.distanceSquared(3, 4)
+```julia
+# src/geometry/shapes.at
+export struct Point:
+    x: I64
+    y: I64
+
+# src/geometry/axis.at
+export enum Axis:
+    Horizontal
+    Vertical
+
+# src/main.at
+import geometry: Point, Horizontal
+origin := Point{0, 0}
+origin.x + Horizontal
 ```
 
-The same build command produces an executable that exits with `25`. The first character of the import path selects its origin.
+`export` prefixes a package function, structure, type alias, storage declaration or enum. An exported enum includes all its ordinal members. `import geometry as g` exposes names such as `g.Point` and `g.Horizontal`. Selected imports may use `as` too. Imports are local to the importing file. An unexported declaration can support an exported function or type internally.
 
-| Import | Where At starts |
-| --- | --- |
-| `import @flecs` | The compiler alias for Flecs in this package. Use `flecs.set(...)` in expressions. |
-| `import prefabs.dungeon` | The current package’s source root. A standalone program uses the entry file’s directory. |
-| `import .bodyShapes` | The directory containing the importing file, including when that file is an `index.at`. |
-| `import ..types.controls` | One directory above the importing file. Each additional dot ascends one more level, up to the source root. |
+Only the entry project's source-root `main.at` can run statements at file scope. Its executable local bindings belong to the entry body. Use a sibling file for ordinary shared storage, or explicitly export a package storage declaration in the entry file. Package storage must have a static initializer. Source filenames such as `index.at` and a dependency's `main.at` have the same declaration rules as other package files.
 
-Aliases include dependencies declared by `ap` and the bundled modules, such as `@stdio`. Pass `--exclude-c-runtime` to omit the bundled aliases. A local `stdio.at` can coexist with `@stdio`. For a standalone build, each `-I DIR` adds a fallback root for bare imports, searched in command-line order. A relative `-I` path starts at the compiler’s working directory.
+Each import names an exact alias from the importing project's configuration. Both `geometry` and `geometry.tools` require an explicit mapping if both are used. A child or parent directory is accessible only through its own alias. Duplicate declarations, duplicate alias keys, and an imported name that conflicts with a package declaration produce compiler errors.
 
-To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
-
-```text
-import geometry as geo
-import geometry: measure
-origin: geo.Point := {}
-point := geo.Point{3, 4}
-measure(&origin, &point, geo.squaredLength)  # 25
+```yaml
+dependencies:
+  sdl: phiblade/sdl3-at
+aliases:
+  geometry: ./src/geometry
+  geometry.tools: ./src/geometry/tools
+  sdl.ttf: {dependency: sdl, path: src/ttf}
 ```
 
-For longer lists, indent the names and separate them with commas. A trailing comma is optional.
-
-```text
-import geometry:
-    Point,
-    Offset as Step,
-    translate,
-```
-
-Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
-
-An imported file can own shared storage such as `count: ~I64 := 0`. Its initial value must be available as static data. For example, a call to an At helper that builds a component descriptor from `nameof(T)`, `sizeof(T)`, and `alignof(T)` can supply that data. Sizes and alignments follow the target C ABI. The compiler can reduce expressions, known calls, and branches with a known outcome. A helper that needs a loop or an assignment belongs in explicit setup.
-
-Put setup that opens a file, allocates memory, or registers a component in a function. Call it from `main.at` when the program needs it. Reordering imports leaves startup behavior unchanged. A binding may read the initial value of another binding declared later. A circular dependency between initial values is a compile error.
-
-For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/index.at`. The entry file reads it as `geo.milesPerBlock`.
+The CLI uses `--package ID DIR` for project roots, `--dep OWNER NAME TARGET` for a dependency's root, and `--alias OWNER NAME TARGET DIR` for an exact directory. `TARGET` identifies the alias map used to compile the directory's own imports. Built-in aliases such as `stdio`, `math`, and `text` are available unless `--exclude-c-runtime` is set.
 
 ## Call C from At
 
 ```text
-import @stdlib
+import stdlib
 stdlib.abs(-42)  # Exits with 42.
 ```
 
@@ -777,7 +766,7 @@ stdlib.abs(-42)  # Exits with 42.
 abs := (value: CInt): CInt
 ```
 
-A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import @stdio: fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
+A function declaration ending at the result type names a linker symbol. At checks calls against the declared signature. The target C compiler also checks the declarations in each bundled C binding against its native header. For example, `import stdio: fopen` selects the bundled declaration even when the project contains `stdio/fopen.at`.
 
 A header-backed binding may declare a function or callback with `throws` when its C implementation uses At's exception calling convention. The C return type is `struct at_exception *`. Return `NULL` on success, or transfer ownership of an exception returned by an At callback to the caller. For a successful result other than `Void`, write the value through a final output pointer. The compiler checks the C signature against the header. The binding author must preserve the declared checked and panic types and transfer each owned exception exactly once. Treat the exception and its cause chain as opaque.
 
@@ -812,8 +801,8 @@ Use the C header name as an import alias, such as `@stdio`. Project files that d
 | `math` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
 
 ```text
-import @math
-import @string
+import math
+import string
 
 radius := math.hypot(3.0, 4.0)
 42 if radius == 5.0 and string.strlen("猫") == 3
@@ -850,7 +839,7 @@ Repeat `--link-object` to pass additional objects or static archives in link ord
 A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. The comparator casts each address to `I64@` and reads the sample with a postfix `@`.
 
 ```text
-import @stdlib
+import stdlib
 
 compare := (left: Void@, right: Void@): CInt =>
     a := I64@(left)@
@@ -868,7 +857,7 @@ A cast from `~Void@` can recover a writable or read-only pointer. A cast from `V
 ## Open a file with libc
 
 ```text
-import @stdio
+import stdio
 
 readFirst := (path: CChar@): CInt =>
 	file := stdio.fopen(path, "rb")
@@ -887,7 +876,7 @@ The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its
 `stdio.stdin`, `stdio.stdout`, and `stdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~stdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
 
 ```text
-import @stdio as io
+import stdio as io
 
 byte := io.fgetc(io.stdin)
 if byte != io.EOF:

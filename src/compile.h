@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
+const char *builtin_directory(const char *alias);
+
 typedef struct Compilation Compilation;
 
 typedef struct AtPackage AtPackage;
@@ -12,6 +14,7 @@ typedef struct AtPackage AtPackage;
 typedef struct {
     const char *name; /* Namespace visible in the declaring package. */
     const AtPackage *target;
+    const char *directory; /* Exact directory exposed by this alias. */
 } AtDependency;
 
 struct AtPackage {
@@ -21,8 +24,8 @@ struct AtPackage {
     size_t dependency_count;
 };
 
-/* import_dirs is null-terminated. A supplied package graph lives until at_free. */
-Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package,
+/* A supplied package graph lives until at_free. */
+Compilation *at_compile(const char *entry_path, const AtPackage *package,
                         size_t exception_slots, bool exclude_c_runtime);
 bool at_is_input(const Compilation *unit, const struct stat *info);
 bool at_needs_libm(const Compilation *unit);

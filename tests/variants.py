@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 from pathlib import Path
 import os
 import subprocess
@@ -15,7 +16,7 @@ with TemporaryDirectory() as tmp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([compiler, "--emit-c"], cwd=root, env=env, capture_output=True, text=True, timeout=10)
+        result = subprocess.run([compiler, *package_args(root), "--emit-c"], cwd=root, env=env, capture_output=True, text=True, timeout=10)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
             return
@@ -72,7 +73,7 @@ with TemporaryDirectory() as tmp:
         42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1
     """)
 
-    (root / "geometry.at").write_text("struct Point: x: I64\n")
+    public_fixture(root, "geometry", "struct Point: x: I64\n")
     check("""
         import geometry as geo
         struct Packet: data: Sample | Bool
@@ -208,7 +209,7 @@ with TemporaryDirectory() as tmp:
         42 if get({42}) == 42 and n(f(true)) + n(f(false)) == 42
     """)
 
-    (root / "other.at").write_text("struct Point: x: I64\n")
+    public_fixture(root, "other", "struct Point: x: I64\n")
     check("""
         import geometry as a
         import other as b
@@ -465,7 +466,7 @@ with TemporaryDirectory() as tmp:
 
     # The importing file has its own Count. Resolve Packet in its defining file
     # and compare the canonical Result to the independently inferred return.
-    (root / "wire.at").write_text(dedent("""
+    public_fixture(root, "wire", dedent("""
         type Result = Count | Failure
         type Packet = Frame
         type Count = I64
@@ -480,9 +481,9 @@ with TemporaryDirectory() as tmp:
         value := (v: Answer): w.Count =>
             match v:
                 w.Count: (n) => n + 40
-                Empty: 2
+                w.Empty: 2
         packet := w.Packet{w.encode(true)}
-        x: Failure | I64 := w.encode(false)
+        x: w.Failure | I64 := w.encode(false)
         value(packet.value) + value(x)
     """)
     check("""
@@ -580,8 +581,8 @@ with TemporaryDirectory() as tmp:
         inspect(slot) if f(slot) == p
     """)
 
-    (root / "a.at").write_text("import b\ntype First = b.Second\n")
-    (root / "b.at").write_text("import a\ntype Second = I64 | a.First\n")
+    public_fixture(root, "a", "import b\ntype First = b.Second\n")
+    public_fixture(root, "b", "import a\ntype Second = I64 | a.First\n")
     check("import a", "cyclic type alias")
 
     for source, message in [
@@ -596,7 +597,7 @@ with TemporaryDirectory() as tmp:
         ("type A = Bool\nA := () => 1", "function name conflicts"),
         ("type wire = Bool\nimport wire", "import name already in use"),
         ("type I64 = Bool", "type alias name already in use"),
-        ("enum Table: Item\ntype Item = Bool", "name already in use"),
+        ("enum Table: Item\ntype Item = Bool", "name already declared"),
         ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
         ("v: Bool | U8 := 256", "outside U8 range"),
         ("type P = I64@\nf := (p: ~P) => 0", "rebinding pointer parameters"),

@@ -1,0 +1,42 @@
+export type FILE
+
+export stdin: ~FILE@
+export stdout: ~FILE@
+export stderr: ~FILE@
+export EOF: CInt
+export SEEK_SET: CInt
+export SEEK_CUR: CInt
+export SEEK_END: CInt
+export BUFSIZ: CInt
+export _IOFBF: CInt
+export _IOLBF: CInt
+export _IONBF: CInt
+
+export remove := (path: CChar@): CInt
+export rename := (oldPath: CChar@, newPath: CChar@): CInt
+export tmpfile := (): ~FILE@
+export fopen := (path: CChar@, mode: CChar@): ~FILE@
+export freopen := (path: CChar@, mode: CChar@, stream: ~FILE@): ~FILE@
+export fclose := (stream: ~FILE@): CInt
+export setvbuf := (stream: ~FILE@, buffer: ~CChar@, mode: CInt, size: CSize): CInt
+export fflush := (stream: ~FILE@): CInt
+
+export getchar := (): CInt
+export putchar := (value: CInt): CInt
+export getc := (stream: ~FILE@): CInt
+export putc := (value: CInt, stream: ~FILE@): CInt
+export fgetc := (stream: ~FILE@): CInt
+export fputc := (value: CInt, stream: ~FILE@): CInt
+export ungetc := (value: CInt, stream: ~FILE@): CInt
+export fgets := (buffer: ~CChar@, size: CInt, stream: ~FILE@): ~CChar@
+export fputs := (s: CChar@, stream: ~FILE@): CInt
+export puts := (s: CChar@): CInt
+export fread := (data: ~Void@, size: CSize, count: CSize, stream: ~FILE@): CSize
+export fwrite := (data: Void@, size: CSize, count: CSize, stream: ~FILE@): CSize
+
+export fseek := (stream: ~FILE@, offset: CLong, origin: CInt): CInt
+export ftell := (stream: ~FILE@): CLong
+export rewind := (stream: ~FILE@): Void
+export clearerr := (stream: ~FILE@): Void
+export feof := (stream: ~FILE@): CInt
+export ferror := (stream: ~FILE@): CInt

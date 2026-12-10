@@ -33,7 +33,7 @@ Create a directory with a `main.at` entry point, compile it, and run it.
 
 ```sh
 mkdir hello && cd hello
-printf 'import @stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
+printf 'import stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
 at
 ./main
 ```
@@ -142,12 +142,13 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### A predictable place for imports
 
-> **Open `main.at` to find the entry point and `index.at` to see what a directory exports.** The point demo’s geometry module gathers names from its files in one place. A caller can use the module name, give it a short alias, or import a single function directly.
+> **Files in one directory share declarations.** The point demo exposes its geometry API at the declaration site. A caller imports the configured directory alias or selects an individual function.
 >
 > ```julia
-> # geometry/index.at
-> import .point: Point
-> import .distance: measure
+> # geometry/point.at
+> export struct Point:
+>     x: ~I64
+>     y: ~I64
 >
 > # main.at
 > import geometry as geo
@@ -228,20 +229,20 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Imports.** `geo` names the geometry module. `import geometry: measure` also brings the function into scope as `measure(...)`. Each module gets its own import. [main.at](examples/point-demo/src/main.at#L1-L7)
 >
 > ```julia
-> import @math
-> import @stdlib
-> import @text
+> import math
+> import stdlib
+> import text
 >
 > import geometry as geo
 > import geometry: measure
-> import trace
 > ```
 
-> **Module exports.** A directory’s `index.at` lists the names it exposes. These two lines let callers find points and distance functions together under `geometry`. [geometry/index.at](examples/point-demo/src/geometry/index.at#L1-L2)
+> **Package exports.** `measure` can call the private `displacement` helper from any file in the geometry directory. Callers can import `measure` using its exported name. [distance.at](examples/point-demo/src/geometry/distance.at)
 >
 > ```julia
-> import .distance: distanceSquared, measure, Metric, milesPerBlock, squaredLength
-> import .point: Offset, Point, translate
+> export measure := (a: Point@, b: Point@, metric: Metric): I64 =>
+>     delta := displacement(@a, @b)
+>     metric(..delta)
 > ```
 
 > **Structures.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
@@ -353,7 +354,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     geo.translate(&position, steps[j])
 > ```
 
-> **Pre-test loops and variant results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. The declared result, `EncodeResult`, holds either the packed number or an error ordinal. [trace.at](examples/point-demo/src/trace.at#L39-L51)
+> **Pre-test loops and variant results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. The declared result, `EncodeResult`, holds either the packed number or an error ordinal. [at](examples/point-demo/src/at#L39-L51)
 >
 > ```julia
 > encode := (samples: I64@, count: I64): EncodeResult =>
@@ -371,7 +372,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >             _: InvalidReading
 > ```
 
-> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L57-L64)
+> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [at](examples/point-demo/src/at#L57-L64)
 >
 > ```julia
 > decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
@@ -384,7 +385,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     written
 > ```
 
-> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L82-L85)
+> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [at](examples/point-demo/src/at#L82-L85)
 >
 > ```julia
 > # Last digit of the sum of the decimal digits.
@@ -419,7 +420,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 > ```
 
-> **Variant types.** `|` lets the encoder return either a packed integer or an error ordinal. The active type distinguishes a successful `I64` zero from `InvalidInput`, whose ordinal is also zero. [trace.at](examples/point-demo/src/trace.at#L5-L9)
+> **Variant types.** `|` lets the encoder return either a packed integer or an error ordinal. The active type distinguishes a successful `I64` zero from `InvalidInput`, whose ordinal is also zero. [at](examples/point-demo/src/at#L5-L9)
 >
 > ```julia
 > enum EncodeError:
@@ -432,24 +433,24 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Testing a variant.** Subtracting pointers counts elements. `Samples` pairs the first address with the count, and `..view` passes both to `encode`. The `is I64` check makes the packed integer available on the matching branch. [main.at](examples/point-demo/src/main.at#L74-L77)
 >
 > ```julia
-> view := trace.Samples{first, U32(sample - first + 1)}
-> encoded: trace.EncodeResult := trace.encode(..view)
+> view := Samples{first, U32(sample - first + 1)}
+> encoded: EncodeResult := encode(..view)
 > code := encoded if encoded is I64 else -1
-> replay := trace.replay(code, U32(sampleCount))
+> replay := replay(code, U32(sampleCount))
 > ```
 
 > **Matching by type.** The hex and octal literals test both ends of `U8`. The `I64` arm binds the packed value to a typed lambda parameter. The `EncodeError` arm covers the other alternative. [main.at](examples/point-demo/src/main.at#L116-L121)
 >
 > ```julia
 > byteLimits: U8[] := [0x00, 0o377]
-> zeroPacked := match trace.encode([byteLimits[0]], 1):
+> zeroPacked := match encode([byteLimits[0]], 1):
 >     I64: (packed: I64) => packed == 0
 >     EncodeError: false
-> large := trace.encode([byteLimits[1]], 1)
+> large := encode([byteLimits[1]], 1)
 > largeRejected := large is EncodeError and large == InvalidReading
 > ```
 
-> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [trace.at](examples/point-demo/src/trace.at#L76-L80)
+> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [at](examples/point-demo/src/at#L76-L80)
 >
 > ```julia
 > takeNewest := (code: ~I64@): I64 =>
@@ -477,7 +478,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. The `SampleFailure` union names both causes. One handler wraps either as `UnreadableTrace` with the sample count. [trace.at](examples/point-demo/src/trace.at#L15-L30)
+> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. The `SampleFailure` union names both causes. One handler wraps either as `UnreadableTrace` with the sample count. [at](examples/point-demo/src/at#L15-L30)
 >
 > ```julia
 > struct MissingSample: index: I64
@@ -501,11 +502,11 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Recovering at the call site.** `readLast` holds a function with the `SampleReader` signature. Its `?:` handler turns `UnreadableTrace` into a null pointer. On success, `last` receives the pointer the function returned. [main.at](examples/point-demo/src/main.at#L80-L81)
 >
 > ```julia
-> readLast: trace.SampleReader := trace.last
-> last := readLast(view) ?: trace.UnreadableTrace: 0
+> readLast: SampleReader := last
+> last := readLast(view) ?: UnreadableTrace: 0
 > ```
 
-> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L33-L36)
+> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [at](examples/point-demo/src/at#L33-L36)
 >
 > ```julia
 > previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
@@ -517,7 +518,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L91-L92)
 >
 > ```julia
-> prior := trace.previous(&reverse, newest) !: trace.MissingSample: -1
+> prior := previous(&reverse, newest) !: MissingSample: -1
 > if prior != @reading: verified &= !reverseOK
 > ```
 
@@ -526,7 +527,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Memory, text, and C libraries</summary>
 
-> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L67-L74)
+> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [at](examples/point-demo/src/at#L67-L74)
 >
 > ```julia
 > replay := (code: I64, count: U32): ~Samples@ =>
@@ -596,7 +597,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > median := samples[sampleCount / 2]
 > ```
 
-> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L88-L93)
+> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [at](examples/point-demo/src/at#L88-L93)
 >
 > ```julia
 > saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
@@ -627,8 +628,8 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     status := firstFailure(routeOK, samplesOK)
 >     RouteType := typeof(route)
 >     reportFailure(RouteType, readings, status)
->     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
->     else: trace.showSavedReadings("route-failure.txt")
+>     if saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
+>     else: showSavedReadings("route-failure.txt")
 >     status
 > ```
 
@@ -661,7 +662,7 @@ The array check applies when the compiler can work out the index. Runtime indice
 `stdio.putchar` reports failure with C’s `EOF` sentinel. Check it once in an At wrapper and every caller gets a checked exception carrying the byte that failed. The Rust-style `?` shows exactly where that failure can escape.
 
 ```julia
-import @stdio
+import stdio
 
 struct WriteFailed: byte: U8
 

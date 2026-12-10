@@ -10,10 +10,10 @@ dependencies:
     path: ../../bindings/flecs
 ```
 
-Use `import @flecs` and the original C names. The compiler checks the generated signatures against the installed header during every import. Time values use Flecs’ default `float` configuration.
+Use `import flecs` and the original C names. The compiler checks the generated signatures against the installed header during every import. Time values use Flecs’ default `float` configuration.
 
 ```text
-import @flecs
+import flecs
 world := flecs.ecs_init()
 flecs.ecs_fini(world)
 ```

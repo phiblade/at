@@ -1,4 +1,0 @@
-errno: CInt
-EDOM: CInt
-EILSEQ: CInt
-ERANGE: CInt

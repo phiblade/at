@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from package_fixtures import package_args, public_fixture
 
 
 pat, at = (Path(arg).resolve() for arg in sys.argv[1:])
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory() as directory:
                 if not line.startswith(b"#line ")]
 
     main = root / "main.at"
-    source = '''import @stdio
+    source = '''import stdio
 
 add:=(a:I64,b:I64)=>a+b
 value := add(
@@ -38,7 +39,7 @@ if value==3: stdio.puts("works, including #: ( )")
     assert "main.at" in run(pat, "--check", success=False)
     assert main.read_bytes() == source.replace('\n', '\r\n').encode()
     run(pat)
-    expected = '''import @stdio
+    expected = '''import stdio
 
 add := (a: I64, b: I64) => a + b
 value := add(4, -1)
@@ -50,6 +51,7 @@ if value == 3:
     assert main.stat().st_mode & 0o777 == 0o640
     assert dependency.read_text() == "untouched:=42\n"
     run(pat, "--check")
+    (root / "link.at").unlink()
     assert emit() == before
     assert run(root / "game") == "works, including #: ( )\n"
 
@@ -60,18 +62,18 @@ if value == 3:
         return main.read_text()
 
     # Check the normal CLI path and execute a program before and after sorting.
-    (root / "zebra.at").write_text("two := 2\nforty := 40\n")
-    (root / "alpha.at").write_text("sum := (a: I64, b: I64) => a + b\n")
+    public_fixture(root, "zebra", "two := 2\nforty := 40\n")
+    public_fixture(root, "alpha", "sum := (a: I64, b: I64) => a + b\n")
     imports = ("import zebra:\n    two as first,\n    forty as second,\n"
                "import alpha as z\nz.sum(first, second)\n")
     main.write_text(imports)
-    run(at, "main.at", "-o", "game")
+    run(at, "main.at", *package_args(root), "-o", "game")
     assert subprocess.run([root / "game"]).returncode == 42
     assert run(pat, "--check", "main.at", success=False).strip() == "main.at"
     assert main.read_text() == imports
     assert layout(imports) == ("import alpha as z\nimport zebra: forty as second, two as first,\n"
                                "z.sum(first, second)\n")
-    run(at, "main.at", "-o", "game")
+    run(at, "main.at", *package_args(root), "-o", "game")
     assert subprocess.run([root / "game"]).returncode == 42
 
     # Whole declarations move, including qualified paths, aliases and trailing
@@ -80,10 +82,10 @@ if value == 3:
                   "import game as g\nimport game.Types as types") == (
         "import game as g\nimport game.Types: alpha as Z, Z as A\n"
         "import game.Types as types\nimport zoo as a  # native\n")
-    origins = ("import .zebra\nimport @math\n\nimport ..arena  # parent\n"
-               "import models\nimport @flecs: World, Entity\nimport game.actors")
-    assert layout(origins) == ("import @flecs: Entity, World\nimport @math\n\n"
-                               "import game.actors\nimport models\n\nimport ..arena  # parent\nimport .zebra\n")
+    origins = ("import alpha.zebra\nimport math\n\nimport arena  # systems\n"
+               "import models\nimport flecs: World, Entity\nimport game.actors")
+    assert layout(origins) == ("import alpha.zebra\nimport arena  # systems\nimport flecs: Entity, World\n"
+                               "import game.actors\nimport math\nimport models\n")
     run(pat, "--check", "main.at")
     # Mixed inline/indented selections and CRLF, with a missing final newline.
     main.write_bytes(b"import z: Z,\r\n    a as alias, b,\r\nimport a")
@@ -181,7 +183,7 @@ if value == 3:
 
     # Compile and execute both wrapped layouts through the normal entry point.
     labels = [f"LongAlternative{i:02}" for i in range(8)]
-    (root / "choices.at").write_text("".join(f"struct {label}: n: I64\n" for label in labels))
+    public_fixture(root, "choices", "".join(f"struct {label}: n: I64\n" for label in labels))
     sample = ("import choices: " + ", ".join(reversed(labels)) + "\n" +
               "type Value = " + " | ".join(labels) + "\n" +
               "pick := (v: Value): I64 => match v:\n"
@@ -191,7 +193,7 @@ if value == 3:
         formatted = layout(sample, *opts)
         assert formatted.startswith("import choices:\n        " + labels[0] + ",")
         assert "type Value = " + labels[0] + " |" in formatted
-        run(at, "main.at", "-o", "game")
+        run(at, "main.at", *package_args(root), "-o", "game")
         assert subprocess.run([root / "game"]).returncode == 42
     independent = layout(sample, "--vertical-imports", "0", "--vertical-alternatives", "16")
     assert "LongAlternative00, LongAlternative01," in independent

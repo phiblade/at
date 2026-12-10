@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +14,7 @@ with TemporaryDirectory() as tmp:
 
     def check(source, error=None):
         (root / 'main.at').write_text(dedent(source).strip() + '\n')
-        result = subprocess.run([compiler, '--emit-c', '--cc-arg', '-I.'], cwd=root, capture_output=True,
+        result = subprocess.run([compiler, *package_args(root), '--emit-c', '--cc-arg', '-I.'], cwd=root, capture_output=True,
                                 text=True, timeout=10)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
@@ -23,7 +24,7 @@ with TemporaryDirectory() as tmp:
                         '-O2', '-I.', 'main.c', '-o', 'run'], cwd=root, check=True)
         assert subprocess.run([root / 'run'], timeout=5).returncode == 42, source
 
-    (root / 'ops.at').write_text(dedent("""
+    public_fixture(root, "ops", dedent("""
         struct Offset: dx: I64; dy: I64
         type Step = (I64): I64
         increment := (x: I64) => x + 1
@@ -371,14 +372,14 @@ with TemporaryDirectory() as tmp:
         make(42)()
     """)
 
-    (root / 'config.at').write_text(dedent("""
+    public_fixture(root, "config", dedent("""
         make := (n: I64) => (x: I64) => x + n
         plusSeven := make(7)
         answer := plusSeven(35)
     """))
     check("import config\n42 if config.answer == 42 and config.plusSeven(1) == 8")
 
-    (root / 'foreign.at').write_text(dedent("""
+    public_fixture(root, "foreign", dedent("""
         header "callbacks.h"
         type Step = (I64): I64
         install := (f: Step): I64

@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 import os
 from pathlib import Path
 import subprocess
@@ -12,7 +13,7 @@ with TemporaryDirectory() as temp:
 
     def compile_at(source, error=None):
         (root / "main.at").write_text(dedent(source).strip() + "\n")
-        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True, text=True)
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, capture_output=True, text=True)
         if error:
             assert result.returncode == 1 and error in result.stderr, (source, result.stderr)
         else:
@@ -124,8 +125,8 @@ with TemporaryDirectory() as temp:
     """)
     run()
 
-    (root / "codes.at").write_text("enum Codes: Ok = 42; Retry = 2\n")
-    assert "unused import" not in compile_at("import codes\nCodes[Ok]")
+    public_fixture(root, "codes", "enum Codes: Ok = 42; Retry = 2\n")
+    assert "unused import" not in compile_at("import codes: Codes, Ok\nCodes[Ok]")
     run()
 
     table = "enum Foo from 2 to 8 by 2: A = 42; B = 5\n"
@@ -156,9 +157,9 @@ with TemporaryDirectory() as temp:
         ("f := (ok: Bool): Foo => A if ok", "requires an explicit else"),
         ("enum B: Next", "enum name already in use"),
         ("enum Other: A", "enum name already in use"),
-        ("A := () => 0", "enum name already in use"),
-        ("struct Foo: x: I64", "enum name already in use"),
-        ("import codes\nenum Other: Retry", "enum name already in use"),
+        ("A := () => 0", "already declared in this package"),
+        ("struct Foo: x: I64", "name already declared"),
+        ("import codes: Retry\nenum Other: Retry", "import name conflicts"),
         ("$Nope", "unknown enum member"),
     ]:
         compile_at(table + body, error)

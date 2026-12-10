@@ -1,3 +1,4 @@
+from package_fixtures import package_args, public_fixture
 from pathlib import Path
 import os
 import subprocess
@@ -16,7 +17,7 @@ with TemporaryDirectory() as temp:
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
-        result = subprocess.run([at, "--emit-c"], cwd=root, capture_output=True, text=True, env=env)
+        result = subprocess.run([at, *package_args(root), "--emit-c"], cwd=root, capture_output=True, text=True, env=env)
         if error:
             assert result.returncode == 1 and error in result.stderr, result.stderr
         else:
@@ -35,7 +36,7 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([root / "from-c"]).returncode == 42
 
     # Forward types, nested layouts, qualified annotations, and inferred returns.
-    (root / "shapes.at").write_text(
+    public_fixture(root, "shapes",
         "box := (w: I64, h: I64): Box => dims := Size{w, h}; {dims}\n"
         "struct Box: size: Size\n" + size)
     build("import shapes as s\nforward := (b: s.Box) => b\n"
@@ -99,7 +100,7 @@ with TemporaryDirectory() as temp:
     ]:
         build(point + size + source, error)
 
-    (root / "other.at").write_text(size)
+    public_fixture(root, "other", size)
     build("import shapes\nimport other\narea := (s: shapes.Size) => s.width * s.height\n"
           "p: other.Size := {6, 7}; area(p)", "different structure declarations")
 
@@ -131,8 +132,8 @@ with TemporaryDirectory() as temp:
     """)
 
     # Two imported layouts can refer back to each other through a pointer.
-    (root / "owner.at").write_text("import link\nstruct Owner: link: ~link.Link\n")
-    (root / "link.at").write_text("import owner\nstruct Link: back: owner.Owner~@; value: I64\n")
+    public_fixture(root, "owner", "import link\nstruct Owner: link: ~link.Link\n")
+    public_fixture(root, "link", "import owner\nstruct Link: back: owner.Owner~@; value: I64\n")
     build("""
         import owner
         obj: ~owner.Owner := {{value = 42}}
