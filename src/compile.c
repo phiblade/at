@@ -3,6 +3,7 @@
 #include "program.h"
 #include "timing.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <setjmp.h>
 #include <stdlib.h>
@@ -100,6 +101,14 @@ typedef struct PackageRoot {
     struct PackageRoot *next;
 } PackageRoot;
 
+typedef struct ModuleProbe {
+    const AtPackage *package; /* NULL denotes a bundled alias. */
+    const char *spelling;
+    size_t length;
+    SourceFile *file; /* Also cache missing candidate paths within this compilation. */
+    struct ModuleProbe *next;
+} ModuleProbe;
+
 typedef struct PointerOrigin {
     Expr *expr;
     size_t loads, check;
@@ -139,6 +148,7 @@ typedef union {
     Inference inference;
     ModuleVisit module_visit;
     PackageRoot package_root;
+    ModuleProbe module_probe;
     PendingInput input;
     TypeNameLiteral type_name_literal;
     GenericBody generic;
@@ -164,6 +174,7 @@ typedef struct {
     const char *const *import_dirs;
     bool exclude_c_runtime;
     PackageRoot *package_roots;
+    ModuleProbe *module_probes;
     SourceFile *file;
     Lexer lexer;
     Token token;
@@ -525,6 +536,19 @@ static Member *type_parameter(Parser *p, Token name)
     return member && member->compile_time ? member : NULL;
 }
 
+static Token configured_namespace(Parser *p, Token dollar);
+static SourceFile *configured_source(SourceFile *owner, Token name);
+
+static TypeRef configured_name(Parser *p)
+{
+    Token dollar = expect(p, '$', "expected '$'");
+    Token space = configured_namespace(p, dollar);
+    expect(p, '.', "expected '.' after a configured module name");
+    NamePart *qualifier = &allocate(p)->name_part;
+    qualifier->name = space;
+    return (TypeRef){.name = expect(p, TOK_NAME, "expected a module member"), .qualifiers = qualifier};
+}
+
 static TypeRef qualified_type_name(Parser *p, Token first)
 {
     TypeRef type = {.name = first};
@@ -539,13 +563,28 @@ static TypeRef qualified_type_name(Parser *p, Token first)
     return type;
 }
 
+static TypeRef parse_named_type(Parser *p, const char *message)
+{
+    if (p->token.kind == '$') {
+        TypeRef type = configured_name(p);
+        NamePart **tail = &type.qualifiers->next;
+        while (accept(p, '.')) {
+            *tail = &allocate(p)->name_part;
+            (*tail)->name = type.name;
+            tail = &(*tail)->next;
+            type.name = expect(p, TOK_NAME, "expected a type name after '.'");
+        }
+        return type;
+    }
+    return qualified_type_name(p, expect(p, TOK_NAME, message));
+}
+
 static Expr *name_of(Parser *p, Token keyword)
 {
     expect(p, '(', "expected '(' after nameof");
     newlines(p);
-    Token first = expect(p, TOK_NAME, "nameof requires a named type");
     TypeNameLiteral *name = &allocate(p)->type_name_literal;
-    name->operand = qualified_type_name(p, first);
+    name->operand = parse_named_type(p, "nameof requires a named type");
     newlines(p);
     expect(p, ')', "expected ')' after the named type in nameof");
     name->literal = node(p, TEXT_LITERAL, keyword);
@@ -582,10 +621,14 @@ static Expr *associated_value(Parser *p)
 {
     expect(p, '(', "expected '(' after valueof");
     newlines(p);
-    Token member = expect(p, TOK_NAME, "valueof requires a named enum member");
+    TypeRef member = p->token.kind == '$' ? configured_name(p) :
+        (TypeRef){.name = expect(p, TOK_NAME, "valueof requires a named enum member")};
     newlines(p);
     expect(p, ')', "expected ')' after enum member in valueof");
-    return node(p, ASSOCIATED, member);
+    Expr *expr = node(p, ASSOCIATED, member.name);
+    if (member.qualifiers)
+        expr->associated_file = configured_source(p->file, member.qualifiers->name);
+    return expr;
 }
 
 static Expr *primary(Parser *p, unsigned depth)
@@ -605,8 +648,28 @@ static Expr *primary(Parser *p, unsigned depth)
         expr->type = &text_type;
         return expr;
     }
-    if (t.kind == '$')
-        fail(p, t, "use valueof(Member) for an enum member's associated value");
+    if (t.kind == '$') {
+        TypeRef type = configured_name(p);
+        if (accept(p, '{')) {
+            Expr *expr = node(p, CONSTRUCT, t);
+            expr->construct.type = type;
+            expr->construct.items = items(p, expr, '}', depth);
+            return expr;
+        }
+        Expr *base = node(p, NAME_REF, type.qualifiers->name);
+        Expr *member = node(p, FIELD, type.name);
+        member->operands.left = base;
+        include_child(p, member, base);
+        return member;
+    }
+    if (t.kind == '~') {
+        Lexer peek = p->lexer;
+        if (next_token(&peek).kind == '$') {
+            Expr *expr = node(p, TYPE_PATTERN, t);
+            expr->pattern = parse_single_type(p, NULL);
+            return expr;
+        }
+    }
     if (t.kind == TOK_INTEGER || t.kind == TOK_DECIMAL)
         return number_literal(p, false);
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -863,7 +926,7 @@ static TypeRef parse_single_type(Parser *p, bool *binding_writable)
     bool writable = accept(p, '~');
     if (p->token.kind == '@')
         fail(p, p->token, "pointer types use postfix '@' (write T@ or ~T@)");
-    TypeRef type = qualified_type_name(p, expect(p, TOK_NAME, "expected a type name"));
+    TypeRef type = parse_named_type(p, "expected a type name");
     PointerLayer **tail = &type.pointers;
     while (p->token.kind == '~' || p->token.kind == '@') {
         PointerLayer *layer = *tail = &allocate(p)->pointer_layer;
@@ -959,6 +1022,13 @@ static Import *find_import(SourceFile *file, Token name) {
         if (same_name(i->name, name))
             return i;
     return NULL;
+}
+
+static SourceFile *configured_source(SourceFile *owner, Token name)
+{
+    if (!name.length || name.text[0] != '$') return NULL;
+    Import *edge = find_import(owner, name);
+    return edge ? edge->source : NULL;
 }
 
 static Statement *find_global(SourceFile *file, Token name)
@@ -1183,6 +1253,26 @@ static RangeEntry *find_entry(Parser *p, Token name, RangeTable **owner)
                 return e;
             }
     }
+    return NULL;
+}
+
+static RangeTable *file_table(Parser *p, SourceFile *file, Token name)
+{
+    for (RangeTable *t = p->unit->program.tables; t; t = t->next)
+        if (t->file == file && same_name(t->key_type.name, name))
+            return t;
+    return NULL;
+}
+
+static RangeEntry *file_entry(Parser *p, SourceFile *file, Token name, RangeTable **owner)
+{
+    for (RangeTable *t = p->unit->program.tables; t; t = t->next)
+        if (t->file == file)
+            for (RangeEntry *e = t->entries; e; e = e->next)
+                if (same_name(e->name, name)) {
+                    *owner = t;
+                    return e;
+                }
     return NULL;
 }
 
@@ -1574,14 +1664,12 @@ static Expr *match_label(Parser *p, bool handler)
     Token label = p->token;
     if (label.kind == TOK_BYTE || label.kind == TOK_RUNE)
         return character_literal(p);
-    if (label.kind == '$')
-        fail(p, label, "use valueof(Member) for an enum member's associated value");
     Lexer peek = p->lexer;
     if (token_is(label, "valueof") && next_token(&peek).kind == '(') {
         take(p);
         return associated_value(p);
     }
-    if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
+    if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@' || label.kind == '$') {
         Expr *pattern = node(p, TYPE_PATTERN, label);
         pattern->pattern = handler ? parse_storage_type(p, NULL) : parse_single_type(p, NULL);
         return pattern;
@@ -2073,6 +2161,134 @@ static void append_import(SourceFile *file, Import *import)
     file->last_import = import;
 }
 
+static bool module_source_exists(Parser *p, Token where, const char *path)
+{
+    struct stat info;
+    if (stat(path, &info) == 0) return S_ISREG(info.st_mode);
+    if (errno == ENOENT || errno == ENOTDIR) return false;
+    fail(p, where, "could not inspect configured module path");
+}
+
+/* Repeated references in one compilation should not repeat filesystem probes.
+   Source spellings remain available until emission finishes. */
+static SourceFile *probe_configured_module(Parser *p, const AtPackage *target, Token first, Token last)
+{
+    size_t span = (size_t)(last.text + last.length - first.text);
+    for (ModuleProbe *i = p->module_probes; i; i = i->next)
+        if (i->package == target && i->length == span && !memcmp(i->spelling, first.text, span))
+            return i->file;
+
+    const char *root = target ? target->source_dir : AT_LIBRARY_DIR;
+    size_t len = strlen(root);
+    char *leaf = import_path(p, root, len, first, last, ".at");
+    char *facade = target ? import_path(p, root, len, first, last, "/root.at") : NULL;
+    bool has_leaf = module_source_exists(p, last, leaf);
+    bool has_facade = facade && module_source_exists(p, last, facade);
+    bool addressable = !token_is(last, "root") && !token_is(last, "main");
+    if ((has_leaf && !addressable) || (has_leaf && has_facade)) {
+        free(leaf);
+        free(facade);
+        fail(p, last, addressable ? "ambiguous configured module path: both a file and a directory root match"
+                                 : "root.at and main.at are not directly addressable");
+    }
+    SourceFile *file = NULL;
+    if (has_leaf || has_facade) {
+        char *path = has_leaf ? leaf : facade;
+        free(has_leaf ? facade : leaf);
+        file = load_source(&p->unit->program, path, NULL, target, root);
+        if (!file) fail(p, last, "could not load configured module");
+    } else {
+        free(leaf);
+        free(facade);
+    }
+    ModuleProbe *probe = &allocate(p)->module_probe;
+    *probe = (ModuleProbe){target, first.text, span, file, p->module_probes};
+    p->module_probes = probe;
+    return file;
+}
+
+static const char *configured_directory(Parser *p, SourceFile *file, Token where)
+{
+    if (!file->absolute_directory) {
+        size_t length = directory_length(file->path);
+        char *dir = length ? strndup(file->path, length) : strdup(".");
+        if (dir) file->absolute_directory = realpath(dir, NULL);
+        free(dir);
+        if (!file->absolute_directory) fail(p, where, "could not resolve configured module directory");
+    }
+    return file->absolute_directory;
+}
+
+/* Keep the selected source as a dependency edge so module initialization and
+   generic reparsing follow the same rules as other cross-file references. */
+static Token configured_namespace(Parser *p, Token dollar)
+{
+    Token alias = expect(p, TOK_NAME, "expected a module alias after '$'");
+    if (p->token.kind != '.')
+        fail(p, alias, "expected '$alias.member'; use valueof(Member) for enum values");
+    Token parts[MAX_DEPTH];
+    size_t count = 0;
+    Lexer look = p->lexer;
+    Token next = p->token;
+    while (next.kind == '.') {
+        Token part = next_token(&look);
+        if (part.kind != TOK_NAME)
+            fail(p, part, "expected a name after '.' in configured reference");
+        if (count == MAX_DEPTH)
+            fail(p, part, "configured reference is too deeply nested");
+        parts[count++] = part;
+        next = next_token(&look);
+    }
+
+    const AtPackage *owner = p->file->package, *target = NULL;
+    if (owner && owner->alias && token_is(alias, owner->alias)) target = owner;
+    for (size_t i = 0; owner && !target && i < owner->dependency_count; ++i)
+        if (token_is(alias, owner->dependencies[i].name)) target = owner->dependencies[i].target;
+
+    SourceFile *file = NULL;
+    size_t used = 0;
+    if (target) {
+        for (size_t n = count - 1; n > 0; --n) {
+            file = probe_configured_module(p, target, parts[0], parts[n - 1]);
+            if (file) {
+                used = n;
+                break;
+            }
+        }
+        if (!file) file = package_root(p, target, alias);
+        if (!file) fail(p, parts[0], "configured module has no matching file or root.at");
+    } else if (!p->exclude_c_runtime) {
+        file = probe_configured_module(p, NULL, alias, alias);
+    }
+    if (!file) fail(p, alias, "unknown configured module alias");
+    if (file == p->unit->program.files) fail(p, alias, "main.at is not directly addressable");
+    if (target && target == owner) {
+        const char *from = configured_directory(p, p->file, alias);
+        const char *to = configured_directory(p, file, alias);
+        size_t len = strlen(from);
+        if (strncmp(from, to, len) != 0 || (len != 1 && to[len] != '\0' && to[len] != '/'))
+            fail(p, alias, "configured self-reference cannot reach above the current directory");
+    }
+
+    Token end = used ? parts[used - 1] : alias;
+    for (size_t i = 0; i < used; ++i) {
+        take(p); /* '.' */
+        take(p); /* Path component; validated by the lookahead. */
+    }
+    /* The synthetic namespace has a source spelling beginning with '$', which
+       cannot collide with an ordinary name or be imported by an old barrel. */
+    for (Import *i = p->file->imports; i; i = i->next)
+        if (i->source == file && i->name.text[0] == '$') return i->name;
+    dollar.kind = TOK_NAME;
+    dollar.length = (size_t)(end.text + end.length - dollar.text);
+    Import *edge = &allocate(p)->import;
+    edge->name = dollar;
+    edge->file = edge->source = file;
+    edge->used = true;
+    append_import(p->file, edge);
+    return dollar;
+}
+
 static void bind_import(Parser *p, const Import *module, Token name, Token selection)
 {
     if (file_name_taken(p->file, name))
@@ -2378,6 +2594,14 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
     Token name = type->name;
     SourceFile *file = type_name_file(p, type, &name);
     if (declared_name) *declared_name = name;
+    if (type->qualifiers && type->qualifiers->name.text[0] == '$') {
+        RangeTable *table = file_table(p, file, name);
+        if (table) {
+            use_table(p, table);
+            type->resolved = &table->key_type;
+            return NULL;
+        }
+    }
     TypeAlias *alias = find_alias(file, name);
     if (alias) {
         if (alias->value_file) fail(p, type->name, "value alias cannot be used as a type");
@@ -2441,10 +2665,11 @@ static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
     return &type->next_layout;
 }
 
-static bool resolve_table_constant(Parser *p, Expr *expr)
+static bool resolve_table_constant_from(Parser *p, Expr *expr, SourceFile *file)
 {
     RangeTable *owner;
-    RangeEntry *entry = find_entry(p, expr->token, &owner);
+    RangeEntry *entry = file ? file_entry(p, file, expr->token, &owner) :
+        find_entry(p, expr->token, &owner);
     if (!entry)
         return false;
     use_table(p, owner);
@@ -2458,6 +2683,11 @@ static bool resolve_table_constant(Parser *p, Expr *expr)
         expr->type = associated ? entry->value->type : &owner->key_type;
     }
     return true;
+}
+
+static bool resolve_table_constant(Parser *p, Expr *expr)
+{
+    return resolve_table_constant_from(p, expr, expr->kind == ASSOCIATED ? expr->associated_file : NULL);
 }
 
 static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureSpec *errors);
@@ -3074,6 +3304,11 @@ static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token
     Token name = expr->token;
     follow_import(&file, &name, expr->kind == FIELD);
     if (spelling) *spelling = name;
+    if (expr->kind == FIELD && expr->operands.left->kind == NAME_REF &&
+        expr->operands.left->token.text[0] == '$') {
+        RangeTable *table = file_table(p, file, name);
+        if (table) return &table->key_type;
+    }
     TypeAlias *alias = find_alias(file, name);
     if (alias) return alias->resolved;
     Structure *s = find_structure(file, name);
@@ -3135,9 +3370,14 @@ static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, 
 {
     if (expr->kind == NAME_REF || expr->kind == FIELD || expr->kind == TYPE_OF) {
         Type *type = named_type_operand(p, scope, expr, name);
-        if (type && type->keys && !explicit_type && expr->kind == NAME_REF &&
-            !expr->type_argument && !find_binding(scope, expr->token).local)
-            return NULL;
+        if (type && type->keys && !explicit_type) {
+            if (expr->kind == NAME_REF && !expr->type_argument && !find_binding(scope, expr->token).local)
+                return NULL;
+            if (expr->kind == FIELD && expr->operands.left->kind == NAME_REF) {
+                SourceFile *module = configured_source(p->file, expr->operands.left->token);
+                if (module && file_table(p, module, expr->token)) return NULL;
+            }
+        }
         return type;
     }
     if (!explicit_type) {
@@ -4192,6 +4432,22 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type_source = expr->operands.right;
         break;
     case FIELD: {
+        Expr *base = expr->operands.left;
+        SourceFile *module = base->kind == NAME_REF ? configured_source(p->file, base->token) : NULL;
+        if (module) {
+            if (resolve_table_constant_from(p, expr, module)) {
+                constant = true;
+                break;
+            }
+            RangeTable *table = file_table(p, module, expr->token);
+            if (table) {
+                use_table(p, table);
+                expr->kind = TABLE_REF;
+                expr->range = table;
+                expr->type = &table->table_type;
+                break;
+            }
+        }
         Statement *global = NULL;
         Function *f = named_function(p, scope, expr, NULL, &global);
         if (global) {
@@ -4264,10 +4520,16 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 if (label->kind == ASSOCIATED) {
                     if (!resolve_table_constant(p, label))
                         fail(p, label->token, "unknown associated value in match");
-                } else if (label->kind == TYPE_PATTERN &&
-                           (label->pattern.pointers || label->pattern.qualifiers || !resolve_table_constant(p, label))) {
-                    resolve_storage_type(p, &label->pattern);
-                    label->type = label->pattern.resolved;
+                } else if (label->kind == TYPE_PATTERN) {
+                    TypeRef *type = &label->pattern;
+                    SourceFile *module = type->qualifiers && !type->qualifiers->next ?
+                        configured_source(p->file, type->qualifiers->name) : NULL;
+                    if (module && !type->pointers) label->token = type->name;
+                    if (type->pointers || (type->qualifiers && !module) ||
+                        !resolve_table_constant_from(p, label, module)) {
+                        resolve_storage_type(p, type);
+                        label->type = type->resolved;
+                    }
                 }
                 if (label->kind == REAL_LITERAL || is_integer_literal(label)) {
                     resolve(p, scope, label, native_info(match->subject->type) ? match->subject->type : NULL);

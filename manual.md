@@ -737,6 +737,10 @@ The same build command produces an executable that exits with `25`. The first ch
 | `import .bodyShapes` | The directory containing the importing file, including when the importing file is `root.at`. |
 | `import ..types.controls` | One directory above the importing file. Each additional dot ascends one more level, up to the source root. |
 
+A configured dependency can also be referenced without an import: `$math.hypot(3.0, 4.0)`. The `$` marks an alias from the current package's dependency configuration (or a bundled module). `$stats.mean` selects `mean` from the target's optional `root.at`; `$stats.samples.mean` can name a declaration from `samples.at` or `samples/root.at`. If both files match at that path, At reports an ambiguity. Write the directory path without the literal `root` component. Other names don't enter scope. References to the package itself stay within the referring file's directory and its descendants.
+
+The same qualification works for types and enum members: `$stats.Sample`, `$stats.Ready`, and `valueof($stats.Ready)`. The existing `import` forms remain available during the migration.
+
 Aliases include dependencies declared by `ap` and the bundled modules, such as `@stdio`. Pass `--exclude-c-runtime` to omit the bundled aliases. A local `stdio.at` can coexist with `@stdio`. For a standalone build, each `-I DIR` adds a fallback root for bare imports, searched in command-line order. A relative `-I` path starts at the compiler’s working directory.
 
 To expose selected names from a directory, list them in its `root.at`. For example, the point demo's `geometry/root.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
