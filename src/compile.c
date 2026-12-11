@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_DEPTH = 256 };
+enum { MAX_DEPTH = 256, LOCAL_NAMESPACE_TOKEN = -1 };
 
 static Type structure_parameter_type = {.name = {.text = "Structure", .length = 9}};
 static Type meta_type = {.name = {.text = "Type", .length = 4}};
@@ -102,7 +102,8 @@ typedef struct PackageRoot {
 } PackageRoot;
 
 typedef struct ModuleProbe {
-    const AtPackage *package; /* NULL denotes a bundled alias. */
+    const AtPackage *package;
+    const char *directory, *source_root;
     const char *spelling;
     size_t length;
     SourceFile *file; /* Also cache missing candidate paths within this compilation. */
@@ -538,6 +539,12 @@ static Member *type_parameter(Parser *p, Token name)
 
 static Token configured_namespace(Parser *p, Token dollar);
 static SourceFile *configured_source(SourceFile *owner, Token name);
+static Token local_namespace(Parser *p, Token first);
+
+static bool path_namespace(Token name)
+{
+    return name.kind == LOCAL_NAMESPACE_TOKEN || (name.length && name.text[0] == '$');
+}
 
 static TypeRef configured_name(Parser *p)
 {
@@ -551,7 +558,8 @@ static TypeRef configured_name(Parser *p)
 
 static TypeRef qualified_type_name(Parser *p, Token first)
 {
-    TypeRef type = {.name = first};
+    Token space = local_namespace(p, first);
+    TypeRef type = {.name = space.text ? space : first};
     NamePart **tail = &type.qualifiers;
     while (accept(p, '.')) {
         *tail = &allocate(p)->name_part;
@@ -621,14 +629,32 @@ static Expr *associated_value(Parser *p)
 {
     expect(p, '(', "expected '(' after valueof");
     newlines(p);
-    TypeRef member = p->token.kind == '$' ? configured_name(p) :
-        (TypeRef){.name = expect(p, TOK_NAME, "valueof requires a named enum member")};
+    TypeRef member = parse_named_type(p, "valueof requires a named enum member");
     newlines(p);
     expect(p, ')', "expected ')' after enum member in valueof");
     Expr *expr = node(p, ASSOCIATED, member.name);
-    if (member.qualifiers)
-        expr->associated_file = configured_source(p->file, member.qualifiers->name);
+    if (member.qualifiers) {
+        if (member.qualifiers->next ||
+            !(expr->associated_file = configured_source(p->file, member.qualifiers->name)))
+            fail(p, member.name, "valueof requires a named enum member");
+    }
     return expr;
+}
+
+static Expr *module_member_expression(Parser *p, Token first, TypeRef type, unsigned depth)
+{
+    if (accept(p, '{')) {
+        Expr *expr = node(p, CONSTRUCT, first);
+        expr->construct.type = type;
+        expr->construct.items = items(p, expr, '}', depth);
+        return expr;
+    }
+    Expr *base = node(p, NAME_REF, type.qualifiers->name);
+    if (base->token.kind == LOCAL_NAMESPACE_TOKEN) base->local_path_head = first;
+    Expr *member = node(p, FIELD, type.name);
+    member->operands.left = base;
+    include_child(p, member, base);
+    return member;
 }
 
 static Expr *primary(Parser *p, unsigned depth)
@@ -650,17 +676,7 @@ static Expr *primary(Parser *p, unsigned depth)
     }
     if (t.kind == '$') {
         TypeRef type = configured_name(p);
-        if (accept(p, '{')) {
-            Expr *expr = node(p, CONSTRUCT, t);
-            expr->construct.type = type;
-            expr->construct.items = items(p, expr, '}', depth);
-            return expr;
-        }
-        Expr *base = node(p, NAME_REF, type.qualifiers->name);
-        Expr *member = node(p, FIELD, type.name);
-        member->operands.left = base;
-        include_child(p, member, base);
-        return member;
+        return module_member_expression(p, t, type, depth);
     }
     if (t.kind == '~') {
         Lexer peek = p->lexer;
@@ -712,6 +728,16 @@ static Expr *primary(Parser *p, unsigned depth)
             return target;
         }
         take(p);
+        if (p->token.kind == '.') {
+            Token space = local_namespace(p, t);
+            if (space.text) {
+                expect(p, '.', "expected '.' before a module member");
+                NamePart *qualifier = &allocate(p)->name_part;
+                qualifier->name = space;
+                TypeRef member = {.name = expect(p, TOK_NAME, "expected a module member"), .qualifiers = qualifier};
+                return module_member_expression(p, t, member, depth);
+            }
+        }
         if (p->token.kind == '(') {
             if (token_is(t, "valueof")) return associated_value(p);
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
@@ -1019,14 +1045,14 @@ static Function *find_function(SourceFile *file, Token name)
 
 static Import *find_import(SourceFile *file, Token name) {
     for (Import *i = file->imports; i; i = i->next)
-        if (same_name(i->name, name))
+        if (i->name.kind == name.kind && same_name(i->name, name))
             return i;
     return NULL;
 }
 
 static SourceFile *configured_source(SourceFile *owner, Token name)
 {
-    if (!name.length || name.text[0] != '$') return NULL;
+    if (!path_namespace(name)) return NULL;
     Import *edge = find_import(owner, name);
     return edge ? edge->source : NULL;
 }
@@ -2171,17 +2197,18 @@ static bool module_source_exists(Parser *p, Token where, const char *path)
 
 /* Repeated references in one compilation should not repeat filesystem probes.
    Source spellings remain available until emission finishes. */
-static SourceFile *probe_configured_module(Parser *p, const AtPackage *target, Token first, Token last)
+static SourceFile *probe_module(Parser *p, const AtPackage *target, const char *root,
+                                const char *source_root, Token first, Token last, bool local)
 {
     size_t span = (size_t)(last.text + last.length - first.text);
     for (ModuleProbe *i = p->module_probes; i; i = i->next)
-        if (i->package == target && i->length == span && !memcmp(i->spelling, first.text, span))
+        if (i->package == target && i->directory == root && i->source_root == source_root &&
+            i->length == span && !memcmp(i->spelling, first.text, span))
             return i->file;
 
-    const char *root = target ? target->source_dir : AT_LIBRARY_DIR;
     size_t len = strlen(root);
     char *leaf = import_path(p, root, len, first, last, ".at");
-    char *facade = target ? import_path(p, root, len, first, last, "/root.at") : NULL;
+    char *facade = (target || local) ? import_path(p, root, len, first, last, "/root.at") : NULL;
     bool has_leaf = module_source_exists(p, last, leaf);
     bool has_facade = facade && module_source_exists(p, last, facade);
     bool addressable = !token_is(last, "root") && !token_is(last, "main");
@@ -2195,14 +2222,24 @@ static SourceFile *probe_configured_module(Parser *p, const AtPackage *target, T
     if (has_leaf || has_facade) {
         char *path = has_leaf ? leaf : facade;
         free(has_leaf ? facade : leaf);
-        file = load_source(&p->unit->program, path, NULL, target, root);
+        if (local) {
+            char *resolved = realpath(path, NULL);
+            bool inside = resolved && strncmp(root, resolved, len) == 0 &&
+                          (len == 1 || resolved[len] == '/');
+            free(resolved);
+            if (!inside) {
+                free(path);
+                fail(p, last, "local module path cannot escape the current directory");
+            }
+        }
+        file = load_source(&p->unit->program, path, NULL, target, source_root);
         if (!file) fail(p, last, "could not load configured module");
     } else {
         free(leaf);
         free(facade);
     }
     ModuleProbe *probe = &allocate(p)->module_probe;
-    *probe = (ModuleProbe){target, first.text, span, file, p->module_probes};
+    *probe = (ModuleProbe){target, root, source_root, first.text, span, file, p->module_probes};
     p->module_probes = probe;
     return file;
 }
@@ -2249,7 +2286,7 @@ static Token configured_namespace(Parser *p, Token dollar)
     size_t used = 0;
     if (target) {
         for (size_t n = count - 1; n > 0; --n) {
-            file = probe_configured_module(p, target, parts[0], parts[n - 1]);
+            file = probe_module(p, target, target->source_dir, target->source_dir, parts[0], parts[n - 1], false);
             if (file) {
                 used = n;
                 break;
@@ -2258,7 +2295,7 @@ static Token configured_namespace(Parser *p, Token dollar)
         if (!file) file = package_root(p, target, alias);
         if (!file) fail(p, parts[0], "configured module has no matching file or root.at");
     } else if (!p->exclude_c_runtime) {
-        file = probe_configured_module(p, NULL, alias, alias);
+        file = probe_module(p, NULL, AT_LIBRARY_DIR, AT_LIBRARY_DIR, alias, alias, false);
     }
     if (!file) fail(p, alias, "unknown configured module alias");
     if (file == p->unit->program.files) fail(p, alias, "main.at is not directly addressable");
@@ -2287,6 +2324,48 @@ static Token configured_namespace(Parser *p, Token dollar)
     edge->used = true;
     append_import(p->file, edge);
     return dollar;
+}
+
+/* Explicit-import files keep legacy lookup during the migration. */
+static Token local_namespace(Parser *p, Token first)
+{
+    if (first.kind != TOK_NAME || p->token.kind != '.' || p->file->has_explicit_imports)
+        return (Token){0};
+    Token parts[MAX_DEPTH];
+    parts[0] = first;
+    size_t count = 1;
+    Lexer look = p->lexer;
+    for (Token dot = p->token; dot.kind == '.'; dot = next_token(&look)) {
+        Token part = next_token(&look);
+        if (part.kind != TOK_NAME) return (Token){0};
+        if (count == MAX_DEPTH) fail(p, part, "module reference is too deeply nested");
+        parts[count++] = part;
+    }
+    SourceFile *owner = p->file;
+    const char *directory = configured_directory(p, owner, first);
+    for (size_t n = count - 1; n > 0; --n) {
+        Token last = parts[n - 1];
+        SourceFile *source = probe_module(p, owner->package, directory, owner->source_root, first, last, true);
+        if (!source) continue;
+        if (source == p->unit->program.files) fail(p, first, "main.at is not directly addressable");
+        if (source == owner) continue; /* This file's own names are already local. */
+        for (size_t i = 1; i < n; ++i) {
+            take(p);
+            take(p);
+        }
+        for (Import *edge = owner->imports; edge; edge = edge->next)
+            if (edge->source == source && edge->name.kind == LOCAL_NAMESPACE_TOKEN)
+                return edge->name;
+        first.kind = LOCAL_NAMESPACE_TOKEN;
+        first.length = (size_t)(last.text + last.length - first.text);
+        Import *edge = &allocate(p)->import;
+        edge->name = first;
+        edge->file = edge->source = source;
+        edge->used = true;
+        append_import(owner, edge);
+        return first;
+    }
+    return (Token){0};
 }
 
 static void bind_import(Parser *p, const Import *module, Token name, Token selection)
@@ -2415,6 +2494,14 @@ static bool starts_named_function(Token name, Lexer peek)
 
 static void parse_file(Parser *p)
 {
+    if (p->file->text && strstr(p->file->text, "import")) {
+        Lexer scan = p->lexer;
+        for (Token t = next_token(&scan); t.kind != TOK_END; t = next_token(&scan))
+            if (t.kind == TOK_IMPORT) {
+                p->file->has_explicit_imports = true;
+                break;
+            }
+    }
     take(p);
     newlines(p);
     ptrdiff_t top_indent = column(p->token);
@@ -2594,7 +2681,7 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
     Token name = type->name;
     SourceFile *file = type_name_file(p, type, &name);
     if (declared_name) *declared_name = name;
-    if (type->qualifiers && type->qualifiers->name.text[0] == '$') {
+    if (type->qualifiers && path_namespace(type->qualifiers->name)) {
         RangeTable *table = file_table(p, file, name);
         if (table) {
             use_table(p, table);
@@ -2919,6 +3006,14 @@ static SourceFile *expression_namespace(Parser *p, const Scope *scope, Expr *exp
 {
     SourceFile *file = p->file;
     if (expr->kind == NAME_REF) {
+        if (expr->token.kind == LOCAL_NAMESPACE_TOKEN) {
+            Token head = expr->local_path_head;
+            Binding binding = find_binding(scope, head);
+            if (binding.local || binding.parameter || find_global(file, head) ||
+                find_function(file, head) || find_entry(p, head, NULL) || find_table(p, head))
+                fail(p, head, "ambiguous local path: it names both a value and a module");
+            return configured_source(file, expr->token);
+        }
         Binding binding = find_binding(scope, expr->token);
         if (binding.local || binding.parameter || expr->type_argument) return NULL;
     } else if (expr->kind == FIELD) {
@@ -3305,7 +3400,7 @@ static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token
     follow_import(&file, &name, expr->kind == FIELD);
     if (spelling) *spelling = name;
     if (expr->kind == FIELD && expr->operands.left->kind == NAME_REF &&
-        expr->operands.left->token.text[0] == '$') {
+        path_namespace(expr->operands.left->token)) {
         RangeTable *table = file_table(p, file, name);
         if (table) return &table->key_type;
     }
@@ -4433,7 +4528,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case FIELD: {
         Expr *base = expr->operands.left;
-        SourceFile *module = base->kind == NAME_REF ? configured_source(p->file, base->token) : NULL;
+        SourceFile *module = base->kind == NAME_REF && path_namespace(base->token) ?
+            expression_namespace(p, scope, base, false) : NULL;
         if (module) {
             if (resolve_table_constant_from(p, expr, module)) {
                 constant = true;

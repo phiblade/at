@@ -49,6 +49,7 @@ test('point demo', python,
 test('count lines', python,
      args: [files('tests/count_lines.py'), at, files('examples/count-lines/main.at')])
 
+test('local module paths', python, args: [files('tests/local_paths.py'), at])
 test('configured module references', python, args: [files('tests/configured_references.py'), at])
 test('package arguments', python, args: [files('tests/package_args.py'), at])
 test('raw Flecs movement system', python,
