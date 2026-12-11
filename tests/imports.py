@@ -295,7 +295,7 @@ with TemporaryDirectory() as temp:
         "import @cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); 42\n",
         "import @cstdio: putchar\nignore := (n: CInt) => 42\nvalue := ignore(putchar(65))\n",
         "counter: ~I64 := 0\nbump := (): I64 => counter += 1; counter\nvalue := bump()\n",
-        "value := alloc(I64)\n",
+        "import @stdlib\nvalue := stdlib.malloc(CSize(sizeof(I64)))\n",
     ]:
         (pkg / "left.at").write_text(module)
         build(error="module initializer requires runtime execution")

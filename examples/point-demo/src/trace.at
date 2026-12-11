@@ -1,4 +1,6 @@
 import @stdio
+import @stdlib
+import @string
 import @text
 
 import lines
@@ -11,6 +13,10 @@ alias EncodeResult = I64 | EncodeError
 
 struct Samples:
 	data: I64@
+	count: U32
+
+struct OwnedSamples:
+	data: ~I64@
 	count: U32
 
 struct MissingSample: index: I64
@@ -65,13 +71,19 @@ decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
 	written
 
 # Return the decoded buffer and its length together. The caller owns both allocations.
-replay := (code: I64, count: U32): ~Samples@ =>
-	data := alloc(I64, count)
+replay := (code: I64, count: U32): ~OwnedSamples@ =>
+	bytes := I64(count) * sizeof(I64)
+	if count == 0 or I64(CSize(bytes)) != bytes:
+		return 0
+	data := ~I64@(stdlib.malloc(CSize(bytes)))
 	if data == 0: 0
 	else:
 		written := decodeNewestFirst(code, data, count)
-		view := alloc(Samples{data, U32(written)})
-		if view == 0: free(data)
+		view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
+		if view == 0: stdlib.free(data)
+		else:
+			value: OwnedSamples := {data, U32(written)}
+			string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
 		view
 
 takeNewest := (code: ~I64@): I64 =>
@@ -102,6 +114,6 @@ showSavedReadings := (path: CChar@): Bool =>
 		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
 		for i from 0 to line.length:
 			if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
-		free(line.data)
+		stdlib.free(line.data)
 		closed := stdio.fclose(file)
 		ok and closed == 0 and stdio.fputc(b"\n", stdio.stdout) >= 0

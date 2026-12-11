@@ -15,6 +15,7 @@ with TemporaryDirectory() as temp:
     source = root / "main.at"
     source.write_text(dedent(r"""
         import @cstdio
+        import @stdlib
         import lines
         file := cstdio.fopen("input", "rb")
         if file == 0: 1
@@ -28,7 +29,7 @@ with TemporaryDirectory() as temp:
                     for i from 0 to line.length: cstdio.putchar(line.data[i])
                     cstdio.putchar(b"\n")
             while status == LineReady
-            free(line.data)
+            stdlib.free(line.data)
             closed := cstdio.fclose(file)
             1 if failed or closed != 0
     """))

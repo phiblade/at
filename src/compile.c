@@ -287,7 +287,7 @@ static Expr *node(Parser *p, ExprKind kind, Token token)
     expr->token = token;
     expr->height = 1;
     expr->contains_assignment = kind == ASSIGN;
-    expr->contains_call = kind == CALL || kind == RETURN || kind == RAISE || kind == ALLOCATE || kind == REALLOCATE || kind == RELEASE;
+    expr->contains_call = kind == CALL || kind == RETURN || kind == RAISE || kind == REALLOCATE;
     return expr;
 }
 
@@ -612,7 +612,7 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
     expr->memory.operand = parse_context_expression(p, depth + 1, false);
     include_child(p, expr, expr->memory.operand);
     newlines(p);
-    if ((kind == ALLOCATE || kind == REALLOCATE) && accept(p, ',')) {
+    if (kind == REALLOCATE && accept(p, ',')) {
         newlines(p);
         expr->memory.count = parse_context_expression(p, depth + 1, false);
         include_child(p, expr, expr->memory.count);
@@ -741,9 +741,7 @@ static Expr *primary(Parser *p, unsigned depth)
         }
         if (p->token.kind == '(') {
             if (token_is(t, "valueof")) return associated_value(p);
-            if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
-            if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
             if (token_is(t, "typeof")) return memory_expression(p, TYPE_OF, t, depth);
             if (token_is(t, "fieldsof")) return memory_expression(p, FIELDS_OF, t, depth);
             if (token_is(t, "nameof")) {
@@ -4398,7 +4396,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         function_reference(p, expr, f);
         break;
     }
-    case ALIGN_OF: case SIZE_OF: case ALLOCATE: case REALLOCATE: {
+    case ALIGN_OF: case SIZE_OF: case REALLOCATE: {
         Expr *operand = expr->memory.operand;
         Type *object = expr->kind == REALLOCATE ? NULL : memory_operand_type(p, scope, operand);
         if (expr->kind == ALIGN_OF && !object) fail(p, operand->token, "alignof requires a type");
@@ -4407,8 +4405,6 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (object == &meta_type) fail(p, operand->token, "Type has no runtime layout");
         if (opaque_type(object)) fail(p, operand->token, "expected a complete object type");
         if (!object) {
-            if (expr->kind == ALLOCATE && expr->memory.count)
-                fail(p, operand->token, "counted allocation requires a type");
             bool outer = p->unevaluated;
             p->unevaluated |= expr->kind == SIZE_OF;
             resolve(p, scope, operand, NULL);
@@ -4421,23 +4417,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (expr->kind == SIZE_OF || expr->kind == ALIGN_OF) {
             expr->type = &i64_type;
             constant = true;
-        } else if (expr->kind == REALLOCATE) {
+        } else {
             if (!p->unevaluated) p->unit->program.uses_realloc = true;
             expr->type_source = operand;
-        } else {
-            if (!p->unevaluated) p->unit->program.uses_alloc = true;
-            if (object)
-                expr->type = pointer_type(p, object, is_ordinal(object) ? READ_POINTER : WRITE_POINTER, expr->token);
-            else expr->type_source = operand;
         }
         break;
     }
-    case RELEASE:
-        if (!expr->discarded) fail(p, expr->token, "free does not produce a value");
-        if (!p->unevaluated) p->unit->program.uses_free = true;
-        resolve(p, scope, expr->memory.operand, NULL);
-        expr->type = &void_type;
-        break;
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
     case TYPE_OF:
@@ -4915,9 +4900,6 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     } else if (expr->kind == REALLOCATE) {
         if (!type->pointee || opaque_type(type->pointee))
             fail(p, expr->token, "realloc requires a pointer to a complete object type");
-    } else if (expr->kind == ALLOCATE) {
-        expr->memory.object = type;
-        type = pointer_type(p, type, is_ordinal(type) ? READ_POINTER : WRITE_POINTER, expr->token);
     } else if (expr->kind == FUNCTION_REF) {
         type = function_type(p, expr->function, type);
     } else if (expr->kind == CALL && !expr->call.target) {
@@ -5817,8 +5799,6 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             queue_pointer_source(p, &pending, e->operands.right, loads);
         } else if (e->kind == DEREFERENCE) {
             queue_pointer_source(p, &pending, e->operands.right, loads + 1);
-        } else if (e->kind == ALLOCATE && !e->memory.typed && loads) {
-            queue_pointer_source(p, &pending, e->memory.operand, loads - 1);
         } else if (e->kind == REALLOCATE && loads) {
             queue_pointer_source(p, &pending, e->memory.operand, loads);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
@@ -6690,11 +6670,9 @@ static bool check_files(Parser *p) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
             p->file = file;
-            if ((e->kind == ALLOCATE || e->kind == REALLOCATE) && e->memory.count && !integer_type(e->memory.count->type) &&
+            if (e->kind == REALLOCATE && e->memory.count && !integer_type(e->memory.count->type) &&
                 !is_ordinal(e->memory.count->type))
                 fail(p, e->memory.count->token, "allocation count must be an integer");
-            if (e->kind == RELEASE && !e->memory.operand->type->pointee && !is_zero_literal(e->memory.operand))
-                fail(p, e->token, "free requires an object pointer or 0");
             if ((e->kind == RESULT_BLOCK && e->type != &void_type) ||
                 (infers_branch_type(e) && e->type->alternatives)) {
                 TypeSources sources = type_sources(e);

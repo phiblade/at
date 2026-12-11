@@ -17,3 +17,6 @@ qsort := (data: ~Void@, count: CSize, size: CSize, compare: Compare): Void
 srand := (seed: CUInt): Void
 rand := (): CInt
 system := (command: CChar@): CInt
+
+malloc := (size: CSize): ~Void@
+free := (base: ~Void@): Void
