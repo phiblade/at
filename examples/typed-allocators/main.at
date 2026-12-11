@@ -1,0 +1,60 @@
+struct Arena: data: ~U8@; capacity: I64; used: ~I64
+
+heap := (T: Type) => ~T@(native.malloc(CSize(sizeof(T))))
+
+# data points to storage aligned for the types placed in this arena.
+take := (arena: ~Arena@, size: I64, alignment: I64): ~Void@ =>
+    pad := (alignment - @arena.used % alignment) % alignment
+    available := @arena.capacity - @arena.used
+    if pad > available or size > available - pad:
+        return 0
+    offset := @arena.used + pad
+    @arena.used = offset + size
+    ~Void@(&@arena.data[offset])
+
+fromArena := (T: Type, arena: ~Arena@) =>
+    ~T@(take(arena, sizeof(T), alignof(T)))
+
+alias Align = (): I64
+alignmentOf := (T: Type): Align => () => alignof(T)
+
+struct Pair: left: ~I64; right: ~I64
+
+checkArena := (backing: ~Void@, capacity: I64): I64 =>
+    arena: ~Arena := {~U8@(backing), capacity, 0}
+    byte := fromArena(U8, &arena)
+    pair := fromArena(Pair, &arena)
+    if byte == 0 or pair == 0:
+        return 2
+    @byte = 2
+    @pair.left = 11
+    @pair.right = 29
+    alignment: Align := alignmentOf(Pair)
+    exhausted := fromArena(Pair, &arena)
+    if I64(@byte) + @pair.left + @pair.right != 42:
+        return 3
+    if arena.used != alignment() + sizeof(Pair) or exhausted != 0:
+        return 4
+    0
+
+run := (): I64 =>
+    stored := heap(Pair)
+    if stored == 0:
+        return 1
+    @stored.left = 17
+    @stored.right = 25
+    result := @stored.left + @stored.right
+    native.free(~Void@(stored))
+
+
+    if result != 42:
+        return 1
+    capacity := 4 * sizeof(I64)
+    backing := native.malloc(CSize(capacity))
+    if backing == 0:
+        return 2
+    resultCode := checkArena(backing, capacity)
+    native.free(backing)
+    resultCode
+
+run()
