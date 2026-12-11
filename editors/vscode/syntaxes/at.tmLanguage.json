@@ -104,6 +104,7 @@
     { "name": "keyword.control.at", "match": "\\b(?:if|unless|else|while|do|for|match|return|throw|throws|panic)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:(?:if|unless)\\b|:(?!=)))" },
     { "name": "keyword.operator.exception.at", "match": "\\?|(?<=\\))[ \\t]*\\K!(?!=)|!(?=[ \\t]*(?:[:,#]|$))" },
+    {"name": "entity.name.namespace.at", "match": "\\$[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*\\.)"},
     { "name": "keyword.operator.type.at", "match": "\\bis\\b" },
     { "name": "keyword.operator.logical.at", "match": "\\b(?:and|or|not)\\b" },
     { "name": "constant.language.boolean.at", "match": "\\b(?:true|false)\\b" },

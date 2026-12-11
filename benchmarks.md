@@ -181,3 +181,16 @@ Release At on arm64 macOS with Apple Clang 21. Before and after used the same wo
 | `72ca81a` | Point Demo from `cd405ab` | 2,360 | 11.86 (10.45–12.41) | 62.48 (59.79–63.65) | 89.47 (87.85–90.67) |
 | `cd405ab` | Warlock `240c173` with locked bindings | 44,362 | 70.57 (67.11–159.28) | 552.09 (510.13–621.96) | 2051.02 (1945.02–2778.97) |
 | `72ca81a` | Warlock `240c173` with locked bindings | 44,362 | 68.11 (65.05–70.30) | 518.94 (511.33–542.06) | 1956.11 (1941.68–1969.14) |
+
+## Configured module references, December 11
+
+Release At on arm64 macOS with Apple Clang 21. The Point Demo rows compare the same compiler and original workload `2c59fe0`, with the same package arguments. In the configured version the demo source files replace import statements with qualified references and the geometry root explicitly aliases the same declarations. Both versions build and run through `ap build --release`. Bundled library internals are unchanged.
+
+Warlock uses the same pinned inputs on both revisions, with the already-landed alias and root.at spellings applied to the game and locked bindings. It measures the effect on unchanged explicit imports, not a dollar-reference Warlock migration. Native objects used Box2D 3.1.1 headers. Times are milliseconds, no linking. In 30 extra front-end-only Point Demo pairs alternating execution order, the import and dollar medians were 11.36 ms and 12.69 ms; the median paired change was +1.30 ms.
+
+| Revision | Workload | Generated C lines | At → C | C → debug object | C → release object |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `e42b133` | Point Demo, import declarations | 2,360 | 11.77 (11.13–12.19) | 57.21 (54.72–60.91) | 84.05 (81.62–87.49) |
+| `e42b133` | Point Demo, configured references | 2,360 | 12.91 (12.48–13.44) | 58.22 (55.84–58.92) | 83.71 (81.34–85.50) |
+| `2c59fe0` | Warlock `240c173`, unchanged imports | 44,362 | 70.01 (67.43–76.96) | 519.24 (511.56–525.69) | 1979.27 (1947.09–2094.73) |
+| `e42b133` | Warlock `240c173`, unchanged imports | 44,362 | 68.56 (65.60–72.16) | 515.37 (506.18–525.60) | 1955.09 (1938.18–1985.77) |

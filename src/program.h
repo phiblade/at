@@ -233,7 +233,7 @@ typedef struct Expr {
         struct ReturnBlock *result_block;
         struct { struct Expr *value, *next; struct ReturnBlock *target; } returned;
         RangeTable *range;
-        RangeEntry *entry;
+        struct { RangeEntry *entry; SourceFile *associated_file; };
         TypeRef pattern;
         struct {
             struct Expr *payload;
