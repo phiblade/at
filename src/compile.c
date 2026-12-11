@@ -2265,7 +2265,7 @@ static void load_import(Parser *p, Import *import, Token first, NamePart *path, 
         }
         for (size_t i = 0; package && i < package->dependency_count; ++i) {
             const AtDependency *dep = &package->dependencies[i];
-            if (!dep->directory && token_is(first, dep->name)) {
+            if (!dep->directory && !dep->file && token_is(first, dep->name)) {
                 load_package_import(p, import, first, path, dep->target);
                 return;
             }
@@ -2379,18 +2379,24 @@ static Token configured_namespace(Parser *p, Token dollar)
 
     const AtPackage *owner = p->file->package, *target = NULL;
     if (owner && owner->alias && token_is(alias, owner->alias)) target = owner;
-    const char *directory = NULL;
+    const char *directory = NULL, *module_file = NULL;
     for (size_t i = 0; owner && !target && i < owner->dependency_count; ++i) {
         const AtDependency *dep = &owner->dependencies[i];
         if (token_is(alias, dep->name)) {
             target = dep->target;
             directory = dep->directory;
+            module_file = dep->file;
         }
     }
 
     SourceFile *file = NULL;
     size_t used = 0;
-    if (target) {
+    if (module_file) {
+        char *path = strdup(module_file);
+        if (!path) fail(p, alias, "out of memory");
+        file = load_source(&p->unit->program, path, NULL, target, target->source_dir);
+        if (!file) fail(p, alias, "could not load configured module file");
+    } else if (target) {
         const char *base = directory ? directory : target->source_dir;
         for (size_t n = count - 1; n > 0; --n) {
             file = probe_module(p, target, base, target->source_dir, parts[0], parts[n - 1],
@@ -2407,7 +2413,7 @@ static Token configured_namespace(Parser *p, Token dollar)
     }
     if (!file) fail(p, alias, "unknown configured module alias");
     if (file == p->unit->program.files) fail(p, alias, "main.at is not directly addressable");
-    if (target && target == owner && !directory) {
+    if (target && target == owner && !directory && !module_file) {
         const char *from = configured_directory(p, p->file, alias);
         const char *to = configured_directory(p, file, alias);
         size_t len = strlen(from);

@@ -63,3 +63,18 @@ with TemporaryDirectory() as tmp:
           "    $lib.sub.value\n", extra=external)
     check("answer := (): I64 => 42\n", error="inside its package source root",
           extra=(*external, "--dep-dir", "app", "bad", "lib", "app/systems"))
+
+    # Exact file aliases from either owner still use canonical module identity.
+    files = (*external, "--module-file", "app", "Counter", "app/systems/ops.at",
+             "--dep-file", "app", "Remote", "lib", "library/sub/ops.at")
+    check("answer := (): I64 =>\n"
+          "    $Counter.value = 20\n"
+          "    $Remote.value = 22\n"
+          "    $systems.ops.value + $short.ops.value\n", extra=files)
+    check("import @Counter\nanswer := (): I64 => 42\n", error="unknown import alias", extra=files)
+    check("answer := (): I64 => 42\n", error="non-entry .at file",
+          extra=("--module-file", "app", "Entry", "app/main.at"))
+    check("answer := (): I64 => 42\n", error="inside its package source root",
+          extra=("--module-file", "app", "Escape", "app/systems/escape.at"))
+    check("answer := (): I64 => 42\n", error="inside its package source root",
+          extra=(*external, "--dep-file", "app", "Escape", "lib", "app/systems/ops.at"))

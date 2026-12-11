@@ -252,3 +252,18 @@ Paired release compiler builds on arm64 macOS with Apple Clang. Eleven measured 
 | Generic functions | Point Demo | 2,429 | 11.92 | 62.51 | 87.97 |
 | `5f15f53` | Warlock | 44,554 | 80.62 | 564.61 | 2037.70 |
 | Generic functions | Warlock | 44,554 | 80.59 | 569.40 | 2047.12 |
+
+## Exact module-file aliases
+
+Paired release builds on arm64 macOS with Apple Clang, eleven timed iterations
+after warm-up and no linking. The same Point Demo and import-free Warlock
+(`e5af000`, unchanged dependency pins) source trees and flags were used before
+and after. This measures the compiler change, not the later Warlock manifest
+and call-site changes.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `074337e` | Point Demo | 2,429 | 11.87 | 60.33 | 87.73 |
+| File aliases | Point Demo | 2,429 | 11.98 | 60.65 | 88.01 |
+| `074337e` | Warlock | 44,559 | 79.12 | 549.58 | 1985.81 |
+| File aliases | Warlock | 44,559 | 81.19 | 551.81 | 1997.96 |

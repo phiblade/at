@@ -101,6 +101,13 @@ directory aliases are available only through `$`, not legacy `import @name`.
 `lib` package instead. `$short.member` and a qualified reference into that
 directory through `lib` share the same source and dependency scope.
 
+Use `--module-file game GameTypes game/src/types/gameTypes.at` to bind an
+exact file as `$GameTypes` instead of creating a directory lookup root.
+`--dep-file app short lib lib/src/nested/types.at` does the same within an
+already declared dependency. The file must be inside its owning package's
+source root and cannot be `main.at`. Both spellings of the same module share
+types, functions, and storage, and its dependency lookups still use its owner.
+
 ## Build a local package
 
 Put `atc` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use

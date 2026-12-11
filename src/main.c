@@ -5,7 +5,7 @@
 #include <string.h>
 
 static const char usage[] = "Usage: atc [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
-                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--dep-dir OWNER NAME TARGET DIR]... [--cc-arg ARG]... [--link-arg ARG]...\n"
+                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--dep-dir OWNER NAME TARGET DIR]... [--module-file OWNER NAME FILE]... [--dep-file OWNER NAME TARGET FILE]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       atc --help\n";
 
 int main(int argc, char **argv)
@@ -22,6 +22,8 @@ int main(int argc, char **argv)
               "  Add --as NAME for an explicit @NAME alias of the package.\n"
               "--dep OWNER NAME TARGET makes TARGET available as @NAME within OWNER. IDs refer to --package entries.\n"
               "--module-dir OWNER NAME DIR makes a directory under OWNER available as $NAME.\n"
+              "--module-file OWNER NAME FILE binds one module file as $NAME.\n"
+              "--dep-file OWNER NAME TARGET FILE binds one module file inside TARGET as $NAME.\n"
               "--dep-dir OWNER NAME TARGET DIR makes a directory under TARGET available as $NAME within OWNER.\n"
               "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
@@ -66,13 +68,16 @@ int main(int argc, char **argv)
                 i += 2;
             }
             graph.packages[graph.count++] = package;
-        } else if ((!strcmp(arg, "--dep") || !strcmp(arg, "--module-dir")) && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
-            bool directory = !strcmp(arg, "--module-dir");
+        } else if ((!strcmp(arg, "--dep") || !strcmp(arg, "--module-dir") || !strcmp(arg, "--module-file")) &&
+                   argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
+            bool local = strcmp(arg, "--dep") != 0;
             graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2],
-                directory ? argv[i + 1] : argv[i + 3], directory ? argv[i + 3] : NULL};
+                local ? argv[i + 1] : argv[i + 3], local ? argv[i + 3] : NULL, !strcmp(arg, "--module-file")};
             i += 3;
-        } else if (!strcmp(arg, "--dep-dir") && argc - i > 4 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3] && *argv[i + 4]) {
-            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4]};
+        } else if ((!strcmp(arg, "--dep-dir") || !strcmp(arg, "--dep-file")) &&
+                   argc - i > 4 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3] && *argv[i + 4]) {
+            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4],
+                !strcmp(arg, "--dep-file")};
             i += 4;
         } else if (!strcmp(arg, "--cc-arg") && i + 1 < argc) {
             native.cflags.items[native.cflags.count++] = argv[++i];

@@ -10,7 +10,8 @@ typedef struct {
 
 typedef struct {
     const char *owner, *name, *target;
-    const char *directory;
+    const char *path;
+    bool file;
 } PackageEdge;
 
 typedef struct {
