@@ -50,3 +50,16 @@ with TemporaryDirectory() as tmp:
     check("answer := (): I64 => $systems.value\n", error="no matching file or root.at")
     (root / "app/systems/root.at").symlink_to("../../outside/escape.at")
     check("answer := (): I64 => $systems.value\n", error="cannot escape")
+
+    # An external directory alias targets the same package and source as the
+    # complete dependency, rather than registering a second owner.
+    (root / "library/sub").mkdir(parents=True)
+    (root / "library/sub/root.at").write_text("alias value = ops.value\n")
+    (root / "library/sub/ops.at").write_text("value: ~I64 := 41\n")
+    external = ("--package", "lib", "library", "--dep", "app", "lib", "lib",
+                "--dep-dir", "app", "short", "lib", "library/sub")
+    check("answer := (): I64 =>\n"
+          "    $short.ops.value = 42\n"
+          "    $lib.sub.value\n", extra=external)
+    check("answer := (): I64 => 42\n", error="inside its package source root",
+          extra=(*external, "--dep-dir", "app", "bad", "lib", "app/systems"))
