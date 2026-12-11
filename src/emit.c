@@ -1816,7 +1816,7 @@ void emit_program(FILE *out, Program *program) {
     fputc('\n', out);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (TypeAlias *a = file->aliases; a; a = a->next) {
-            if (a->resolved->native_decl != a) continue;
+            if (a->value_file || a->resolved->native_decl != a) continue;
             source_file(out, file->path);
             fprintf(out, "#line %zu\n", a->name.line);
             name(out, "typedef ", a->name);
