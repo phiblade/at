@@ -13,6 +13,7 @@ typedef struct {
     const char *name; /* Namespace visible in the declaring package. */
     const AtPackage *target;
     char *directory; /* Canonical directory for a $-only alias in the owner. */
+    char *file; /* Canonical file for a $-only alias in the owner. */
 } AtDependency;
 
 struct AtPackage {

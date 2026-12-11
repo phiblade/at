@@ -84,23 +84,29 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
         AtDependency *items = realloc(owner->dependencies, (owner->dependency_count + 1) * sizeof *items);
         if (!items) { perror("at"); return false; }
         owner->dependencies = items;
-        char *directory = NULL;
-        if (e.directory) {
+        char *path = NULL;
+        if (e.path) {
             char *root = realpath(target->source_dir, NULL);
-            directory = realpath(e.directory, NULL);
+            path = realpath(e.path, NULL);
             size_t n = root ? strlen(root) : 0;
             struct stat info;
-            bool valid = root && directory && !strncmp(root, directory, n) &&
-                         (n == 1 || directory[n] == '/' || directory[n] == '\0') &&
-                         stat(directory, &info) == 0 && S_ISDIR(info.st_mode);
+            bool valid = root && path && !strncmp(root, path, n) &&
+                         (n == 1 || path[n] == '/' || path[n] == '\0') &&
+                         stat(path, &info) == 0 && (e.file ? S_ISREG(info.st_mode) : S_ISDIR(info.st_mode));
             free(root);
+            if (valid && e.file) {
+                const char *base = strrchr(path, '/');
+                size_t len = strlen(path);
+                valid = len >= 3 && !strcmp(path + len - 3, ".at") && strcmp(base + 1, "main.at");
+            }
             if (!valid) {
-                fprintf(stderr, "at: module alias '%s' needs a directory inside its package source root\n", e.name);
-                free(directory);
+                fprintf(stderr, "at: module alias '%s' needs %s inside its package source root\n",
+                        e.name, e.file ? "a non-entry .at file" : "a directory");
+                free(path);
                 return false;
             }
         }
-        items[owner->dependency_count++] = (AtDependency){e.name, target, directory};
+        items[owner->dependency_count++] = (AtDependency){e.name, target, e.file ? NULL : path, e.file ? path : NULL};
     }
     return true;
 }
@@ -109,7 +115,10 @@ void free_packages(PackageArgs *args)
 {
     for (size_t i = 0; i < args->count; ++i) {
         AtPackage *p = &args->packages[i].package;
-        for (size_t n = 0; n < p->dependency_count; ++n) free(p->dependencies[n].directory);
+        for (size_t n = 0; n < p->dependency_count; ++n) {
+            free(p->dependencies[n].directory);
+            free(p->dependencies[n].file);
+        }
         free(p->dependencies);
     }
     free(args->packages);
