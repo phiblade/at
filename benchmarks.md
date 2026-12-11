@@ -194,3 +194,17 @@ Warlock uses the same pinned inputs on both revisions, with the already-landed a
 | `e42b133` | Point Demo, configured references | 2,360 | 12.91 (12.48–13.44) | 58.22 (55.84–58.92) | 83.71 (81.34–85.50) |
 | `2c59fe0` | Warlock `240c173`, unchanged imports | 44,362 | 70.01 (67.43–76.96) | 519.24 (511.56–525.69) | 1979.27 (1947.09–2094.73) |
 | `e42b133` | Warlock `240c173`, unchanged imports | 44,362 | 68.56 (65.60–72.16) | 515.37 (506.18–525.60) | 1955.09 (1938.18–1985.77) |
+
+## Implicit local paths, December 11
+
+Release At on arm64 macOS with Apple Clang 21. Point Demo uses the same migrated input as the configured-reference comparison, with references inside the demo shortened to sibling/descendant paths in the new form. Bundled dependencies still use the dollar prefix at the call sites and their internals still use legacy imports. Both migrated variants built and ran through `ap build --release`. Native front-end and object timings exclude linking.
+
+Across 30 additional interleaved front-end runs per variant on the new compiler, the medians were 11.72 ms for original imports, 12.82 ms for configured references, and 12.08 ms for local paths. The median paired local-minus-import difference was +0.07 ms. The pinned, unchanged-legacy Warlock comparison covers the effect on the existing path, not a full Warlock migration.
+
+| Revision | Workload | Generated C lines | At → C | C → debug object | C → release object |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `696a3a6` | Point Demo, configured references | 2,360 | 12.94 (12.06–14.12) | 58.11 (56.09–60.67) | 85.00 (80.09–89.53) |
+| `737439d` | Point Demo, configured references | 2,360 | 13.01 (12.32–13.75) | 58.01 (55.38–59.66) | 84.22 (83.09–85.74) |
+| `737439d` | Point Demo, local paths and bundled dollar references | 2,360 | 12.30 (11.47–12.89) | 56.75 (55.94–59.01) | 84.35 (80.60–88.19) |
+| `696a3a6` | Warlock `240c173`, unchanged imports | 44,362 | 69.83 (68.72–73.13) | 523.49 (516.42–556.73) | 1980.51 (1953.86–2003.05) |
+| `737439d` | Warlock `240c173`, unchanged imports | 44,362 | 69.31 (67.82–70.48) | 517.77 (513.43–538.65) | 1970.36 (1944.93–2048.93) |
