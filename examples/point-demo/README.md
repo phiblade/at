@@ -13,7 +13,7 @@ ap build
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry file imports `math`, `stdlib`, and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/at src/main.at -o bin/main`.
+The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry file imports `math`, `stdlib`, and `text` from the bundled library and finds `geometry` and `trace` beside `main.at`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/atc src/main.at -o bin/main`.
 
 ## Where to look
 

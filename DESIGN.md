@@ -516,7 +516,7 @@ On failure the caller can propagate the same pointer through any number of calls
 
 The first implementation takes all exception nodes from a large, zero-initialized static array (typically in `.bss`). Each slot can hold any exception payload in the compiled program with its required alignment. Reclaiming a node makes its slot available for the next failure. Capacity is measured in simultaneously live failures. Propagating an existing failure consumes no additional slots.
 
-The build option `--exception-slots N` on both `at` and `ap build` sets the slot count for the whole executable, including its dependencies. For example, `at --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
+The build option `--exception-slots N` on both `atc` and `ap build` sets the slot count for the whole executable, including its dependencies. For example, `atc --exception-slots 4` reserves space for four live nodes if the program needs exception storage. The array occupies `N * sizeof(slot)` bytes on the target. The default is 1024 slots. Builds that need no exception nodes omit the array entirely.
 
 `--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw or panic that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 

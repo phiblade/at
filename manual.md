@@ -11,14 +11,14 @@ On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration te
 ```sh
 meson setup build
 meson compile -C build
-./build/at --help
+./build/atc --help
 meson test -C build
 ```
 
 The test suite includes a short, reproducible compiler stress run. For a longer run, choose a starting seed, a seed count, and module graph sizes. The runner checks computed results and side effects in debug and release builds, and checks the diagnostics on invalid source. To repeat a failing seed, pass its printed number with `--seed` and use `--seeds 1`.
 
 ```sh
-python3 tools/stress-compiler.py build/at --seed 20261206 --seeds 128 --modules 16 64 256 512 1024
+python3 tools/stress-compiler.py build/atc --seed 20261206 --seeds 128 --modules 16 64 256 512 1024
 ```
 
 The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
@@ -26,7 +26,7 @@ The point demo is the runnable tour of implemented At syntax. When adding a lang
 The count-lines example counts newline bytes on standard input, like `wc -l`. It writes the count to standard output and reports read or write errors on standard error. [Example source](examples/count-lines/main.at)
 
 ```sh
-./build/at examples/count-lines/main.at -o build/count-lines
+./build/atc examples/count-lines/main.at -o build/count-lines
 printf 'one\ntwo\nthree' | ./build/count-lines  # prints 2
 ```
 
@@ -68,22 +68,22 @@ answer := distanceSquared(3, 4)
 answer
 ```
 
-From that directory, run the compiler built above (shown here as `at` on your path).
+From that directory, run the compiler built above (shown here as `atc` on your path).
 
 ```sh
-at
+atc
 ./main
 echo $?    # 25
 ```
 
-`at -o hello` names the executable `hello`. An explicit input path works too, as in `at src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
+`atc -o hello` names the executable `hello`. An explicit input path works too, as in `atc src/main.at -o hello`. Add `--emit-c` to keep the generated C beside the executable as `hello.c`. The driver invokes `cc` by default. Set `CC` to a compiler executable such as `clang` to select another.
 
-`at` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `at --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
+`atc` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `atc --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
 
 The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the entry file. Each `--dep OWNER NAME TARGET` makes the target package available as `@NAME` inside the owner. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
 
 ```sh
-at game/src/main.at --package game game/src --package physics physics/src \
+atc game/src/main.at --package game game/src --package physics physics/src \
   --dep game physics physics --cc-arg -I/opt/physics/include --link-arg -lphysics
 ```
 
@@ -103,7 +103,7 @@ directory through `lib` share the same source and dependency scope.
 
 ## Build a local package
 
-Put `at` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
+Put `atc` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
 
 ```sh
 cd examples/point-demo
@@ -381,7 +381,7 @@ For a one-off shared outcome, an arm can list types with commas. Each label must
 
 Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary, its causes, and attached cleanup errors and exits with failure.
 
-The runtime provides 1024 static exception slots by default. Use `at --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, wrapping takes one additional slot, and completing recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
+The runtime provides 1024 static exception slots by default. Use `atc --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, wrapping takes one additional slot, and completing recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
 
 ## Choose a value with `if` or `unless`
 
@@ -869,7 +869,7 @@ checksum(bytes, 2)
 
 ```sh
 cc -std=c11 -c checksum.c -o checksum.o
-at --link-object checksum.o
+atc --link-object checksum.o
 ```
 
 Repeat `--link-object` to pass additional objects or static archives in link order. For a binding without a corresponding header check, the author is responsible for matching the native signature.

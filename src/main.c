@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
+static const char usage[] = "Usage: atc [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
                             "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--dep-dir OWNER NAME TARGET DIR]... [--cc-arg ARG]... [--link-arg ARG]...\n"
-                            "       at --help\n";
+                            "       atc --help\n";
 
 int main(int argc, char **argv)
 {
