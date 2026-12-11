@@ -576,6 +576,18 @@ static Expr *memory_expression(Parser *p, ExprKind kind, Token name, unsigned de
     return expr;
 }
 
+/* The associated value is attached to a declared member, not to an ordinal
+   variable. Dynamic lookup remains an index into the enum table. */
+static Expr *associated_value(Parser *p)
+{
+    expect(p, '(', "expected '(' after valueof");
+    newlines(p);
+    Token member = expect(p, TOK_NAME, "valueof requires a named enum member");
+    newlines(p);
+    expect(p, ')', "expected ')' after enum member in valueof");
+    return node(p, ASSOCIATED, member);
+}
+
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
@@ -593,8 +605,8 @@ static Expr *primary(Parser *p, unsigned depth)
         expr->type = &text_type;
         return expr;
     }
-    if (accept(p, '$'))
-        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected an enum member after '$'"));
+    if (t.kind == '$')
+        fail(p, t, "use valueof(Member) for an enum member's associated value");
     if (t.kind == TOK_INTEGER || t.kind == TOK_DECIMAL)
         return number_literal(p, false);
     if (accept(p, TOK_TRUE) || accept(p, TOK_FALSE)) {
@@ -638,6 +650,7 @@ static Expr *primary(Parser *p, unsigned depth)
         }
         take(p);
         if (p->token.kind == '(') {
+            if (token_is(t, "valueof")) return associated_value(p);
             if (token_is(t, "alloc")) return memory_expression(p, ALLOCATE, t, depth);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
             if (token_is(t, "free")) return memory_expression(p, RELEASE, t, depth);
@@ -1549,8 +1562,13 @@ static Expr *match_label(Parser *p, bool handler)
     Token label = p->token;
     if (label.kind == TOK_BYTE || label.kind == TOK_RUNE)
         return character_literal(p);
-    if (accept(p, '$'))
-        return node(p, ASSOCIATED, expect(p, TOK_NAME, "expected an enum member"));
+    if (label.kind == '$')
+        fail(p, label, "use valueof(Member) for an enum member's associated value");
+    Lexer peek = p->lexer;
+    if (token_is(label, "valueof") && next_token(&peek).kind == '(') {
+        take(p);
+        return associated_value(p);
+    }
     if (label.kind == TOK_NAME || label.kind == '~' || label.kind == '@') {
         Expr *pattern = node(p, TYPE_PATTERN, label);
         pattern->pattern = handler ? parse_storage_type(p, NULL) : parse_single_type(p, NULL);
@@ -3922,7 +3940,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case ASSOCIATED:
         if (!resolve_table_constant(p, expr))
-            fail(p, expr->token, "unknown enum member after '$'");
+            fail(p, expr->token, "unknown enum member in valueof");
         constant = expr->kind == LITERAL;
         break;
     case NAME_OF: {

@@ -66,8 +66,8 @@ with TemporaryDirectory() as tmp:
                 I64: (n) => n
         choose := (k: Bool): U8@ | I64 =>
             match k:
-                true: $Name
-                false: $Count
+                true: valueof(Name)
+                false: valueof(Count)
         widen := (b: Bool): U8@ | I64 => b
         42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1
     """)

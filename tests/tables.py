@@ -44,10 +44,10 @@ with TemporaryDirectory() as temp:
         values: ~I64 := 0
         for _, v in Foo:
             values = 10 * values + match v:
-                $Bar: 1
-                $Baz: 5
+                valueof(Bar): 1
+                valueof(Baz): 5
                 _: 9
-        42 if order == 12 and pairs == 17 and values == 15 and Foo[Baz] == 5 and Foo[0] == $Bar
+        42 if order == 12 and pairs == 17 and values == 15 and Foo[Baz] == 5 and Foo[0] == valueof(Bar)
     """)
     run()
     subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-O2", "-pedantic-errors",
@@ -71,7 +71,7 @@ with TemporaryDirectory() as temp:
                 I64: (n) => n
                 Bool: (b) => 1 if b else 2
                 U8@: (s) => s[1] - 110
-        42 if calls == 1 and keys == 630 and values == 626 and $First == 6 and $Last[0] == 65
+        42 if calls == 1 and keys == 630 and values == 626 and valueof(First) == 6 and valueof(Last)[0] == 65
     """)
     run()
 
@@ -98,7 +98,7 @@ with TemporaryDirectory() as temp:
                 Two: (k) => Two[k] + 1
                 _: 0
         record: Record := {}
-        42 if classify(A) == 0 and classify(B) == 2 and record.key == A and $B == 1
+        42 if classify(A) == 0 and classify(B) == 2 and record.key == A and valueof(B) == 1
     """)
     run()
 
@@ -159,7 +159,12 @@ with TemporaryDirectory() as temp:
         ("A := () => 0", "enum name already in use"),
         ("struct Foo: x: I64", "enum name already in use"),
         ("import codes\nenum Other: Retry", "enum name already in use"),
-        ("$Nope", "unknown enum member"),
+        ("valueof(Nope)", "unknown enum member"),
+        ("valueof()", "valueof requires a named enum member"),
+        ("valueof(2)", "valueof requires a named enum member"),
+        ("valueof(A, B)", "expected ')' after enum member in valueof"),
+        ("$A", "use valueof(Member)"),
+        ("match 42:\n  $A: 42\n  _: 0", "use valueof(Member)"),
     ]:
         compile_at(table + body, error)
 
