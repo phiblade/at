@@ -130,7 +130,7 @@ with TemporaryDirectory() as temp:
 
     (root / "exports").mkdir()
     (root / "exports" / "motion.at").write_text("struct Velocity: x: I64\nalias Speed = I64\n")
-    (root / "exports" / "index.at").write_text("import .motion: Velocity as Movement, Speed as Rate\n")
+    (root / "exports" / "root.at").write_text("import .motion: Velocity as Movement, Speed as Rate\n")
     check(r'''
         import exports as api
         import exports: Movement as V

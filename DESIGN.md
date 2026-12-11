@@ -856,7 +856,7 @@ The wrapper updates the head using ordinary pointer assignment.
 
 ## Modules and package imports
 
-A directory's `index.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import .point: Point as Position` inside `geometry/index.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
+A directory's `root.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import .point: Point as Position` inside `geometry/root.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
 
 Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
 
@@ -876,18 +876,18 @@ import geometry:
     translate,
 ```
 
-An `@` prefix selects a compiler alias in the importing package. A dependency alias names that package's root index or a public submodule. A package's own `--as NAME` also supplies an alias. The bundled library supplies aliases such as `@stdio` unless the compiler receives `--exclude-c-runtime`. The prefix appears only in imports. For example, `import @flecs` makes `flecs` the local name.
+An `@` prefix selects a compiler alias in the importing package. A dependency alias names that package's root namespace or a public submodule. A package's own `--as NAME` also supplies an alias. The bundled library supplies aliases such as `@stdio` unless the compiler receives `--exclude-c-runtime`. The prefix appears only in imports. For example, `import @flecs` makes `flecs` the local name.
 
 A bare import starts at the current source root. Standalone builds use the entry directory and can add fallback roots with `-I` in command-line order. A leading dot starts in the importing file’s directory. Each additional dot ascends one parent directory. Ascending above the source root is a compile error. A relative import searches only its designated directory.
 
-Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/index.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
+Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/root.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
 
 The first root with a matching module owns the import. For example, `import @stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
 
 For example, from the directory containing foo:
 
 ```text
-import foo.bar       # Loads foo/bar/index.at.
+import foo.bar       # Loads foo/bar/root.at.
 import foo.bar.blah  # Loads foo/bar/blah.at.
 ```
 
@@ -914,7 +914,7 @@ dependencies:
 
 Each dependency path identifies a directory containing its own manifest. Relative paths start at the declaring manifest, including when a library declares its own dependencies. Multiple paths to the same package directory share one instance.
 
-The dependency key supplies the compiler alias unless `as` gives another name. A source file imports that dependency with `import @name`. An index can re-export a dependency by importing it. A direct import such as `import @g.widgets` can load a dependency submodule even without a source-root index.
+The dependency key supplies the compiler alias unless `as` gives another name. A source file imports that dependency with `import @name`. A package root can re-export a dependency by importing it. A direct import such as `import @g.widgets` can load a dependency submodule even without a source-root `root.at`.
 
 An alias must be an At identifier and unique among the aliases visible to its owner. Local files may share an alias’s name. Private names, including enum members, belong to their declaring package.
 
@@ -978,7 +978,7 @@ The current design omits named function arguments, `break`, `continue`, `defer`,
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structures with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and structure fields support indexing and iteration by value or by reference. Structure literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `index.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
+The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structures with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and structure fields support indexing and iteration by value or by reference. Structure literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `root.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
 
 The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
 

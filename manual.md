@@ -107,7 +107,7 @@ dependencies:
     as: arith
 ```
 
-If `../arithmetic/src/index.at` defines `answer := () => 42`, write `import @arith` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. Use `import @arith.ops` to load a submodule and call `ops.add(2, 3)`. Direct submodule imports also work in packages that omit the root `index.at`.
+If `../arithmetic/src/root.at` defines `answer := () => 42`, write `import @arith` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. Use `import @arith.ops` to load a submodule and call `ops.add(2, 3)`. Direct submodule imports also work in packages that omit `root.at`.
 
 A top-level `as: game` in the manifest also makes the package's own source root available as `@game`. From any file in that package, `import @game.components: Position` and `import components: Position` select the same declaration. The compiler spelling is `--package ID DIR --as NAME`. Each package chooses its own dependency names and internal alias.
 
@@ -732,12 +732,12 @@ The same build command produces an executable that exits with `25`. The first ch
 | --- | --- |
 | `import @flecs` | The compiler alias for Flecs in this package. Use `flecs.set(...)` in expressions. |
 | `import prefabs.dungeon` | The current package’s source root. A standalone program uses the entry file’s directory. |
-| `import .bodyShapes` | The directory containing the importing file, including when that file is an `index.at`. |
+| `import .bodyShapes` | The directory containing the importing file, including when the importing file is `root.at`. |
 | `import ..types.controls` | One directory above the importing file. Each additional dot ascends one more level, up to the source root. |
 
 Aliases include dependencies declared by `ap` and the bundled modules, such as `@stdio`. Pass `--exclude-c-runtime` to omit the bundled aliases. A local `stdio.at` can coexist with `@stdio`. For a standalone build, each `-I DIR` adds a fallback root for bare imports, searched in command-line order. A relative `-I` path starts at the compiler’s working directory.
 
-To expose selected names from a directory, list them in its `index.at`. For example, the point demo's `geometry/index.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
+To expose selected names from a directory, list them in its `root.at`. For example, the point demo's `geometry/root.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
 
 ```text
 import geometry as geo
@@ -756,13 +756,13 @@ import geometry:
     translate,
 ```
 
-Imports in an ordinary file are local to that file. Imports in `index.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/index.at` exist in that root, `import geometry` selects the file and `import geometry.index` explicitly selects the directory's index. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
+Imports in an ordinary file are local to that file. Imports in `root.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/root.at` exist in that root, `import geometry` selects the file and `import geometry.root` explicitly selects the directory's root file. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
 
 An imported file can own shared storage such as `count: ~I64 := 0`. Its initial value must be available as static data. For example, a call to an At helper that builds a component descriptor from `nameof(T)`, `sizeof(T)`, and `alignof(T)` can supply that data. Sizes and alignments follow the target C ABI. The compiler can reduce expressions, known calls, and branches with a known outcome. A helper that needs a loop or an assignment belongs in explicit setup.
 
 Put setup that opens a file, allocates memory, or registers a component in a function. Call it from `main.at` when the program needs it. Reordering imports leaves startup behavior unchanged. A binding may read the initial value of another binding declared later. A circular dependency between initial values is a compile error.
 
-For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/index.at`. The entry file reads it as `geo.milesPerBlock`.
+For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/root.at`. The entry file reads it as `geo.milesPerBlock`.
 
 ## Call C from At
 
