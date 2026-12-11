@@ -34,7 +34,7 @@ Create a directory with a `main.at` entry point, compile it, and run it.
 ```sh
 mkdir hello && cd hello
 printf 'import @stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
-at
+atc
 ./main
 ```
 
@@ -212,8 +212,8 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 > **Build the whole point demo.** The timing baseline shows how long At takes to emit C and how long GCC takes to compile that C into a debug or release object. [Compiler benchmarks](benchmarks.md)
 >
 > ```sh
-> ./build/at examples/point-demo/src/main.at --emit-c -o build/route
-> ./build/at --release examples/point-demo/src/main.at -o build/route-opt
+> ./build/atc examples/point-demo/src/main.at --emit-c -o build/route
+> ./build/atc --release examples/point-demo/src/main.at -o build/route-opt
 > ```
 >
 > At emits one C11 translation unit. The driver defaults to a debug build (`-O0`). In the optimized build above, GCC folds the point demo’s `shift` helper into its caller. You can give a small operation a name and let the C optimizer eliminate the call when it pays off.
@@ -679,18 +679,18 @@ writeByte(b"A")
 At reserves a static pool for exception payloads. Throwing takes one slot, propagating through ten calls still uses that same slot, and handling the failure releases it. The default is 1,024 slots. For a small target, you can give the whole program four.
 
 ```sh
-./build/at examples/point-demo/src/main.at --exception-slots 4 -o build/route
+./build/atc examples/point-demo/src/main.at --exception-slots 4 -o build/route
 ```
 
 If a throw or panic exhausts the pool, the program reports its source location and stops. A program that needs no exception storage gets no pool. Set `--exception-slots 0` to make that a build requirement, including for imported code. `ap build` accepts the same flag.
 
 ### Build for debugging or release
 
-Both `at` and `ap build` default to a debug build (`-O0 -g`) so you can step through your program. Use `--release` for an optimized executable (`-O2 -g0`). From the repository root, build the same line counter both ways.
+Both `atc` and `ap build` default to a debug build (`-O0 -g`) so you can step through your program. Use `--release` for an optimized executable (`-O2 -g0`). From the repository root, build the same line counter both ways.
 
 ```sh
-./build/at --debug examples/count-lines/main.at --emit-c -o build/lines
-./build/at --release examples/count-lines/main.at -o build/lines-fast
+./build/atc --debug examples/count-lines/main.at --emit-c -o build/lines
+./build/atc --release examples/count-lines/main.at -o build/lines-fast
 ```
 
 `--emit-c` works with either profile. Open `build/lines.c` to inspect the code or compile it with `cc -std=c11 -Os build/lines.c -o build/lines-small` to optimize for size. Its `#line` directives carry the original At filenames and line numbers into C compiler diagnostics. Set `CC=clang` to select Clang for the At driver, or pass `--link-object path/to/library.a` to link an existing native library. If an At build fails, the last successful executable stays in place.

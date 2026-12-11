@@ -13,7 +13,7 @@ ap build
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry uses `$math`, `$stdlib`, and `$text` for bundled modules, and local paths for geometry and trace. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/at src/main.at -o bin/main`.
+The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry uses `$math`, `$stdlib`, and `$text` for bundled modules, and local paths for geometry and trace. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/atc src/main.at -o bin/main`.
 
 ## Where to look
 
@@ -21,7 +21,7 @@ The manifest selects `src/main.at`. The package builder creates `bin/` and write
 | --- | --- |
 | Follow the outbound and homeward legs in `Route.legs`, a two-dimensional array of point addresses. Each row holds a departure and an arrival. `route.legs[0][1]` selects the outbound arrival, and `route.legs[1]` selects the homeward pair. | [main.at](src/main.at) |
 | The geometry module publishes selected types, functions, and the scale factor `milesPerBlock`. Its defining module initializes the scale before the route runs. The entry uses `geometry.point` and `geometry.distance` to name the defining files directly. The `offset` lambda matches `Rune` map arrows and returns a `geometry.point.Offset` for each step. The second call spells ↑ as `c"\u{2191}"`. Compare the live position with its by-value snapshot. | [main.at](src/main.at), [root.at](src/geometry/root.at) |
-| Advance with `sample += 1` and store each distance with `sample@ = measure(...)`. The difference `sample - first` counts steps between slots. `trace.replay` allocates a decoded buffer and returns an initialized heap `Samples` structure. The caller walks it backward and frees both allocations. Stepping past the first reading panics with `MissingSample`. The `!:` handler turns that into a failed comparison. Using `trace.previous(&reverse, newest)!` here would propagate the panic. | [main.at](src/main.at), [trace.at](src/trace.at) |
+| Advance with `sample += 1` and store each distance with `sample@ = measure(...)`. The difference `sample - first` counts steps between slots. `trace.replay` allocates a decoded buffer and returns an initialized heap `OwnedSamples` structure. The caller walks it backward and frees both allocations. Stepping past the first reading panics with `MissingSample`. The `!:` handler turns that into a failed comparison. Using `trace.previous(&reverse, newest)!` here would propagate the panic. | [main.at](src/main.at), [trace.at](src/trace.at) |
 | Compare readings through `I64@` references. The byte `verified` tracks the forward and reverse comparisons separately. `forwardOK << 1` selects the next flag bit. A mismatch clears its bit with `&= !mask`. Both bits must be set for the trace to pass. | [main.at](src/main.at) |
 | Retrace the route home. Use `~geo.Offset@` references to reverse each displacement in the original array, then visit the steps in reverse order. | [main.at](src/main.at) |
 | Iterate over the `Checkpoint` enum table. A values-only loop packs the expected trace, and a key/value loop checks each reading at its ordinal. `valueof(LastTurn)` is the expected final distance. The final key-only loop checks failures in priority order with an exhaustive `match` and uses the first failing ordinal as the exit status. | [main.at](src/main.at) |

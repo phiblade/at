@@ -134,7 +134,7 @@ unset CPPFLAGS
 meson setup build-bench --buildtype=release
 meson compile -C build-bench at
 compiler_repo=$(pwd)
-python3 tools/time-compile.py ./build-bench/at examples/point-demo/src/main.at
+python3 tools/time-compile.py ./build-bench/atc examples/point-demo/src/main.at
 ```
 
 For Warlock, start in its checkout at `1a6e8de`, keep `compiler_repo` from above, and make the native SDKs visible to pkg-config. The package paths below come from the game's lockfile.
@@ -144,7 +144,7 @@ ap install
 flecs_src=".ap-packages/$(awk '$2 ~ /\/flecs-at\.git$/ {print $1}' ap.lock)/src"
 sdl_src=".ap-packages/$(awk '$2 ~ /\/sdl3-at\.git$/ {print $1}' ap.lock)/src"
 export CPPFLAGS="$(pkg-config --cflags flecs sdl3 sdl3-ttf)"
-python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/at" src/main.at \
+python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/atc" src/main.at \
     --package app src --package flecs "$flecs_src" --package sdl "$sdl_src" \
     --dep app flecs flecs --dep app sdl sdl
 ```
@@ -168,7 +168,7 @@ For a phase breakdown, build a separate compiler with timing enabled. Each compi
 ```sh
 meson setup build-timing --buildtype=release -Dphase_timings=true
 meson compile -C build-timing at
-build-timing/at examples/point-demo/src/main.at -o build-timing/demo
+build-timing/atc examples/point-demo/src/main.at -o build-timing/demo
 ```
 
 ## Enum associated-value spelling, December 11

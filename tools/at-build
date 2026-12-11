@@ -1,7 +1,7 @@
 #!/bin/sh
 # Preserve the compiler beside this launcher when ap is installed separately.
 if [ -z "${AT:-}" ]; then
-    AT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/at
+    AT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/atc
     export AT
 fi
 exec ap build "$@"
