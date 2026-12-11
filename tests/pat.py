@@ -59,6 +59,21 @@ if value == 3:
         run(pat, "--check", *options, "main.at")
         return main.read_text()
 
+    generic = ("identity:=< T > (value:T):T=>value\n"
+               "check := (): I64 =>\n"
+               "    answer:=identity < I64 > (42)\n"
+               "    if answer<0 or answer>42: return 1\n"
+               "    answer - 42\n"
+               "check()\n")
+    assert layout(generic) == ("identity := <T>(value: T): T => value\n"
+                               "check := (): I64 =>\n"
+                               "    answer := identity<I64>(42)\n"
+                               "    if answer < 0 or answer > 42:\n        return 1\n"
+                               "    answer - 42\n"
+                               "check()\n")
+    run(at, "main.at", "-o", "game")
+    run(root / "game")
+
     # Check the normal CLI path and execute a program before and after sorting.
     (root / "zebra.at").write_text("two := 2\nforty := 40\n")
     (root / "alpha.at").write_text("sum := (a: I64, b: I64) => a + b\n")

@@ -11,6 +11,7 @@ enum { WIDTH = 100, INDENT = 4, CONTINUATION = 2 * INDENT };
 typedef struct {
     Token token;
     size_t mate;
+    bool generic_angle;
 } Part;
 
 typedef struct {
@@ -51,6 +52,7 @@ static void spaces(FILE *out, size_t n)
 static bool binary(const Part *p, size_t i)
 {
     int k = p[i].token.kind;
+    if (p[i].generic_angle) return false;
     switch (k) {
     case TOK_BIND: case TOK_ARROW: case TOK_EQ: case TOK_NE: case TOK_LE: case TOK_GE:
     case TOK_SHL: case TOK_SHR: case TOK_COMPOUND_ASSIGN:
@@ -77,7 +79,10 @@ static size_t span(const Layout *l, size_t a, size_t b, FILE *out, size_t col)
             Token prev = l->parts[i - 1].token;
             const char *gap = prev.text + prev.length;
             size_t len = (size_t)(t.text - gap);
-            if (closing(t.kind) || t.kind == ',' || t.kind == ':' || opening(prev.kind)) {
+            if ((l->parts[i].generic_angle && (t.kind == '>' || prev.kind == TOK_NAME)) ||
+                (l->parts[i - 1].generic_angle && (prev.kind == '<' || t.kind == '('))) {
+                len = 0;
+            } else if (closing(t.kind) || t.kind == ',' || t.kind == ':' || opening(prev.kind)) {
                 len = 0;
             } else if (prev.kind == ',' || prev.kind == ':' || binary(l->parts, i) ||
                        binary(l->parts, i - 1) || prev.line != t.line) {
@@ -104,7 +109,8 @@ static void newline(const Layout *l, size_t extra)
 static size_t next_item(const Layout *l, size_t a, size_t close, int separator)
 {
     for (size_t i = a; i < close; ++i) {
-        if (opening(l->parts[i].token.kind)) i = l->parts[i].mate;
+        if (opening(l->parts[i].token.kind) ||
+            (l->parts[i].generic_angle && l->parts[i].token.kind == '<')) i = l->parts[i].mate;
         else if (l->parts[i].token.kind == separator) return i + 1;
     }
     return close;
@@ -522,6 +528,39 @@ static Token next_import_candidate(Lexer *scan)
     return t;
 }
 
+/* Match single-line generic lists before layout inserts comparison spacing.
+   Generic suffixes are recognized in the same positions as in compile.c. */
+static void mark_generic_angles(Layout *l)
+{
+    Part *p = l->parts;
+    for (size_t i = 1; i + 1 < l->count; ++i) {
+        if (p[i].token.kind != '<') continue;
+        int before = p[i - 1].token.kind;
+        if (before != TOK_BIND && before != TOK_NAME) continue;
+        size_t j = i + 1;
+        for (; j < l->count && p[j].token.line == p[i].token.line &&
+               p[j].token.kind != '<' && p[j].token.kind != '>'; ++j) {}
+        if (j == l->count || p[j].token.kind != '>') continue;
+        int after = j + 1 == l->count ? TOK_END : p[j + 1].token.kind;
+        if (before == TOK_BIND && after != '(') continue;
+        if (before == TOK_NAME) {
+            switch (after) {
+            case '(': case ')': case ']': case '}': case ',': case ';': case '=': case TOK_BIND:
+            case '+': case '-': case '*': case '/': case '%': case '&': case '|': case '^':
+            case '?': case '!': case TOK_EQ: case TOK_NE: case TOK_LE: case TOK_GE:
+            case '<': case '>': case TOK_IF: case TOK_UNLESS: case TOK_ELSE:
+            case TOK_END:
+                break;
+            default:
+                continue;
+            }
+        }
+        p[i].generic_angle = p[j].generic_angle = true;
+        p[i].mate = j;
+        i = j;
+    }
+}
+
 static bool format_layout(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     const char *first_eol = strpbrk(source, "\r\n");
@@ -564,6 +603,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                     }
                 }
                 if (group >= 0 && last_group >= 0 && group != last_group) fputs(eol, out);
+                mark_generic_angles(&l);
                 statement(&l, t.text, keep, table);
                 if (t.kind == TOK_NEWLINE || l.start != t.text) fputs(eol, out);
                 last_group = group;
@@ -606,7 +646,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
         if (l.count && t.kind == ':' && (l.parts[l.count - 1].token.kind == '?' ||
                                          l.parts[l.count - 1].token.kind == '!')) keep = true;
         if (!l.count) l.indent = (size_t)(t.text - l.start);
-        l.parts[l.count] = (Part){t, parent};
+        l.parts[l.count] = (Part){.token = t, .mate = parent};
         if (opening(t.kind)) parent = l.count;
         if (closing(t.kind)) {
             if (parent == SIZE_MAX || !paired(l.parts[parent].token.kind, t.kind)) {

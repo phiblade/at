@@ -235,7 +235,41 @@ An alias can also give a named function or module binding another name. For exam
 
 `sizeof(T)` and `sizeof(value)` return an `I64` byte count using the target C layout. An expression operand is type-checked and never evaluated. For `grid: I64[2][3]`, `sizeof(grid)` is 48 and `sizeof(grid[0])` is 24. For a pointer `p`, `sizeof(p)` gives the pointer size and `sizeof(@p)` gives the pointee size, even when `p` is null. The At constant evaluator can use target-independent sizes such as `sizeof(I64[3])` in array bounds. Sizes that depend on the target ABI, including structure padding, are resolved by the C backend.
 
-## Pass a type
+## Generic functions
+
+Write a type parameter between the function name and its value parameters. The
+type is in scope throughout the signature and body. The compiler emits an
+ordinary C function for each concrete specialization; generic type arguments
+are erased before runtime.
+
+```text
+identity := <T>(value: T): T => value
+bytes := <T>() => sizeof(T)
+
+number := identity(42)        # infer T as I64 from the value parameter
+pairBytes := bytes<Pair>()    # specify T when no value parameter reveals it
+```
+
+Inference currently uses a value parameter whose complete annotation is `T`.
+The actual argument types must agree when the same type parameter appears more
+than once. Pointer-wrapped or otherwise nested type parameters, and parameters
+whose types do not determine every generic type, need explicit type arguments.
+Explicit arguments can also make a call's intended specialization visible:
+`identity<I64>(42)`.
+
+A generic function can be specialized as a value when assigning it to a
+concrete callable type:
+
+```text
+alias Transform = (I64): I64
+increment := <T>(value: T): T => value
+asTransform: Transform := increment<I64>
+```
+
+An unspecialized generic function is not a function pointer. Generic aliases
+are not part of this feature.
+
+## Pass a type as an argument
 
 A named At function can take a type as a positional argument. Declare the parameter as `Type`. The caller can supply a built-in, a user-defined type, a type alias, or another `Type` parameter. A compound type such as `I64[3]` also works for layout queries. Give it a named alias when using `nameof(T)`.
 
@@ -246,9 +280,9 @@ struct Velocity: x: Float; y: Float
 velocity := component(Velocity)
 ```
 
-At checks the specialized body with the caller’s concrete type. The generated C function takes only its ordinary value arguments. Repeated calls with the same types and declared names reuse a specialization. Distinct type aliases can have identical layouts and different `nameof` results.
+At checks the specialized body with the caller’s concrete type. The `Type` argument has no runtime storage or C ABI. Repeated calls with the same types and declared names reuse a specialization. Distinct type aliases can have identical layouts and different `nameof` results.
 
-Use direct calls for these functions. `Type` parameters have no runtime storage or C ABI. Ordinary parameter types and explicit return types are fixed in the declaration.
+Use direct calls for these functions. Unlike generic functions, the `Type` value is passed explicitly in the ordinary argument list, even though it disappears from the generated C signature.
 
 An inferred return type can still depend on the type argument. For example,
 `heap := (T: Type) => ~T@(native.malloc(CSize(sizeof(T))))` specializes to a
