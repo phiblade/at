@@ -165,3 +165,14 @@ meson setup build-timing --buildtype=release -Dphase_timings=true
 meson compile -C build-timing at
 build-timing/at examples/point-demo/src/main.at -o build-timing/demo
 ```
+
+## Enum associated-value spelling, December 11
+
+Release At on arm64 macOS with Apple Clang 21. Before and after used the same workload revisions and C flags. Point Demo changed only the associated-value spelling in the after input. Warlock and its pinned bindings use the alias spelling and root.at convention required by both compilers; they do not use the replaced enum syntax. Warlock used Box2D 3.1.1 headers. Times are medians in milliseconds, with warm-run ranges; no linking.
+
+| Revision | Workload | Generated C lines | At → C | C → debug object | C → release object |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `cd405ab` | Point Demo from `cd405ab` | 2,360 | 11.60 (11.17–12.95) | 65.11 (58.83–78.80) | 90.54 (84.98–111.09) |
+| `72ca81a` | Point Demo from `cd405ab` | 2,360 | 11.86 (10.45–12.41) | 62.48 (59.79–63.65) | 89.47 (87.85–90.67) |
+| `cd405ab` | Warlock `240c173` with locked bindings | 44,362 | 70.57 (67.11–159.28) | 552.09 (510.13–621.96) | 2051.02 (1945.02–2778.97) |
+| `72ca81a` | Warlock `240c173` with locked bindings | 44,362 | 68.11 (65.05–70.30) | 518.94 (511.33–542.06) | 1956.11 (1941.68–1969.14) |
