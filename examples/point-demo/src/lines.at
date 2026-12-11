@@ -1,5 +1,3 @@
-import @stdio
-
 enum ReadStatus:
 	LineReady
 	EndOfFile
@@ -12,9 +10,9 @@ struct Line:
 
 # Start with an empty Line. Reuse it across reads and free its data when done.
 # The length excludes the newline. Embedded NUL bytes belong to the line.
-readLine := (file: ~stdio.FILE@, line: ~Line@): ReadStatus =>
+readLine := (file: ~$stdio.FILE@, line: ~Line@): ReadStatus =>
 	@line.length = 0
-	byte: ~CInt := stdio.fgetc(file)
+	byte: ~CInt := $stdio.fgetc(file)
 	while byte >= 0 and byte != b"\n":
 		if @line.length == @line.capacity:
 			next: U64 := 64 if @line.capacity == 0 else U64(@line.capacity) * 2
@@ -25,7 +23,7 @@ readLine := (file: ~stdio.FILE@, line: ~Line@): ReadStatus =>
 			@line.capacity = I64(next)
 		@line.data[@line.length] = U8(byte)
 		@line.length += 1
-		byte = stdio.fgetc(file)
-	if stdio.ferror(file) != 0:
+		byte = $stdio.fgetc(file)
+	if $stdio.ferror(file) != 0:
 		return ReadFailed
 	LineReady if byte >= 0 or @line.length > 0 else EndOfFile

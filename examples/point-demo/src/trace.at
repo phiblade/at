@@ -1,10 +1,3 @@
-import @stdio
-import @stdlib
-import @string
-import @text
-
-import lines
-
 enum EncodeError:
 	InvalidInput
 	InvalidReading
@@ -75,15 +68,15 @@ replay := (code: I64, count: U32): ~OwnedSamples@ =>
 	bytes := I64(count) * sizeof(I64)
 	if count == 0 or I64(CSize(bytes)) != bytes:
 		return 0
-	data := ~I64@(stdlib.malloc(CSize(bytes)))
+	data := ~I64@($stdlib.malloc(CSize(bytes)))
 	if data == 0: 0
 	else:
 		written := decodeNewestFirst(code, data, count)
-		view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
-		if view == 0: stdlib.free(data)
+		view := ~OwnedSamples@($stdlib.malloc(CSize(sizeof(OwnedSamples))))
+		if view == 0: $stdlib.free(data)
 		else:
 			value: OwnedSamples := {data, U32(written)}
-			string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
+			$string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
 		view
 
 takeNewest := (code: ~I64@): I64 =>
@@ -99,21 +92,21 @@ checkDigit := (code: I64): I64 =>
 
 # Preserve the first failing trace for inspection.
 saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
-	if file := stdio.fopen(path, "wbx"):
-		written := stdio.fwrite(data, 1, count, file)
-		closed := stdio.fclose(file)
+	if file := $stdio.fopen(path, "wbx"):
+		written := $stdio.fwrite(data, 1, count, file)
+		closed := $stdio.fclose(file)
 		return written == count and closed == 0
 	false
 
 # When exclusive creation fails, show the first trace if it can be read.
 showSavedReadings := (path: CChar@): Bool =>
-	file := stdio.fopen(path, "rb")
+	file := $stdio.fopen(path, "rb")
 	if file == 0: false
 	else:
 		line: ~lines.Line := {}
-		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
+		ok: ~Bool := lines.readLine(file, &line) == LineReady and $text.write("first saved route: ")
 		for i from 0 to line.length:
-			if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
-		stdlib.free(line.data)
-		closed := stdio.fclose(file)
-		ok and closed == 0 and stdio.fputc(b"\n", stdio.stdout) >= 0
+			if ok: ok = $stdio.fputc(line.data[i], $stdio.stdout) >= 0
+		$stdlib.free(line.data)
+		closed := $stdio.fclose(file)
+		ok and closed == 0 and $stdio.fputc(b"\n", $stdio.stdout) >= 0
