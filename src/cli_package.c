@@ -65,7 +65,7 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
     }
     for (size_t i = 0; i < args->edge_count; ++i) {
         PackageEdge e = args->edges[i];
-        AtPackage *owner = find_package(args, e.owner), *target = e.directory ? owner : find_package(args, e.target);
+        AtPackage *owner = find_package(args, e.owner), *target = find_package(args, e.target);
         if (!owner || !target) {
             fprintf(stderr, "at: unknown package ID '%s'\n", owner ? e.target : e.owner);
             return false;
@@ -86,8 +86,8 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
         owner->dependencies = items;
         char *directory = NULL;
         if (e.directory) {
-            char *root = realpath(owner->source_dir, NULL);
-            directory = realpath(e.target, NULL);
+            char *root = realpath(target->source_dir, NULL);
+            directory = realpath(e.directory, NULL);
             size_t n = root ? strlen(root) : 0;
             struct stat info;
             bool valid = root && directory && !strncmp(root, directory, n) &&

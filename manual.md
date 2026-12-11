@@ -97,6 +97,9 @@ identity and dependencies. `$systems.member` selects the directory's optional
 `operations/root.at`. An explicit directory alias may cross sibling directories;
 unconfigured local references and self-aliases still cannot look upward. These
 directory aliases are available only through `$`, not legacy `import @name`.
+`--dep-dir app short lib lib/src/nested` selects a directory from the declared
+`lib` package instead. `$short.member` and a qualified reference into that
+directory through `lib` share the same source and dependency scope.
 
 ## Build a local package
 
