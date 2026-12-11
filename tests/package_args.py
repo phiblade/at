@@ -10,8 +10,8 @@ with TemporaryDirectory() as tmp:
         (root / name).mkdir()
     (root / "ap.yml").write_text("[deliberately invalid YAML")
     (root / "game/main.at").write_text("import @dependency\n0 if dependency.answer() == 42 else 1\n")
-    (root / "outer/index.at").write_text("import @inner\nanswer := () => inner.value()\n")
-    (root / "shared lib/index.at").write_text("value := () => 42\n")
+    (root / "outer/root.at").write_text("import @inner\nanswer := () => inner.value()\n")
+    (root / "shared lib/root.at").write_text("value := () => 42\n")
     graph = ["--package", "app", "game", "--dep", "app", "dependency", "outer",
              "--package", "outer", "outer", "--dep", "outer", "inner", "lib",
              "--package", "lib", "shared lib"]
@@ -37,9 +37,9 @@ with TemporaryDirectory() as tmp:
     nested = root / "game/nested/round.at"
     nested.write_text("import scores: baseline\nimport .scores: bonus\n"
                       "import @scores: score\nresult := () => baseline + bonus + score()\n")
-    (root / "game/index.at").write_text("import nested.round: result\n")
+    (root / "game/root.at").write_text("import nested.round: result\n")
     (root / "game/main.at").write_text("import @game: result\n0 if result() == 42 else 1\n")
-    (root / "outer/index.at").write_text("import @stats.values: score\n")
+    (root / "outer/root.at").write_text("import @stats.values: score\n")
     (root / "outer/values.at").write_text("score := () => 39\n")
     subprocess.run([at, "game/main.at", *graph], cwd=root, check=True)
     subprocess.run([root / "main"], cwd=root, check=True)
@@ -72,14 +72,14 @@ with TemporaryDirectory() as tmp:
         nested.write_text(f"import {bad}\nresult := () => 42\n")
         result = subprocess.run([at, "game/main.at", *graph], cwd=root, text=True, capture_output=True)
         assert result.returncode == 1 and diagnostic in result.stderr, result
-    # A configured but unused dependency neither loads its index nor binds
+    # A configured but unused dependency neither loads its package root nor binds
     # its name. The local file is accessible with that name.
-    (root / "outer/index.at").write_text("invalid module!\n")
+    (root / "outer/root.at").write_text("invalid module!\n")
     (root / "game/main.at").write_text("import scores\n0 if scores.baseline == 1 else 1\n")
     subprocess.run([at, "game/main.at", *graph], cwd=root, check=True)
     subprocess.run([root / "main"], cwd=root, check=True)
     # Excluding the default aliases frees @stdio for a declared dependency.
-    (root / "outer/index.at").write_text("answer := 42\n")
+    (root / "outer/root.at").write_text("answer := 42\n")
     (root / "game/stdio.at").write_text("answer := 7\n")
     (root / "game/main.at").write_text("import @stdio\nimport stdio as local\n"
                                        "0 if stdio.answer == 42 and local.answer == 7 else 1\n")

@@ -111,7 +111,7 @@ with TemporaryDirectory() as tmp:
     run(stdin=b'\xff', stdout=b'\xff!')
 
     (root / 'streams').mkdir()
-    (root / 'streams/index.at').write_text('import @cstdio: stdin as input\n')
+    (root / 'streams/root.at').write_text('import @cstdio: stdin as input\n')
     build(r"""
         import @cstdio as io
         import streams: input as source
@@ -435,7 +435,7 @@ with TemporaryDirectory() as tmp:
 
     # An indirect import must link libm even for a runtime-selected call.
     (root / 'geometry').mkdir()
-    (root / 'geometry/index.at').write_text('import @cmath: hypotf, modf\n'
+    (root / 'geometry/root.at').write_text('import @cmath: hypotf, modf\n'
                                             'length := (x: CFloat, y: CFloat) => hypotf(x, y)\n')
     build("""
         import geometry

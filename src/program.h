@@ -481,7 +481,7 @@ struct SourceFile {
     size_t id;
     CHeader c_header;
     Token native_header;
-    bool barrel;
+    bool package_root;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;

@@ -94,11 +94,11 @@ typedef struct ModuleVisit {
     struct ModuleVisit *parent;
 } ModuleVisit;
 
-typedef struct PackageIndex {
+typedef struct PackageRoot {
     const AtPackage *package;
     SourceFile *file; /* NULL for a package that only exposes submodules. */
-    struct PackageIndex *next;
-} PackageIndex;
+    struct PackageRoot *next;
+} PackageRoot;
 
 typedef struct PointerOrigin {
     Expr *expr;
@@ -138,7 +138,7 @@ typedef union {
     Scope scope;
     Inference inference;
     ModuleVisit module_visit;
-    PackageIndex package_index;
+    PackageRoot package_root;
     PendingInput input;
     TypeNameLiteral type_name_literal;
     GenericBody generic;
@@ -163,7 +163,7 @@ typedef struct {
     Compilation *unit;
     const char *const *import_dirs;
     bool exclude_c_runtime;
-    PackageIndex *package_indexes;
+    PackageRoot *package_roots;
     SourceFile *file;
     Lexer lexer;
     Token token;
@@ -963,10 +963,10 @@ static bool file_name_taken(SourceFile *file, Token name)
            find_function(file, name) || find_import(file, name) || find_global(file, name);
 }
 
-/* Ordinary imports are file-local. An index file also publishes its imports. */
+/* Ordinary imports are file-local. A package root also publishes its imports. */
 static Import *visible_import(SourceFile *file, Token name, bool qualified)
 {
-    Import *import = !qualified || file->barrel ? find_import(file, name) : NULL;
+    Import *import = !qualified || file->package_root ? find_import(file, name) : NULL;
     if (import) import->used = true;
     return import;
 }
@@ -1921,7 +1921,7 @@ static bool load_from_root(Parser *p, Import *import, Token first, NamePart *pat
         if (file && token_is(last, "main"))
             fail(p, last, "cannot import the entry file main.at");
         if (missing)
-            file = load_source(program, import_path(p, root, dir, first, last, "/index.at"), &missing, package, source_root);
+            file = load_source(program, import_path(p, root, dir, first, last, "/root.at"), &missing, package, source_root);
         if (missing) continue;
         if (!file) fail(p, first, "could not load imported file or directory module");
         if (file == program->files) fail(p, first, "cannot import the entry file main.at");
@@ -1931,19 +1931,19 @@ static bool load_from_root(Parser *p, Import *import, Token first, NamePart *pat
     return false;
 }
 
-static SourceFile *package_index(Parser *p, const AtPackage *package, Token where)
+static SourceFile *package_root(Parser *p, const AtPackage *package, Token where)
 {
-    for (PackageIndex *i = p->package_indexes; i; i = i->next)
+    for (PackageRoot *i = p->package_roots; i; i = i->next)
         if (i->package == package) return i->file;
-    Token index = {.text = "index", .length = 5};
-    char *path = import_path(p, package->source_dir, strlen(package->source_dir), index, index, ".at");
+    Token root = {.text = "root", .length = 4};
+    char *path = import_path(p, package->source_dir, strlen(package->source_dir), root, root, ".at");
     bool missing;
     SourceFile *file = load_source(&p->unit->program, path, &missing, package, package->source_dir);
-    if (!file && !missing) fail(p, where, "could not load dependency index");
+    if (!file && !missing) fail(p, where, "could not load dependency root");
     if (file == p->unit->program.files) fail(p, where, "cannot import the entry file main.at");
-    PackageIndex *i = &allocate(p)->package_index;
-    *i = (PackageIndex){package, file, p->package_indexes};
-    p->package_indexes = i;
+    PackageRoot *i = &allocate(p)->package_root;
+    *i = (PackageRoot){package, file, p->package_roots};
+    p->package_roots = i;
     return file;
 }
 
@@ -1959,9 +1959,9 @@ static void load_package_import(Parser *p, Import *import, Token first, NamePart
     } else {
         path = NULL;
     }
-    SourceFile *index = package_index(p, target, first);
-    if (!index) fail(p, first, "package has no matching module or index.at");
-    select_module(import, index, path, NULL);
+    SourceFile *root_file = package_root(p, target, first);
+    if (!root_file) fail(p, first, "package has no matching module or root.at");
+    select_module(import, root_file, path, NULL);
 }
 
 static size_t directory_length(const char *path)
@@ -6242,7 +6242,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !file->barrel)
+            if (!i->used && !file->package_root)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);

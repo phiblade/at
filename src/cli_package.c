@@ -15,9 +15,9 @@ static AtPackage *find_package(PackageArgs *args, const char *id)
 
 static bool available_name(const char *root, const char *name)
 {
-    char *path = malloc(strlen(root) + strlen(name) + sizeof "//index.at");
+    char *path = malloc(strlen(root) + strlen(name) + sizeof "//root.at");
     if (!path) { perror("at"); return false; }
-    const char *suffixes[] = {".at", "/index.at"};
+    const char *suffixes[] = {".at", "/root.at"};
     for (size_t i = 0; i < 2; ++i) {
         sprintf(path, "%s/%s%s", root, name, suffixes[i]);
         struct stat info;

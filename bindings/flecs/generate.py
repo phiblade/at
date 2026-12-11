@@ -162,7 +162,7 @@ if __name__ == '__main__':
     if os.getenv('LIBCLANG_FILE'):
         c.Config.set_library_file(os.environ['LIBCLANG_FILE'])
     content = generate(args.checkout.resolve() / 'include/flecs.h', args.clang_arg)
-    output = Path(__file__).parent / 'src/index.at'
+    output = Path(__file__).parent / 'src/root.at'
     if args.check:
         if output.read_text() != content:
             sys.exit('generated Flecs declarations have changed')

@@ -159,7 +159,7 @@ def modules(at, root, rng, size):
     dep = root / "external"
     app.mkdir(exist_ok=True)
     dep.mkdir(exist_ok=True)
-    (dep / "index.at").write_text("value := 7\n")
+    (dep / "root.at").write_text("value := 7\n")
     (app / "scores.at").write_text("value := 19\n")
     graph = ["--package", "app", str(app), "--as", "game", "--dep", "app", "scores", "dep",
              "--package", "dep", str(dep)]

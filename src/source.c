@@ -53,7 +53,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     CHeader header = binding_header(path, base);
-    bool barrel = strcmp(base, "index.at") == 0;
+    bool package_root = strcmp(base, "root.at") == 0;
     if (missing) *missing = false;
     FILE *input = fopen(path, "rb");
     if (!input) {
@@ -75,7 +75,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
         if (same_input(seen, &info) && (seen == program->files ||
             (seen->package == package && strcmp(seen->source_root, source_root) == 0 &&
              seen->directory_device == directory.st_dev && seen->directory_inode == directory.st_ino &&
-             seen->c_header == header && seen->barrel == barrel))) {
+             seen->c_header == header && seen->package_root == package_root))) {
             file = seen;
             goto done;
         }
@@ -107,7 +107,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
     file->text = text;
     file->c_header = header;
     if (header) program->c_headers[header] = true;
-    file->barrel = barrel;
+    file->package_root = package_root;
     file->device = info.st_dev;
     file->inode = info.st_ino;
     file->directory_device = directory.st_dev;

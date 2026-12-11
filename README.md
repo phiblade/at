@@ -142,10 +142,10 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### A predictable place for imports
 
-> **Open `main.at` to find the entry point and `index.at` to see what a directory exports.** The point demo’s geometry module gathers names from its files in one place. A caller can use the module name, give it a short alias, or import a single function directly.
+> **Open `main.at` to find the entry point and `root.at` to see what a directory exports.** The point demo’s geometry module gathers names from its files in one place. A caller can use the module name, give it a short alias, or import a single function directly.
 >
 > ```julia
-> # geometry/index.at
+> # geometry/root.at
 > import .point: Point
 > import .distance: measure
 >
@@ -237,7 +237,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > import trace
 > ```
 
-> **Module exports.** A directory’s `index.at` lists the names it exposes. These two lines let callers find points and distance functions together under `geometry`. [geometry/index.at](examples/point-demo/src/geometry/index.at#L1-L2)
+> **Module exports.** A directory’s `root.at` lists the names it exposes. These two lines let callers find points and distance functions together under `geometry`. [geometry/root.at](examples/point-demo/src/geometry/root.at#L1-L2)
 >
 > ```julia
 > import .distance: distanceSquared, measure, Metric, milesPerBlock, squaredLength

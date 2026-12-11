@@ -140,8 +140,8 @@ with TemporaryDirectory() as temp:
 
     tools = src / "tools"
     tools.mkdir()
-    index = tools / "index.at"
-    index.write_text("import .shape as shapes\nimport .shape: Point as P\nimport .ops: answer as solve\n")
+    root_file = tools / "root.at"
+    root_file.write_text("import .shape as shapes\nimport .shape: Point as P\nimport .ops: answer as solve\n")
     (tools / "shape.at").write_text("struct Point: x: I64\nalias Byte = U8\n")
     (tools / "ops.at").write_text("import .shape: Point\nanswer := (p: Point) => helper(p.x)\n"
                                   "helper := (x: I64) => x + 1\n")
@@ -152,7 +152,7 @@ with TemporaryDirectory() as temp:
                      "42 if inspect(p) == 40 and f(p) == 41 and answer(t.P{41}) == 42 and Byte(257) == 1\n")
     assert "unused import" not in build("--emit-c")
     assert subprocess.run([native]).returncode == 42
-    assert '"src/tools/index.at"' in saved.read_text()
+    assert '"src/tools/root.at"' in saved.read_text()
 
     entry.write_text("import tools.ops: helper as increment\nincrement(41)\n")
     build()
@@ -171,18 +171,18 @@ with TemporaryDirectory() as temp:
 
     # A real source file keeps its meaning beside a same-named directory module.
     (src / "tools.at").write_text("solve := () => 41\n")
-    entry.write_text("import tools\nimport tools.index: solve as real\nimport tools.shape: Point\n"
+    entry.write_text("import tools\nimport tools.root: solve as real\nimport tools.shape: Point\n"
                      "real(Point{tools.solve()})\n")
     build()
     assert subprocess.run([native]).returncode == 42
     (src / "tools.at").unlink()
     entry.write_text("import tools\n42\n")
-    index.write_text("import .index: y as x, x as y\n")
+    root_file.write_text("import .root: y as x, x as y\n")
     build(error="cyclic import alias")
-    index.write_text("import .shape: absent as oops\n")
-    build(error="src/tools/index.at:1:16: error: unknown name in import")
-    index.write_text("import .ops: answer as solve\n")
-    build("-o", "src/tools/index.at", error="output would overwrite input")
+    root_file.write_text("import .shape: absent as oops\n")
+    build(error="src/tools/root.at:1:16: error: unknown name in import")
+    root_file.write_text("import .ops: answer as solve\n")
+    build("-o", "src/tools/root.at", error="output would overwrite input")
 
     # Selecting a bundled declaration still uses the C header of its defining file.
     entry.write_text("import @cstdlib: abs as absolute\nabsolute(-42)\n")
@@ -204,7 +204,7 @@ with TemporaryDirectory() as temp:
 
     # The short and prefixed names share declarations, even across a re-export.
     (src / "streams").mkdir()
-    (src / "streams/index.at").write_text("import @cstdio: FILE as Stream\nimport @stdio: tmpfile as openFile\n")
+    (src / "streams/root.at").write_text("import @cstdio: FILE as Stream\nimport @stdio: tmpfile as openFile\n")
     (src / "stdio").mkdir()
     (src / "stdio/fclose.at").write_text("decoy := () => 1\n")
     entry.write_text("import @stdio: fclose\nimport streams\nimport @stdlib\nimport @string\nimport @ctype\nimport @errno\nimport @math as m\n"
@@ -228,7 +228,7 @@ with TemporaryDirectory() as temp:
     second = root / "second"
     for directory in (first, second):
         (directory / "kit").mkdir(parents=True)
-    (first / "kit" / "index.at").write_text("import .helper: answer\n")
+    (first / "kit" / "root.at").write_text("import .helper: answer\n")
     (first / "kit" / "helper.at").write_text("answer := () => 42\n")
     (second / "kit" / "answer.at").write_text("answer := () => 99\n")
     entry.write_text("import kit: answer as get\nget()\n")
@@ -253,7 +253,7 @@ with TemporaryDirectory() as temp:
     (pkg / "left.at").write_text("import .shared\nseed := () => 40\n"
                                  "register := (): Void => shared.entry = seed() + 2\n")
     (pkg / "right.at").write_text("import .shared\nlookup := () => shared.entry\n")
-    (pkg / "index.at").write_text("import .left: register, seed\nbase := seed()\n")
+    (pkg / "root.at").write_text("import .left: register, seed\nbase := seed()\n")
     for imports in (["startup", "startup.right"], ["startup.right", "startup"]):
         entry.write_text("".join(f"import {mod}\n" for mod in imports) +
                          "first := right.lookup()\nstartup.register()\n"
