@@ -241,3 +241,14 @@ Release At builds on arm64 macOS with Apple Clang, eleven measured runs per stag
 | Ordinary allocation | Point Demo | 2,433 | 12.01 | 61.25 | 89.75 |
 | Baseline | Warlock | 44,513 | 73.74 | 517.37 | 1965.61 |
 | Ordinary allocation | Warlock | 44,513 | 72.15 | 519.59 | 1977.39 |
+
+## Generic functions
+
+Paired release compiler builds on arm64 macOS with Apple Clang. Eleven measured runs per configuration, alternating order after one warm-up; native object timings exclude linking. Both compilers used the same Point Demo and Warlock sources (Warlock `7b51a1c`, Flecs `7ac051a`, unchanged SDL3 and Box2D pins).
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `5f15f53` | Point Demo | 2,429 | 12.22 | 61.17 | 88.57 |
+| Generic functions | Point Demo | 2,429 | 11.92 | 62.51 | 87.97 |
+| `5f15f53` | Warlock | 44,554 | 80.62 | 564.61 | 2037.70 |
+| Generic functions | Warlock | 44,554 | 80.59 | 569.40 | 2047.12 |

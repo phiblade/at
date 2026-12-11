@@ -212,6 +212,7 @@ typedef struct Expr {
     bool truth_test, i64_operands;
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
+    Member *generic_arguments; /* Explicit type arguments on a function call or reference. */
     struct Expr *next_argument;
     union {
         int64_t value;
@@ -428,6 +429,7 @@ struct Function {
     Token name; /* The opening parenthesis for an anonymous function. */
     SourceFile *file;
     Member *parameters;
+    Member *generic_parameters; /* Type parameters introduced by <T, ...>. */
     struct GenericBody *generic;
     Member *type_arguments;
     Function *next_instance;

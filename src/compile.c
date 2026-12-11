@@ -204,6 +204,12 @@ typedef struct {
     jmp_buf failed;
 } Parser;
 
+static Function *instantiate(Parser *p, Expr *call, Function *definition, GenericBody *body,
+                             Member *types, bool callbacks);
+static Function *generic_function_reference(Parser *p, const Scope *scope, Expr *expr, Function *f);
+static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Expr *call,
+                                              Function *definition);
+
 static _Noreturn void fail(Parser *p, Token where, const char *message)
 {
     source_error(p->file->path, where, message);
@@ -456,9 +462,55 @@ static Expr *parse_context_expression(Parser *p, unsigned depth, bool header)
 }
 
 static TypeRef parse_single_type(Parser *p, bool *binding_writable);
+static TypeRef parse_storage_type(Parser *p, bool *binding_writable);
 static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
 static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsigned depth);
+
+/* The first generic syntax only nests ordinary types, not generic types, so a
+   single angle pair is enough to distinguish it from a comparison. */
+static bool skip_generic_angles(Lexer *peek)
+{
+    for (size_t i = 0; i < MAX_DEPTH; ++i) {
+        Token t = next_token(peek);
+        if (t.kind == TOK_END || t.kind == TOK_NEWLINE || t.kind == '<') return false;
+        if (t.kind == '>') return true;
+    }
+    return false;
+}
+
+static bool generic_reference_follows(Token t)
+{
+    switch (t.kind) {
+    case '(': case ')': case ']': case '}': case ',': case ';': case '=': case TOK_BIND:
+    case '+': case '-': case '*': case '/': case '%': case '&': case '|': case '^':
+    case '?': case '!': case TOK_EQ: case TOK_NE: case TOK_LE: case TOK_GE:
+    case '<': case '>': case TOK_IF: case TOK_UNLESS: case TOK_ELSE:
+    case TOK_NEWLINE: case TOK_END:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool generic_suffix(Lexer peek)
+{
+    if (!skip_generic_angles(&peek)) return false;
+    return generic_reference_follows(next_token(&peek));
+}
+
+static Member *parse_generic_arguments(Parser *p)
+{
+    Member *arguments = NULL, **tail = &arguments;
+    newlines(p);
+    if (accept(p, '>')) fail(p, p->token, "generic specialization needs at least one type argument");
+    do {
+        Member *argument = *tail = &allocate(p)->member;
+        argument->type = parse_storage_type(p, NULL);
+        tail = &argument->next;
+    } while (more_items(p, '>'));
+    return arguments;
+}
 
 static Expr *conditional(Parser *p, Token header)
 {
@@ -808,9 +860,17 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
     if (minimum > PREC_POSTFIX)
         return base;
     while (p->token.kind == '.' || p->token.kind == '@' ||
-           p->token.kind == '[' || p->token.kind == '(') {
+           p->token.kind == '[' || p->token.kind == '(' ||
+           (p->token.kind == '<' && (base->kind == NAME_REF || base->kind == FIELD) &&
+            generic_suffix(p->lexer))) {
         Token op = take(p);
         Expr *access;
+        if (op.kind == '<') {
+            if (base->generic_arguments)
+                fail(p, op, "function specialization already has type arguments");
+            base->generic_arguments = parse_generic_arguments(p);
+            continue;
+        }
         if (op.kind == '@') {
             if (p->token.kind == '.')
                 fail(p, op, "use prefix dereference before field access, as in '@p.field' or '@(expr).field'");
@@ -1911,6 +1971,8 @@ static void parse_parameters(Parser *p, Function *f)
             if (!type->qualifiers && (token_is(type->name, "Type") || token_is(type->name, "Structure")) && !type->pointers && !type->next) {
                 if (f->name.kind != TOK_NAME)
                     fail(p, param, "Type and Structure parameters require a named function");
+                if (f->generic_parameters)
+                    fail(p, param, "generic type parameters cannot be mixed with Type or Structure parameters");
                 if (token_is(type->name, "Type") && (*tail)->writable)
                     fail(p, param, "Type requires a read-only parameter of a named function");
                 if (!f->generic) f->generic = &allocate(p)->generic;
@@ -1922,6 +1984,24 @@ static void parse_parameters(Parser *p, Function *f)
             tail = &(*tail)->next;
         } while (more_items(p, ')'));
     }
+}
+
+static Member *parse_generic_parameters(Parser *p)
+{
+    expect(p, '<', "expected '<' before generic parameters");
+    Member *parameters = NULL, **tail = &parameters;
+    newlines(p);
+    if (accept(p, '>')) fail(p, p->token, "generic function needs at least one type parameter");
+    do {
+        Token name = expect(p, TOK_NAME, "expected a generic type parameter name");
+        if (builtin_type(name)) fail(p, name, "generic type parameter cannot shadow a built-in type");
+        if (find_member(parameters, name)) fail(p, name, "duplicate generic type parameter");
+        Member *parameter = *tail = &allocate(p)->member;
+        parameter->name = name;
+        parameter->compile_time = true;
+        tail = &parameter->next;
+    } while (more_items(p, '>'));
+    return parameters;
 }
 
 static FailureSpec *parse_throws(Parser *p)
@@ -2000,14 +2080,21 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     Function *f = &allocate(p)->function;
     f->name = name;
     f->file = p->file;
+    Member *outer_types = p->parsing_types;
+    if (p->token.kind == '<') {
+        f->generic_parameters = parse_generic_parameters(p);
+        f->generic = &allocate(p)->generic;
+        p->parsing_types = f->generic_parameters;
+    }
     take(p); /* ( */
     callable_signature(p, f);
     if (f->result.name.text && ends_declaration(p->token)) {
-        if (f->generic) fail(p, name, "a function with Type parameters requires an At body");
+        if (f->generic) fail(p, name, "a generic function requires an At body");
         if (f->errors && !has_header(p->file))
             fail(p, name, "a native function declaring throws requires a checked C header");
         if (token_is(name, "main"))
             fail(p, name, "external symbol 'main' is the executable entry point");
+        p->parsing_types = outer_types;
         return f;
     }
     expect(p, TOK_ARROW, "expected '=>' before function body");
@@ -2015,6 +2102,7 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     TypeNameLiteral *outer_names = p->type_names;
     save_callable_source(p, f, top_indent);
     parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", &f->result, false);
+    p->parsing_types = outer_types;
     if (f->generic) {
         p->lambdas = outer_lambdas;
         p->type_names = outer_names;
@@ -2509,6 +2597,10 @@ static bool starts_named_function(Token name, Lexer peek)
 {
     if (name.kind != TOK_NAME || next_token(&peek).kind != TOK_BIND) return false;
     Token opening = next_token(&peek);
+    if (opening.kind == '<') {
+        if (!skip_generic_angles(&peek)) return false;
+        opening = next_token(&peek);
+    }
     return opening.kind == '(' && starts_lambda(opening, peek);
 }
 
@@ -2898,6 +2990,10 @@ static void capture_name(Parser *p, const Scope *scope, Expr *expr)
 static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
 {
     Binding binding = find_binding(scope, expr->token);
+    if (expr->generic_arguments && expr->type_argument)
+        fail(p, expr->token, "type arguments require a named generic function");
+    if (expr->generic_arguments && (binding.local || binding.parameter))
+        fail(p, expr->token, "type arguments require a named generic function");
     if (binding.owner && binding.owner->function != scope->function &&
         !(binding.local && (binding.local->module_storage || binding.local->type_value))) {
         capture_name(p, scope, expr);
@@ -2917,14 +3013,19 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         follow_value_alias(&file, &name);
         Statement *global = find_global(file, name);
         if (global) {
+            if (expr->generic_arguments)
+                fail(p, expr->token, "type arguments require a named generic function");
             bind_storage(expr, global);
             return;
         }
         Function *f = find_function(file, name);
         if (f) {
+            f = generic_function_reference(p, scope, expr, f);
             function_reference(p, expr, f);
             return;
         }
+        if (expr->generic_arguments)
+            fail(p, expr->token, "type arguments require a named generic function");
         if (resolve_table_constant(p, expr))
             return;
         RangeTable *table = find_table(p, expr->token);
@@ -3921,6 +4022,7 @@ static void concrete_storage(Parser *p, TypeRef *storage, Expr *value)
 
 static void resolve_signature(Parser *p, Function *f)
 {
+    if (f->generic_parameters) return;
     for (Member *m = f->parameters; m; m = m->next) {
         if (m->compile_time || m->structure_parameter) continue;
         if (!m->type.name.text && !m->type.resolved)
@@ -3991,6 +4093,83 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
     return types;
 }
 
+static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Expr *call,
+                                              Function *definition)
+{
+    Expr *callee = call->kind == CALL ? call->call.callee : call;
+    Member *written = callee->generic_arguments;
+    Member *types = NULL, **tail = &types;
+    if (written) {
+        Member *parameter = definition->generic_parameters;
+        for (Member *argument = written; argument; argument = argument->next) {
+            if (!parameter) fail(p, argument->type.name, "too many generic type arguments");
+            TypeRef type = argument->type;
+            resolve_declared_type(p, &type, PLAIN_ALIAS);
+            Token spelling = type.name;
+            if (type.pointers || type.next) spelling = (Token){.text = ""};
+            *tail = &allocate(p)->member;
+            (*tail)->name = parameter->name;
+            (*tail)->compile_time = true;
+            (*tail)->type = type;
+            (*tail)->type.name = spelling;
+            tail = &(*tail)->next;
+            parameter = parameter->next;
+        }
+        if (parameter) fail(p, call->token, "too few generic type arguments");
+        return types;
+    }
+
+    if (call->kind != CALL) return NULL;
+    Member *inferred_types = NULL, **inferred_tail = &inferred_types;
+    if (!call->call.spread.kind) {
+        Member *parameter = definition->parameters;
+        Expr *argument = call->call.arguments;
+        while (parameter && argument) {
+            parameter = parameter->next;
+            argument = argument->next_argument;
+        }
+        if (parameter) fail(p, call->token, "too few arguments");
+        if (argument) fail(p, argument->token, "too many arguments");
+
+        for (parameter = definition->parameters, argument = call->call.arguments;
+             parameter && argument; parameter = parameter->next, argument = argument->next_argument) {
+            TypeRef *formal = &parameter->type;
+            Member *generic = formal->type_argument;
+            if (!generic || formal->pointers || formal->next ||
+                !find_member(definition->generic_parameters, generic->name)) continue;
+            resolve(p, scope, argument, NULL);
+            Type *actual = reflection_type(p, argument);
+            Member *bound = find_member(inferred_types, generic->name);
+            if (bound) {
+                if (bound->type.resolved != actual)
+                    fail(p, argument->token, "conflicting inferred types for a generic parameter");
+                continue;
+            }
+            *inferred_tail = &allocate(p)->member;
+            (*inferred_tail)->name = generic->name;
+            (*inferred_tail)->compile_time = true;
+            (*inferred_tail)->type.name = actual->name;
+            (*inferred_tail)->type.resolved = actual;
+            inferred_tail = &(*inferred_tail)->next;
+        }
+    }
+
+    for (Member *parameter = definition->generic_parameters; parameter; parameter = parameter->next) {
+        Member *inferred = find_member(inferred_types, parameter->name);
+        if (!inferred) {
+            char message[160];
+            snprintf(message, sizeof message, "cannot infer generic type parameter '%.*s'; specialize the call explicitly",
+                     (int)(parameter->name.length < 100 ? parameter->name.length : 100), parameter->name.text);
+            fail(p, call->token, message);
+        }
+        *tail = &allocate(p)->member;
+        **tail = *inferred;
+        (*tail)->next = NULL;
+        tail = &(*tail)->next;
+    }
+    return types;
+}
+
 static void append_instance(SourceFile *file, Function *f)
 {
     *file->function_tail = f;
@@ -4006,6 +4185,45 @@ static void finish_lambdas(Parser *p, size_t instance_id)
         lambda->instance_id = instance_id;
         append_instance(p->file, lambda);
     }
+}
+
+static TypeRef specialized_type_ref(Parser *p, const TypeRef *source, Member *types)
+{
+    TypeRef *first = NULL, **tail = &first;
+    for (const TypeRef *part = source; part; part = part->next) {
+        TypeRef *copy = &allocate(p)->ref;
+        *copy = *part;
+        copy->next = NULL;
+        copy->pointers = NULL;
+        PointerLayer **layers = &copy->pointers;
+        for (PointerLayer *layer = part->pointers; layer; layer = layer->next) {
+            *layers = &allocate(p)->pointer_layer;
+            **layers = *layer;
+            (*layers)->next = NULL;
+            layers = &(*layers)->next;
+        }
+        if (part->type_argument) {
+            Member *bound = find_member(types, part->type_argument->name);
+            if (!bound) fail(p, part->name, "could not resolve generic type parameter");
+            copy->type_argument = bound;
+        }
+        *tail = copy;
+        tail = &copy->next;
+    }
+    return first ? *first : (TypeRef){0};
+}
+
+static FailureSpec *specialized_failures(Parser *p, FailureSpec *source, Member *types)
+{
+    FailureSpec *result = NULL, **tail = &result;
+    for (FailureSpec *failure = source; failure; failure = failure->next) {
+        *tail = &allocate(p)->failure_spec;
+        **tail = *failure;
+        (*tail)->type = specialized_type_ref(p, &failure->type, types);
+        (*tail)->next = NULL;
+        tail = &(*tail)->next;
+    }
+    return result;
 }
 
 static Function *instantiate(Parser *p, Expr *call, Function *definition, GenericBody *body,
@@ -4024,6 +4242,8 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
         fail(p, call->token, "Type instantiation is too deeply nested");
     SourceFile *caller = p->file;
     const Scope *caller_types = p->type_scope;
+    Member *outer_parsing_types = p->parsing_types;
+    bool generic_signature = definition->generic_parameters != NULL;
     p->type_scope = NULL;
     p->file = definition->file;
     Function *f = &allocate(p)->function;
@@ -4033,7 +4253,7 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
     f->captures = definition->captures;
     f->closure_type = definition->closure_type;
     f->instance_id = ++p->next_instance_id;
-    f->result = definition->result;
+    f->result = generic_signature ? specialized_type_ref(p, &definition->result, types) : definition->result;
     f->next_instance = body->instances;
     body->instances = f; /* Recursive calls reuse this specialization. */
     append_instance(p->file, f);
@@ -4042,20 +4262,30 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
         if (m->compile_time) continue;
         *param = &allocate(p)->member;
         **param = *m;
-        Member *bound = find_member(types, m->name);
-        if (bound) (*param)->type.resolved = bound->type.resolved;
+        if (generic_signature) {
+            (*param)->type = specialized_type_ref(p, &m->type, types);
+        } else {
+            Member *bound = find_member(types, m->name);
+            if (bound) (*param)->type.resolved = bound->type.resolved;
+        }
         param = &(*param)->next;
     }
     *param = NULL;
-    f->errors = definition->errors;
+    f->errors = generic_signature ? specialized_failures(p, definition->errors, types) : definition->errors;
 
     p->token = body->first;
     p->lexer = body->lexer;
     p->parsing_types = callbacks ? NULL : types;
     parse_callable_body(p, &f->body, f->name, body->indent, 1, "expected an indented function body", &f->result, false);
-    p->parsing_types = NULL;
+    p->parsing_types = outer_parsing_types;
     resolve_type_names(p);
     finish_lambdas(p, f->instance_id);
+
+    if (generic_signature) {
+        p->parsing_types = NULL;
+        resolve_signature(p, f);
+        p->parsing_types = outer_parsing_types;
+    }
 
     FailureScope *outer = p->failures;
     bool init = p->init;
@@ -4075,6 +4305,17 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
     p->type_scope = caller_types;
     --p->instance_depth;
     return f;
+}
+
+static Function *generic_function_reference(Parser *p, const Scope *scope, Expr *expr, Function *f)
+{
+    if (expr->generic_arguments && !f->generic_parameters)
+        fail(p, expr->token, "type arguments require a generic function");
+    if (!f->generic_parameters) return f;
+    if (!expr->generic_arguments)
+        fail(p, expr->token, "generic function reference requires explicit type arguments");
+    Member *types = collect_generic_type_arguments(p, scope, expr, f);
+    return instantiate(p, expr, f, f->generic, types, false);
 }
 
 /* A direct At receiver can use the concrete environment as its parameter
@@ -4554,13 +4795,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Statement *global = NULL;
         Function *f = named_function(p, scope, expr, NULL, &global);
         if (global) {
+            if (expr->generic_arguments)
+                fail(p, expr->token, "type arguments require a named generic function");
             bind_storage(expr, global);
             break;
         }
         if (f) {
+            f = generic_function_reference(p, scope, expr, f);
             function_reference(p, expr, f);
             break;
         }
+        if (expr->generic_arguments)
+            fail(p, expr->token, "type arguments require a named generic function");
         resolve(p, scope, expr->operands.left, NULL);
         expr->type_source = expr->operands.left;
         break;
@@ -4721,7 +4967,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->call.failure_scope = expr->call.handlers ? failure_scope(p, NULL, expr) : outer;
         Type *result;
         if (f) {
-            if (f->generic) {
+            if (f->generic_parameters) {
+                p->failures = expr->call.failure_scope;
+                Member *types = collect_generic_type_arguments(p, scope, expr, f);
+                f = instantiate(p, expr, f, f->generic, types, false);
+                p->failures = outer;
+            } else if (callee->generic_arguments) {
+                fail(p, callee->token, "type arguments require a generic function");
+            } else if (f->generic) {
                 p->failures = expr->call.failure_scope;
                 Member *types = collect_type_arguments(p, scope, expr, f);
                 f = instantiate(p, expr, f, f->generic, types, false);
