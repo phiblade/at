@@ -248,6 +248,11 @@ At checks the specialized body with the caller’s concrete type. The generated 
 
 Use direct calls for these functions. `Type` parameters have no runtime storage or C ABI. Ordinary parameter types and explicit return types are fixed in the declaration.
 
+An inferred return type can still depend on the type argument. For example,
+`heap := (T: Type) => ~T@(native.malloc(CSize(sizeof(T))))` specializes to a
+function returning a pointer to the chosen type. See the
+[typed allocator example](examples/typed-allocators) for libc and arena wrappers.
+
 ### Inspect values and structure fields
 
 `typeof(expression)` yields the static type. At checks the expression without executing it. A read-only local can hold the result, as in `T := typeof(point)` or `T: Type := Point`. Use the local in a type annotation, pass it to a type parameter, or compare types with `==` and `!=`. A type alias compares equal to its underlying type. Passing the alias by name preserves its spelling for `nameof`. Taking the type of a value gives its resolved type.
