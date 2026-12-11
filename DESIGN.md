@@ -641,12 +641,12 @@ enum Foo from 0 to 10 by 2:
 
 Bar       # ordinal 0
 Baz       # ordinal 2
-$Bar      # "Hello", with the string literal's type
-$Baz      # 5, an I64
+valueof(Bar)      # "Hello", with the string literal's type
+valueof(Baz)      # 5, an I64
 Foo[Baz]  # lookup at key 2 finds 5
 ```
 
-Each declared member takes the next key in the sequence. The optional `by` defaults to one. With a bare `enum Foo:` header, keys start at zero and the declarations determine the length. An entry without an associated value takes its key as its value. For example, declaring `Bar` on its own above would make `$Bar` equal to zero.
+Each declared member takes the next key in the sequence. The optional `by` defaults to one. With a bare `enum Foo:` header, keys start at zero and the declarations determine the length. An entry without an associated value takes its key as its value. For example, declaring `Bar` on its own above would make `valueof(Bar)` equal to zero.
 
 Ordinal bindings are read-only. Integer arithmetic on an ordinal produces an `I64`, even when the numeric value stays the same. For example, `Baz + 0` produces the `I64` value 2. Both `Baz = 4` and `Baz += 2` are compile errors.
 

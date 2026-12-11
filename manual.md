@@ -505,7 +505,7 @@ total  # 79
 | `for k, v in Foo:` | `(0, "Hello")`, `(2, 5)` |
 | `for _, v in Foo:` | `"Hello"`, `5` |
 
-The loop evaluates its source once and visits each declared entry in order. The read-only ordinals `Bar` and `Baz` can be used in arithmetic. `$Bar` and `$Baz` give their associated values. `Foo[2]` gives `5`. Indexing at `1` or `4` reports a bounds error. For a function parameter declared `k: Foo`, a `match k` with arms for `Bar` and `Baz` is exhaustive.
+The loop evaluates its source once and visits each declared entry in order. The read-only ordinals `Bar` and `Baz` can be used in arithmetic. `valueof(Bar)` and `valueof(Baz)` give their associated values. `Foo[2]` gives `5`. Indexing at `1` or `4` reports a bounds error. For a function parameter declared `k: Foo`, a `match k` with arms for `Bar` and `Baz` is exhaustive.
 
 ## Index and iterate over a local array
 

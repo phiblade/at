@@ -24,7 +24,7 @@ On macOS or Linux, install Git, a C11 compiler, Python 3, Meson, and Ninja. Buil
 git clone https://github.com/phiblade/at.git
 meson setup at/build at
 meson compile -C at/build
-export PATH="$PWD/at/build:$PATH"
+export PATH="$PWD/at/build:valueof(PATH)"
 ```
 
 The build also produces `pat`, the At source formatter. Run `pat --check` in a project to check its layout. [Formatter usage](manual.md#format-at-source-with-pat)
@@ -157,7 +157,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### Enums with ordinal keys and associated values
 
-> **Use the same bounds for a loop or a set of names.** Like Python’s `range(0, 6, 2)`, `from 0 to 6 by 2` visits 0, 2, and 4. In an `enum` declaration those numbers become ordinal keys. Here `Bridge` is 2 and `$Bridge` is the reading 52.
+> **Use the same bounds for a loop or a set of names.** Like Python’s `range(0, 6, 2)`, `from 0 to 6 by 2` visits 0, 2, and 4. In an `enum` declaration those numbers become ordinal keys. Here `Bridge` is 2 and `valueof(Bridge)` is the reading 52.
 >
 > ```julia
 > enum Checkpoint from 0 to 6 by 2:
@@ -398,7 +398,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Enums, variants, and matching</summary>
 
-> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `$LastTurn` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L9-L17)
+> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `valueof(LastTurn)` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L9-L17)
 >
 > ```julia
 > enum Checkpoint:

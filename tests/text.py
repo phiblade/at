@@ -146,7 +146,7 @@ with TemporaryDirectory() as temp:
         stdio.puts(label())
         stdio.puts(item.label)
         stdio.puts(nameof(CInt))
-        0 if sizeof(copy) == 9 and text.compare(copy, "velocity") == 0 and text.compare($First, "Later") == 0 else 1
+        0 if sizeof(copy) == 9 and text.compare(copy, "velocity") == 0 and text.compare(valueof(First), "Later") == 0 else 1
     ''', b"Velocity\nSpeed\nCInt\n")
     check("nameof()", error="nameof requires a named type")
     check("nameof(Unknown)", error="unknown type")

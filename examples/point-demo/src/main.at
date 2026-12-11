@@ -85,7 +85,7 @@ reverseOK := forwardOK << 1
 verified: ~U8 := forwardOK
 if replay != 0:
 	newest := @replay.data
-	if @replay.count == sampleCount and first != newest and last != 0 and @last == $LastTurn and newest[0] == @last:
+	if @replay.count == sampleCount and first != newest and last != 0 and @last == valueof(LastTurn) and newest[0] == @last:
 		verified |= reverseOK
 		reverse: I64~@ := newest + sampleCount
 		for reading: I64@ in samples:
@@ -102,7 +102,7 @@ for k, distance in Checkpoint:
 # Rank the samples after recording them in route order.
 stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
 median := samples[sampleCount / 2]
-matches := median == $FirstTurn and verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
+matches := median == valueof(FirstTurn) and verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
 
 # Turn each step around in place, then take the steps in reverse order.
 for step: ~geo.Offset@ in steps:
