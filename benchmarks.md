@@ -208,3 +208,25 @@ Across 30 additional interleaved front-end runs per variant on the new compiler,
 | `737439d` | Point Demo, local paths and bundled dollar references | 2,360 | 12.30 (11.47–12.89) | 56.75 (55.94–59.01) | 84.35 (80.60–88.19) |
 | `696a3a6` | Warlock `240c173`, unchanged imports | 44,362 | 69.83 (68.72–73.13) | 523.49 (516.42–556.73) | 1980.51 (1953.86–2003.05) |
 | `737439d` | Warlock `240c173`, unchanged imports | 44,362 | 69.31 (67.82–70.48) | 517.77 (513.43–538.65) | 1970.36 (1944.93–2048.93) |
+
+## Explicit directory aliases, December 11
+
+Release At on arm64 macOS with Apple Clang 21. The Point Demo uses the local
+paths variant above. Warlock is pinned to `240c173` with the same locked
+bindings and Box2D 3.1.1 headers. The one-alias variant replaces only
+`import systems.operations` and its call with
+`$systems.operations.install(world)` in `src/setup/world.at`. Both variants
+emit the same number of C lines. Native stages exclude linking.
+
+On the new compiler, 30 alternating front-end pairs on Warlock gave medians
+of 67.28 ms for the original and 67.08 ms with one alias; the paired median
+difference was +0.10 ms. This measures one call-site migration, not an
+import-free Warlock or the package manager's build time.
+
+| Revision | Workload | Generated C lines | At → C | C → debug object | C → release object |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `0f7ea09` | Point Demo, local paths | 2,360 | 13.73 (11.09–18.35) | 69.19 (61.66–72.67) | 96.18 (87.98–103.98) |
+| Directory aliases | Point Demo, unchanged | 2,360 | 13.09 (10.72–22.05) | 67.94 (64.22–79.57) | 96.49 (90.90–107.45) |
+| `0f7ea09` | Warlock, unchanged imports | 44,362 | 67.69 (66.37–72.81) | 568.86 (562.36–578.64) | 1988.12 (1966.30–2003.86) |
+| Directory aliases | Warlock, unchanged imports | 44,362 | 68.69 (67.13–75.58) | 573.50 (568.93–586.60) | 1994.06 (1952.73–2003.60) |
+| Directory aliases | Warlock, one directory alias | 44,362 | 68.62 (66.06–77.25) | 569.98 (556.94–575.33) | 1979.61 (1972.19–2002.85) |

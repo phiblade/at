@@ -97,6 +97,7 @@ typedef struct ModuleVisit {
 
 typedef struct PackageRoot {
     const AtPackage *package;
+    const char *directory;
     SourceFile *file; /* NULL for a package that only exposes submodules. */
     struct PackageRoot *next;
 } PackageRoot;
@@ -2075,18 +2076,40 @@ static bool load_from_root(Parser *p, Import *import, Token first, NamePart *pat
     return false;
 }
 
-static SourceFile *package_root(Parser *p, const AtPackage *package, Token where)
+static void require_module_inside(Parser *p, Token where, const char *root, char *path, const char *message)
+{
+    char *resolved = realpath(path, NULL);
+    size_t n = strlen(root);
+    bool inside = resolved && !strncmp(root, resolved, n) && (n == 1 || resolved[n] == '/');
+    free(resolved);
+    if (!inside) {
+        free(path);
+        fail(p, where, message);
+    }
+}
+
+static bool module_source_exists(Parser *p, Token where, const char *path);
+
+static SourceFile *package_root(Parser *p, const AtPackage *package, const char *directory, Token where)
 {
     for (PackageRoot *i = p->package_roots; i; i = i->next)
-        if (i->package == package) return i->file;
+        if (i->package == package && i->directory == directory) return i->file;
     Token root = {.text = "root", .length = 4};
-    char *path = import_path(p, package->source_dir, strlen(package->source_dir), root, root, ".at");
-    bool missing;
-    SourceFile *file = load_source(&p->unit->program, path, &missing, package, package->source_dir);
-    if (!file && !missing) fail(p, where, "could not load dependency root");
+    const char *base = directory ? directory : package->source_dir;
+    char *path = import_path(p, base, strlen(base), root, root, ".at");
+    SourceFile *file = NULL;
+    if (directory && !module_source_exists(p, where, path)) {
+        free(path);
+    } else {
+        if (directory)
+            require_module_inside(p, where, directory, path, "module alias cannot escape its configured directory");
+        bool missing;
+        file = load_source(&p->unit->program, path, &missing, package, package->source_dir);
+        if (!file && !missing) fail(p, where, "could not load dependency root");
+    }
     if (file == p->unit->program.files) fail(p, where, "cannot import the entry file main.at");
     PackageRoot *i = &allocate(p)->package_root;
-    *i = (PackageRoot){package, file, p->package_roots};
+    *i = (PackageRoot){package, directory, file, p->package_roots};
     p->package_roots = i;
     return file;
 }
@@ -2103,7 +2126,7 @@ static void load_package_import(Parser *p, Import *import, Token first, NamePart
     } else {
         path = NULL;
     }
-    SourceFile *root_file = package_root(p, target, first);
+    SourceFile *root_file = package_root(p, target, NULL, first);
     if (!root_file) fail(p, first, "package has no matching module or root.at");
     select_module(import, root_file, path, NULL);
 }
@@ -2156,7 +2179,7 @@ static void load_import(Parser *p, Import *import, Token first, NamePart *path, 
         }
         for (size_t i = 0; package && i < package->dependency_count; ++i) {
             const AtDependency *dep = &package->dependencies[i];
-            if (token_is(first, dep->name)) {
+            if (!dep->directory && token_is(first, dep->name)) {
                 load_package_import(p, import, first, path, dep->target);
                 return;
             }
@@ -2198,7 +2221,7 @@ static bool module_source_exists(Parser *p, Token where, const char *path)
 /* Repeated references in one compilation should not repeat filesystem probes.
    Source spellings remain available until emission finishes. */
 static SourceFile *probe_module(Parser *p, const AtPackage *target, const char *root,
-                                const char *source_root, Token first, Token last, bool local)
+                                const char *source_root, Token first, Token last, const char *boundary_error)
 {
     size_t span = (size_t)(last.text + last.length - first.text);
     for (ModuleProbe *i = p->module_probes; i; i = i->next)
@@ -2208,7 +2231,7 @@ static SourceFile *probe_module(Parser *p, const AtPackage *target, const char *
 
     size_t len = strlen(root);
     char *leaf = import_path(p, root, len, first, last, ".at");
-    char *facade = (target || local) ? import_path(p, root, len, first, last, "/root.at") : NULL;
+    char *facade = (target || boundary_error) ? import_path(p, root, len, first, last, "/root.at") : NULL;
     bool has_leaf = module_source_exists(p, last, leaf);
     bool has_facade = facade && module_source_exists(p, last, facade);
     bool addressable = !token_is(last, "root") && !token_is(last, "main");
@@ -2222,16 +2245,7 @@ static SourceFile *probe_module(Parser *p, const AtPackage *target, const char *
     if (has_leaf || has_facade) {
         char *path = has_leaf ? leaf : facade;
         free(has_leaf ? facade : leaf);
-        if (local) {
-            char *resolved = realpath(path, NULL);
-            bool inside = resolved && strncmp(root, resolved, len) == 0 &&
-                          (len == 1 || resolved[len] == '/');
-            free(resolved);
-            if (!inside) {
-                free(path);
-                fail(p, last, "local module path cannot escape the current directory");
-            }
-        }
+        if (boundary_error) require_module_inside(p, last, root, path, boundary_error);
         file = load_source(&p->unit->program, path, NULL, target, source_root);
         if (!file) fail(p, last, "could not load configured module");
     } else {
@@ -2279,27 +2293,35 @@ static Token configured_namespace(Parser *p, Token dollar)
 
     const AtPackage *owner = p->file->package, *target = NULL;
     if (owner && owner->alias && token_is(alias, owner->alias)) target = owner;
-    for (size_t i = 0; owner && !target && i < owner->dependency_count; ++i)
-        if (token_is(alias, owner->dependencies[i].name)) target = owner->dependencies[i].target;
+    const char *directory = NULL;
+    for (size_t i = 0; owner && !target && i < owner->dependency_count; ++i) {
+        const AtDependency *dep = &owner->dependencies[i];
+        if (token_is(alias, dep->name)) {
+            target = dep->target;
+            directory = dep->directory;
+        }
+    }
 
     SourceFile *file = NULL;
     size_t used = 0;
     if (target) {
+        const char *base = directory ? directory : target->source_dir;
         for (size_t n = count - 1; n > 0; --n) {
-            file = probe_module(p, target, target->source_dir, target->source_dir, parts[0], parts[n - 1], false);
+            file = probe_module(p, target, base, target->source_dir, parts[0], parts[n - 1],
+                                directory ? "module alias cannot escape its configured directory" : NULL);
             if (file) {
                 used = n;
                 break;
             }
         }
-        if (!file) file = package_root(p, target, alias);
+        if (!file) file = package_root(p, target, directory, alias);
         if (!file) fail(p, parts[0], "configured module has no matching file or root.at");
     } else if (!p->exclude_c_runtime) {
-        file = probe_module(p, NULL, AT_LIBRARY_DIR, AT_LIBRARY_DIR, alias, alias, false);
+        file = probe_module(p, NULL, AT_LIBRARY_DIR, AT_LIBRARY_DIR, alias, alias, NULL);
     }
     if (!file) fail(p, alias, "unknown configured module alias");
     if (file == p->unit->program.files) fail(p, alias, "main.at is not directly addressable");
-    if (target && target == owner) {
+    if (target && target == owner && !directory) {
         const char *from = configured_directory(p, p->file, alias);
         const char *to = configured_directory(p, file, alias);
         size_t len = strlen(from);
@@ -2345,7 +2367,7 @@ static Token local_namespace(Parser *p, Token first)
     const char *directory = configured_directory(p, owner, first);
     for (size_t n = count - 1; n > 0; --n) {
         Token last = parts[n - 1];
-        SourceFile *source = probe_module(p, owner->package, directory, owner->source_root, first, last, true);
+        SourceFile *source = probe_module(p, owner->package, directory, owner->source_root, first, last, "local module path cannot escape the current directory");
         if (!source) continue;
         if (source == p->unit->program.files) fail(p, first, "main.at is not directly addressable");
         if (source == owner) continue; /* This file's own names are already local. */

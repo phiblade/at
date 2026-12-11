@@ -87,6 +87,17 @@ at game/src/main.at --package game game/src --package physics physics/src \
   --dep game physics physics --cc-arg -I/opt/physics/include --link-arg -lphysics
 ```
 
+A directory inside a package's source root can also have an explicit alias:
+`--module-dir game systems game/src/systems` lets any file in `game` use
+`$systems.operations.install(world)`. The third argument is a filesystem path
+relative to the compiler's working directory (or an absolute path). It names a
+lookup root, not another package: the selected files keep their original package
+identity and dependencies. `$systems.member` selects the directory's optional
+`root.at`; `$systems.operations.member` selects `operations.at` or
+`operations/root.at`. An explicit directory alias may cross sibling directories;
+unconfigured local references and self-aliases still cannot look upward. These
+directory aliases are available only through `$`, not legacy `import @name`.
+
 ## Build a local package
 
 Put `at` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
