@@ -124,6 +124,8 @@ typedef struct TypeAlias {
     SourceFile *file;
     TypeRef target;
     Type *resolved;
+    SourceFile *value_file; /* For an alias of a named value, not a type. */
+    Token value_name;
     bool callable;
     struct Member *parameters, *pending_parameter;
     struct FailureSpec *errors, *pending_error;
@@ -481,7 +483,7 @@ struct SourceFile {
     size_t id;
     CHeader c_header;
     Token native_header;
-    bool package_root;
+    bool package_root, has_value_aliases;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;

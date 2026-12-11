@@ -32,6 +32,7 @@ test('integer range loops', python, args: [files('tests/ranges.py'), at])
 test('enum tables', python, args: [files('tests/tables.py'), at])
 test('explicit variants', python, args: [files('tests/variants.py'), at])
 test('compile-time Type parameters', python, args: [files('tests/type_parameters.py'), at])
+test('value aliases', python, args: [files('tests/value_aliases.py'), at])
 test('compile-time reflection', python, args: [files('tests/reflection.py'), at])
 benchmark('point-demo compile', python,
     args: [files('tools/time-compile.py'), at, files('examples/point-demo/src/main.at')])

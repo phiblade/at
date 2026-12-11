@@ -1040,6 +1040,18 @@ static void follow_import(SourceFile **file, Token *name, bool qualified)
     }
 }
 
+/* Value aliases are normalized during declaration resolution. They keep the
+   original function or storage identity, rather than introducing a binding. */
+static void follow_value_alias(SourceFile **file, Token *name)
+{
+    if (!(*file)->has_value_aliases) return;
+    TypeAlias *alias = find_alias(*file, *name);
+    if (alias && alias->value_file) {
+        *file = alias->value_file;
+        *name = alias->value_name;
+    }
+}
+
 static Loop *parse_loop(Parser *p, unsigned depth);
 
 static ArrayDimension *parse_dimensions(Parser *p, unsigned depth, bool field)
@@ -2308,6 +2320,19 @@ static void use_type_layout(Parser *p, Type *type)
     if (type == &range_type) p->unit->program.uses_range_type = true;
 }
 
+static SourceFile *type_name_file(Parser *p, const TypeRef *type, Token *name)
+{
+    SourceFile *file = p->file;
+    for (NamePart *part = type->qualifiers; part; part = part->next) {
+        Import *import = visible_import(file, part->name, part != type->qualifiers);
+        if (!import || import->member.text)
+            fail(p, part->name, "unknown import namespace");
+        file = import->file;
+    }
+    follow_import(&file, name, type->qualifiers != NULL);
+    return file;
+}
+
 /* Return an unfinished dependency only during the alias declaration pass. */
 static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
 {
@@ -2350,18 +2375,12 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
             return NULL;
         }
     }
-    SourceFile *file = p->file;
-    for (NamePart *part = type->qualifiers; part; part = part->next) {
-        Import *import = visible_import(file, part->name, part != type->qualifiers);
-        if (!import || import->member.text)
-            fail(p, part->name, "unknown import namespace");
-        file = import->file;
-    }
     Token name = type->name;
-    follow_import(&file, &name, type->qualifiers != NULL);
+    SourceFile *file = type_name_file(p, type, &name);
     if (declared_name) *declared_name = name;
     TypeAlias *alias = find_alias(file, name);
     if (alias) {
+        if (alias->value_file) fail(p, type->name, "value alias cannot be used as a type");
         type->resolved = alias->resolved;
         return alias->resolved ? NULL : alias;
     }
@@ -2558,6 +2577,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
         SourceFile *file = p->file;
         Token name = expr->token;
         follow_import(&file, &name, false);
+        follow_value_alias(&file, &name);
         Statement *global = find_global(file, name);
         if (global) {
             bind_storage(expr, global);
@@ -2706,6 +2726,7 @@ static Function *named_function(Parser *p, const Scope *scope, Expr *expr, Type 
     }
     Token name = expr->token;
     follow_import(&file, &name, expr->kind == FIELD);
+    follow_value_alias(&file, &name);
     Function *f = find_function(file, name);
     if (f) return f;
     Statement *global = find_global(file, name);
@@ -2881,15 +2902,39 @@ static Type *callable_type(Parser *p, Member *parameters, Type *result, FailureS
     return t;
 }
 
+/* A bare name can denote a type or a value. Pointer, union and callable
+   syntax always denote types. Leave unresolved alias chains to the same
+   dependency walk as type aliases; on return the target's kind is known. */
+static bool resolve_value_alias(Parser *p, TypeAlias *alias, TypeRef *part)
+{
+    if (part != &alias->target || alias->callable || part->next || part->pointers ||
+        (!part->qualifiers && builtin_type(part->name)))
+        return false;
+    Token name = part->name;
+    SourceFile *file = type_name_file(p, part, &name);
+    follow_value_alias(&file, &name);
+    if (!find_function(file, name) && !find_global(file, name))
+        return false;
+    alias->file->has_value_aliases = true;
+    alias->value_file = file;
+    alias->value_name = name;
+    alias->pending = NULL;
+    return true;
+}
+
 /* Walk forward and cross-file dependencies once, without using the C stack.
    Each right-hand side looks up names in its own declaring file. */
 static void resolve_alias(Parser *p, TypeAlias *root)
 {
-    if (root->resolved) return;
+    if (root->resolved || root->value_file) return;
     for (TypeAlias *a = root; a; ) {
         p->file = a->file;
         TypeRef *part = a->pending;
         if (part) {
+            if (resolve_value_alias(p, a, part)) {
+                a = a->parent;
+                continue;
+            }
             TypeAlias *dependency = resolve_type(p, part, NULL);
             if (dependency) {
                 if (dependency == root || dependency->parent)
