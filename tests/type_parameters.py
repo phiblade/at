@@ -19,7 +19,7 @@ with TemporaryDirectory() as directory:
         recursive := (T: Type, n: I64): I64 =>
             if n > 0: recursive(T, n - 1)
             else: sizeof(T)
-        type Callback = (): I64
+        alias Callback = (): I64
         callback := (T: Type): Callback => () => sizeof(T)
         width := (T: Type) => sizeof(T)
         forwardWidth := (T: Type) => width(T)
@@ -35,7 +35,7 @@ with TemporaryDirectory() as directory:
     (root / "motion.at").write_text(dedent("""
         import layout
         struct Velocity: x: CFloat; y: CFloat
-        type Speed = Velocity
+        alias Speed = Velocity
         velocity := layout.layout(Velocity)
     """).strip() + "\n")
     entry.write_text(dedent("""
@@ -73,7 +73,7 @@ with TemporaryDirectory() as directory:
         ('f := (T: Type) => 1\ncallback := f', 'requires a direct call'),
         ('f := (T: Type): I64', 'requires an At body'),
         ('v: Type := 1', 'expected a compile-time type'),
-        ('type Cb = (Type): I64', 'only valid as a compile-time parameter'),
+        ('alias Cb = (Type): I64', 'only valid as a compile-time parameter'),
         ('f := (T: ~Type) => 1', 'read-only parameter'),
         ('f := (T: Type, x: T): I64 => 1', 'runtime signature'),
         ('f := (T: Type): T => 1', 'runtime signature'),

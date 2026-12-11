@@ -140,8 +140,8 @@ with TemporaryDirectory() as temp:
     # also works for a narrower callee, even if a member is never thrown anywhere.
     union_contract = dedent("""
         import ports
-        type Reader = (I64): I64 throws ReadFailure
-        type ReadFailure = ports.InvalidPort |
+        alias Reader = (I64): I64 throws ReadFailure
+        alias ReadFailure = ports.InvalidPort |
                            Empty
         struct Empty: index: I64
         struct SaveError: code: I64
@@ -149,7 +149,7 @@ with TemporaryDirectory() as temp:
             if n == 0: throw Empty{3}
             ports.read(n)?
         explicit := (n: I64) throws Empty, ports.InvalidPort => read(n)?
-        type InlineReader = (I64): I64 throws ports.InvalidPort | Empty
+        alias InlineReader = (I64): I64 throws ports.InvalidPort | Empty
         report := (reader: Reader, n: I64): I64 throws SaveError =>
             reader(n) ?: ReadFailure: SaveError((e) => {explain(e)})
         explain := (e: ReadFailure): I64 =>
@@ -170,14 +170,14 @@ with TemporaryDirectory() as temp:
     build("""
         import ports
         struct Absent: n: I64
-        type ReadFailure = Absent | ports.InvalidPort
+        alias ReadFailure = Absent | ports.InvalidPort
         ports.read(70000) ?: ReadFailure: (e: ReadFailure) => match e:
             ports.InvalidPort: (p) => p.value - 69958
             Absent: 0
     """)
     run()
     build(grouped + dedent("""
-        type EngineFailure = Broken | Issue
+        alias EngineFailure = Broken | Issue
         handle := (n: I64): I64 throws ports.InvalidPort =>
             fetch(n) !: EngineFailure: 20
         a := handle(0)?
@@ -187,9 +187,9 @@ with TemporaryDirectory() as temp:
     """))
     run()
     build(mixed + dedent("""
-        type Both = Issue | Broken
+        alias Both = Issue | Broken
         asPanic := (n: I64): I64 throws Both! => read(n) !: Issue: Issue
-        type Panics = (I64): I64 throws Broken!, Issue!
+        alias Panics = (I64): I64 throws Broken!, Issue!
         p: Panics := asPanic
         a := p(-1) !: Issue | Broken: 20
         b := p(0) !: Both: 22
@@ -200,7 +200,7 @@ with TemporaryDirectory() as temp:
     # A callable contract is a set of (payload type, kind) pairs. The same
     # callback can cross a module boundary, be returned, and live in a field.
     build(mixed + dedent("""
-        type Reader = (I64): I64 throws Broken!, Issue
+        alias Reader = (I64): I64 throws Broken!, Issue
         struct Source: read: Reader
         select := (flag: Bool) => relay if flag else read
         use := (s: Source, n: I64) throws Broken!, Issue => s.read(n)!
@@ -215,8 +215,8 @@ with TemporaryDirectory() as temp:
     run()
     build("""
         import ports
-        type Failure = ports.InvalidPort
-        type Reader = (I64): I64 throws Failure
+        alias Failure = ports.InvalidPort
+        alias Reader = (I64): I64 throws Failure
         readWith := (f: Reader, n: I64) throws ports.InvalidPort => f(n)?
         next: Reader := ports.relay
         n := readWith(next, 70000) ?:
@@ -229,7 +229,7 @@ with TemporaryDirectory() as temp:
     # share the same failure channel and run cleanup on either exit.
     build("""
         struct Fault: code: I64
-        type Task = (~I64@, Bool): Void throws Fault
+        alias Task = (~I64@, Bool): Void throws Fault
         step := (count: ~I64@, fail: Bool): Void throws Fault =>
             if fail: throw Fault{40}
             @count += 1
@@ -256,7 +256,7 @@ with TemporaryDirectory() as temp:
     # lambda. The callee and its arguments are inside the cleanup boundary.
     build("""
         struct Fault: n: I64
-        type Reader = (I64): I64 throws Fault
+        alias Reader = (I64): I64 throws Fault
         repeat := (n: I64): I64 throws Fault =>
             again := repeat
             if n > 0: again(n - 1)?
@@ -283,8 +283,8 @@ with TemporaryDirectory() as temp:
     # Types that differ only in the failure set still have distinct variant tags.
     build("""
         import ports
-        type Reader = (I64): I64 throws ports.InvalidPort
-        type Plain = (I64): I64
+        alias Reader = (I64): I64 throws ports.InvalidPort
+        alias Plain = (I64): I64
         clean := (x: I64) => x
         choose := (flag: Bool) => ports.relay if flag else clean
         apply := (flag: Bool): I64 =>
@@ -300,8 +300,8 @@ with TemporaryDirectory() as temp:
     # The negative arm narrows a variant of functions with distinct contracts. Only the checked callback can contribute to run's contract.
     build("""
         struct Fault: n: I64
-        type Checked = (I64): I64 throws Fault
-        type Panics = (I64): I64 throws Fault!
+        alias Checked = (I64): I64 throws Fault
+        alias Panics = (I64): I64 throws Fault!
         read := (n: I64): I64 throws Fault =>
             if n == 0: throw Fault{42}
             n
@@ -324,7 +324,7 @@ with TemporaryDirectory() as temp:
     build("""
         struct Fault: n: I64
         struct Broken: n: I64
-        type Reader = (I64): I64 throws Fault
+        alias Reader = (I64): I64 throws Fault
         read := (n: I64): I64 throws Fault =>
             if n < 0: throw Fault{n}
             n
@@ -343,7 +343,7 @@ with TemporaryDirectory() as temp:
     # A type test can select a recursive callback using its declared contract.
     cyclic_test = dedent("""
         struct Fault: n: I64
-        type Panics = (I64): I64 throws Fault!
+        alias Panics = (I64): I64 throws Fault!
         fixed := (n: I64): I64 throws Fault! => panic Fault{n}
         probe := (n: I64): I64{contract} =>
             f := probe if n > 1 else fixed
@@ -359,7 +359,7 @@ with TemporaryDirectory() as temp:
     # indirect call. The declared contract needs no pool slots.
     (root / "startup.at").write_text(dedent("""
         struct Error: n: I64
-        type Reader = (): I64 throws Error
+        alias Reader = (): I64 throws Error
         read := (): I64 throws Error => 42
         current: Reader := read
         answer := current()?
@@ -684,7 +684,7 @@ with TemporaryDirectory() as temp:
     # on forward calls, standalone lambdas, match bodies, and callback types.
     inferred = dedent("""
         struct Bad: code: I64
-        type Reader = (I64): I64 throws Bad
+        alias Reader = (I64): I64 throws Bad
         forward := (n: I64) throws Bad => read(n)?
         read := (n: I64): I64 throws Bad =>
             if n < 0: throw Bad{-n}
@@ -712,7 +712,7 @@ with TemporaryDirectory() as temp:
         (defs + "loose := (): I64 => bad() ?:\n  _: 1\n  *: bad()?", "checked exception 'Bad'"),
 
         (defs + "f := (): I64 throws Bad, Bad! => 42", "both checked and panic"),
-        (defs + "type Alias = Bad\ntype Reader = (): I64 throws Bad!, Alias", "both checked and panic"),
+        (defs + "alias Alias = Bad\nalias Reader = (): I64 throws Bad!, Alias", "both checked and panic"),
         (defs + "f := (x: Bool): I64 throws Bad! =>\n    if x: panic Bad{2}\n    bad()?", "checked exception 'Bad'"),
         (defs + "f := (): I64 throws Bad => bad() ?: Bad: throw Bad{1}", "wrapper outcome"),
         (defs + "f := (): I64 throws Bad! => bad() ?: _: (e) => panic e", "typed handler"),
@@ -735,26 +735,26 @@ with TemporaryDirectory() as temp:
         (defs + "forward := () throws Bad => bad()?\nforward() ?:\n  Bad: Bad{2}", "expected type"),
         (defs + "forward := () throws Bad => throw Bad{2}", "declare a result type"),
         (defs + "n := bad() ?:\n  Bad: (e) => local := e.n", "declare a result type"),
-        (defs + "type Plain = (): I64\nf: Plain := bad", "incompatible function signature"),
-        (defs + "type Reader = (): I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
-        (defs + "type Reader = (): I64 throws Bad, Bad", "duplicate exception type"),
-        (defs + "type Reader = (): I64 throws I64", "structure type"),
-        (defs + "type Reader = (): I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
-        (defs + "type Reader = (): I64 throws Bad\nfine := () => 42\nf: Reader := fine",
+        (defs + "alias Plain = (): I64\nf: Plain := bad", "incompatible function signature"),
+        (defs + "alias Reader = (): I64 throws Bad!\nf: Reader := bad", "incompatible function signature"),
+        (defs + "alias Reader = (): I64 throws Bad, Bad", "duplicate exception type"),
+        (defs + "alias Reader = (): I64 throws I64", "structure type"),
+        (defs + "alias Reader = (): I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
+        (defs + "alias Reader = (): I64 throws Bad\nfine := () => 42\nf: Reader := fine",
          "incompatible function signature"),
         (defs + "42 ?:", "unexpected text"),
         (defs + "bad() ?:\n  I64: 0", "structure type"),
         (defs + "bad() ?:\n  Bad: 0\n  Bad: 1", "duplicate exception handler"),
-        (defs + "type Alias = Bad\nbad() ?: Bad, Alias: 0", "duplicate exception handler"),
+        (defs + "alias Alias = Bad\nbad() ?: Bad, Alias: 0", "duplicate exception handler"),
         (mixed + "read(1) !:\n  Issue, Broken: 0\n  Broken: 1", "duplicate exception handler"),
         (defs + "struct Other: n: I64\nbad() ?: Bad, Other: 0", "cannot match"),
         (defs + "bad() ?: Bad, 0: 0", "structure type"),
         (mixed + "read(1) !: Issue, Broken: (e: Issue) => 0", "must match"),
-        (defs + "type Family = Bad | I64\nbad() ?: Family: 0", "structure type"),
-        (defs + "type Family = Bad | I64\nf := (): I64 throws Family => 0", "structure type"),
-        (mixed + "type Family = Issue | Broken\nf := (): I64 throws Family, Issue! => 0", "both checked and panic"),
-        (mixed + "type Family = Issue | Broken\nread(1) !:\n  Issue: 0\n  Family: 1", "duplicate exception handler"),
-        (defs + "struct B: n: I64\nstruct C: n: I64\ntype Unrelated = B | C\nbad() ?: Unrelated: 0", "cannot match"),
+        (defs + "alias Family = Bad | I64\nbad() ?: Family: 0", "structure type"),
+        (defs + "alias Family = Bad | I64\nf := (): I64 throws Family => 0", "structure type"),
+        (mixed + "alias Family = Issue | Broken\nf := (): I64 throws Family, Issue! => 0", "both checked and panic"),
+        (mixed + "alias Family = Issue | Broken\nread(1) !:\n  Issue: 0\n  Family: 1", "duplicate exception handler"),
+        (defs + "struct B: n: I64\nstruct C: n: I64\nalias Unrelated = B | C\nbad() ?: Unrelated: 0", "cannot match"),
         (defs + "bad() ?:\n  Bad: (e: Bool) => 0", "must match"),
         (defs + "bad() ?:\n  Bad: true + Bad{2}", "expected type"),
         (defs + "struct Other: n: I64\nbad() ?:\n  Other: 0", "cannot match"),

@@ -2113,7 +2113,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent)
     }
 }
 
-static void alias_definition(Parser *p)
+static void alias_definition(Parser *p, bool native)
 {
     take(p);
     Token name = expect(p, TOK_NAME, "expected a type alias name");
@@ -2124,7 +2124,11 @@ static void alias_definition(Parser *p)
     alias->file = p->file;
     alias->next = p->file->aliases;
     p->file->aliases = alias;
-    if (ends_declaration(p->token)) {
+    if (native) {
+        if (p->token.kind == '=')
+            fail(p, p->token, "use 'alias Name = Type' to declare a type alias");
+        if (!ends_declaration(p->token))
+            fail(p, p->token, "expected ':' or the end of a native type declaration");
         if (!has_header(p->file))
             fail(p, name, "an opaque native type requires a C header binding module");
         alias->resolved = &allocate(p)->type;
@@ -2193,9 +2197,12 @@ static void parse_file(Parser *p)
                 p->file->structures = s;
                 line_start = true;
             } else {
-                alias_definition(p);
+                alias_definition(p, true);
                 line_start = end_statement(p);
             }
+        } else if (token_is(p->token, "alias") && next_token(&peek).kind == TOK_NAME) {
+            alias_definition(p, false);
+            line_start = end_statement(p);
         } else if (token_is(p->token, "enum") && next_token(&peek).kind == TOK_NAME) {
             range_definition(p, top_indent);
             line_start = true;

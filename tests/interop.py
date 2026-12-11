@@ -45,7 +45,7 @@ with TemporaryDirectory() as tmp:
         type Device
         type Packet:
             reading: ~CInt
-        type Visit = (~Packet@): Void
+        alias Visit = (~Packet@): Void
         dispatch := (visit: Visit, packet: ~Packet@): Void
         packet_alignment := (): CSize
         packet_size := (): CSize
@@ -90,7 +90,7 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import @cstdlib
-        type Unary = (Int): Int
+        alias Unary = (Int): Int
         absolute: Unary := cstdlib.abs
         absolute(-42)
     """, '--emit-c')
@@ -145,8 +145,8 @@ with TemporaryDirectory() as tmp:
     # counted, untyped buffers, including NUL and a byte distinct from EOF.
     build(r"""
         import @cstdio as io
-        type Stream = io.FILE
-        type Close = (~Stream@): CInt
+        alias Stream = io.FILE
+        alias Close = (~Stream@): CInt
 
         save := (path: CChar@): Bool =>
             out := io.fopen(path, "wb")
@@ -209,10 +209,10 @@ with TemporaryDirectory() as tmp:
     run()
 
     # Call C through a Void signature, then recover typed access to native buffers.
-    (root / 'bridge.at').write_text('type Bytes = ~U8@\ntype Read = I64@\n')
+    (root / 'bridge.at').write_text('alias Bytes = ~U8@\nalias Read = I64@\n')
     build("""
         import bridge
-        type Step = (I64): I64
+        alias Step = (I64): I64
         invoke := (Step: Step@) => Step@(40)
         recover := (T: Type, raw: Void@) => T@(raw)@
         step: Step := (x: I64) => x + 2
@@ -232,10 +232,10 @@ with TemporaryDirectory() as tmp:
         import @stdlib
         import @string
         import @stdio
-        type Seed = (CUInt): Void
-        type Clear = (~stdio.FILE@): Void
-        type Raw = ~Void@
-        type ReadOnly = Void@
+        alias Seed = (CUInt): Void
+        alias Clear = (~stdio.FILE@): Void
+        alias Raw = ~Void@
+        alias ReadOnly = Void@
 
         seedAgain := () => stdlib.srand
         changed := (raw: ~Void@): U8 => p := bridge.Bytes(raw); p[1] = 42; p[1]
@@ -267,7 +267,7 @@ with TemporaryDirectory() as tmp:
 
     build("""
         import bridge
-        type Raw = Void@
+        alias Raw = Void@
         choose := (flag: Bool): I64 =>
             ptr := if flag: bridge.Read(Raw([42]))
             else: bridge.Read(Raw([1]))
@@ -284,7 +284,7 @@ with TemporaryDirectory() as tmp:
     build("""
         import bridge
         import @stdlib
-        type Seed = (CUInt): Void
+        alias Seed = (CUInt): Void
         seedWith := (seed: Seed, n: CUInt): Void
         visit := (data: ~Void@, calls: ~CInt@): ~Void@
         calls: ~CInt := 0
@@ -300,7 +300,7 @@ with TemporaryDirectory() as tmp:
     # C may call an At adapter which handles its failures before returning.
     seed_api = dedent("""
         struct E: seed: CUInt
-        type Seed = (CUInt): Void
+        alias Seed = (CUInt): Void
         seedWith := (seed: Seed, n: CUInt): Void
         reject := (n: CUInt): Void throws E => throw E{n}
     """)
@@ -315,11 +315,11 @@ with TemporaryDirectory() as tmp:
     run(0, stdout=b'*')
     build(seed_api + 'seedWith(reject, 0)\n0', error='throws contracts differ')
 
-    fallible = 'struct E: x: I64\ntype Action = (): Void throws E\n'
+    fallible = 'struct E: x: I64\nalias Action = (): Void throws E\n'
     for declaration in [
         'call := (action: Action): Void',
         'getAction := (): Action',
-        'type Install = (Action): Void\nsetup := (f: Install): Void',
+        'alias Install = (Action): Void\nsetup := (f: Install): Void',
         'struct Entry: next: Entry@; action: Action\nwatch := (e: Entry@): Void',
     ]:
         build(fallible + declaration, error='C callbacks cannot propagate At exceptions')
@@ -343,7 +343,7 @@ with TemporaryDirectory() as tmp:
     (root / 'errors.at').write_text(dedent('''
         header "sdk/errors.h"
         struct E: input: Int
-        type Action = (Int): Int throws E
+        alias Action = (Int): Int throws E
         adapter := (action: Action, input: Int): Int
         take_failure := (): Void throws E
     ''').lstrip())
@@ -380,13 +380,13 @@ with TemporaryDirectory() as tmp:
         ('bad := (p: I64@) => U8@(p)', 'void pointer or a pointer to the same object type'),
         ('bad := (p: ~Void@): ~I64@ => v: ~I64@ := p; v', "expected pointer of type '~I64@'"),
         ('I64@(0, 0)', 'pointer cast requires one positional operand'),
-        ('type Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
+        ('alias Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nimport @stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
         ('import bridge\nbad := (): ~U8@ => x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
-        ('type Raw = Void@\nbad := (): Raw => data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
+        ('alias Raw = Void@\nbad := (): Raw => data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
     ]:
         build(source, error=diagnostic)
 
@@ -457,9 +457,9 @@ with TemporaryDirectory() as tmp:
         ('import @cstdio\ncstdio.stdin = cstdio.stderr\n42', 'assignment requires writable storage'),
         ('import @cstdio: stdout as out\np := &out', 'address of a C header value'),
         ('import @cstdio\nbad := (s: cstdio.FILE) => 0', 'only be used through pointers'),
-        ('import @cstdio\ntype S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
-        ('import @cstdio\ntype F = (): cstdio.FILE', 'only be used through pointers'),
-        ('import @cstdio\ntype V = cstdio.FILE | Bool', 'only be used through pointers'),
+        ('import @cstdio\nalias S = cstdio.FILE\nstruct Box: s: S', 'only be used through pointers'),
+        ('import @cstdio\nalias F = (): cstdio.FILE', 'only be used through pointers'),
+        ('import @cstdio\nalias V = cstdio.FILE | Bool', 'only be used through pointers'),
         ('import @cstdio\ns := cstdio.tmpfile(); @s', 'cannot dereference or index'),
         ('import @cstdio\ns := cstdio.tmpfile(); s[0]', 'cannot dereference or index'),
         ('import @cstdio\ns := cstdio.tmpfile(); s - s', 'requires a known element size'),
@@ -473,10 +473,10 @@ with TemporaryDirectory() as tmp:
     ]:
         build(source, error=error)
 
-    (root / 'units.at').write_text('type Byte = U8\n')
+    (root / 'units.at').write_text('alias Byte = U8\n')
     build("""
         import units
-        type Count = CInt
+        alias Count = CInt
         enum Codes from 300 to 301:
             Start
         bump := (p: ~I64@): I64 => p@ += 1; p@
@@ -488,7 +488,7 @@ with TemporaryDirectory() as tmp:
     """)
     run()
     build("""
-        type Unary = (I64): I64
+        alias Unary = (I64): I64
         narrow := () => U8(later())
         later := () => -1
         use := (U8: Unary) => U8(300)
@@ -505,7 +505,7 @@ with TemporaryDirectory() as tmp:
     build('Bool(42)', error='cast destination must be an integer, floating-point, or object pointer type')
     build('x: U8 := 300\nx', error='outside U8 range')
 
-    (root / 'units.at').write_text('type Scale = F32\n')
+    (root / 'units.at').write_text('alias Scale = F32\n')
     build("""
         import units
         enum Band from 3 to 4: Third
@@ -628,7 +628,7 @@ with TemporaryDirectory() as tmp:
         header.append(f'{c_type} {name}({c_type} x);')
         definitions.append(f'{c_type} {name}({c_type} x) {{ return x; }}')
         declarations.extend([f'{name} := (x: {abi}): {abi}',
-                             f'type Callback{at_name} = ({at_name}): {at_name}'])
+                             f'alias Callback{at_name} = ({at_name}): {at_name}'])
         checks.extend([f'f{at_name}: Callback{at_name} := {name}',
                        f'x{at_name}: {at_name} := {literal}',
                        f'y{at_name}: {abi} := f{at_name}(x{at_name})'])

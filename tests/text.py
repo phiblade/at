@@ -29,7 +29,7 @@ with TemporaryDirectory() as temp:
 
     check(r'''
         import @text
-        type Byte = U8
+        alias Byte = U8
         change := (p: ~U8@): Void => p[0] = b"X"
         original := "猫\n\0!"
         bytes: ~Byte[7] := "猫\n\0!"
@@ -74,7 +74,7 @@ with TemporaryDirectory() as temp:
     ''')
 
     check(r'''
-        type Letter = Rune
+        alias Letter = Rune
         struct Label: first: ~Letter
         set := (p: ~Rune@, r: Rune): Void => p@ = r
         tag := (x: Rune | U8 | I64) =>
@@ -129,7 +129,7 @@ with TemporaryDirectory() as temp:
         check(source, error=error)
 
     (root / "exports").mkdir()
-    (root / "exports" / "motion.at").write_text("struct Velocity: x: I64\ntype Speed = I64\n")
+    (root / "exports" / "motion.at").write_text("struct Velocity: x: I64\nalias Speed = I64\n")
     (root / "exports" / "index.at").write_text("import .motion: Velocity as Movement, Speed as Rate\n")
     check(r'''
         import exports as api

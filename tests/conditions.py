@@ -78,7 +78,7 @@ with TemporaryDirectory() as temp:
         else: 1
     """)
     check("""
-        type Callback = (): I64
+        alias Callback = (): I64
         answer := (): I64 => 42
         apply := (f: Callback, fallback: Callback): I64 =>
             cb := f or fallback

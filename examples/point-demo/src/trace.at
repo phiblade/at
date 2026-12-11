@@ -7,7 +7,7 @@ enum EncodeError:
 	InvalidInput
 	InvalidReading
 
-type EncodeResult = I64 | EncodeError
+alias EncodeResult = I64 | EncodeError
 
 struct Samples:
 	data: I64@
@@ -17,8 +17,8 @@ struct MissingSample: index: I64
 struct MissingBuffer: count: U32
 struct UnreadableTrace: count: U32
 
-type SampleFailure = MissingSample | MissingBuffer
-type SampleReader = (Samples): I64@ throws UnreadableTrace
+alias SampleFailure = MissingSample | MissingBuffer
+alias SampleReader = (Samples): I64@ throws UnreadableTrace
 
 sampleAt := (view: Samples, index: I64): I64@ throws SampleFailure =>
 	if index < 0 or index >= view.count:

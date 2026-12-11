@@ -25,14 +25,14 @@ with TemporaryDirectory() as tmp:
 
     (root / 'ops.at').write_text(dedent("""
         struct Offset: dx: I64; dy: I64
-        type Step = (I64): I64
+        alias Step = (I64): I64
         increment := (x: I64) => x + 1
         twice := (f: Step, x: I64) => f(f(x))
         step := () => (x: I64) => increment(x)
     """))
     check("""
         import ops
-        type AlsoStep = (I64): I64
+        alias AlsoStep = (I64): I64
         pick := (useLocal: Bool) => local if useLocal else ops.increment
         local := (x: ~I64): I64 => x += 2; x
         first: AlsoStep := pick(false)
@@ -44,7 +44,7 @@ with TemporaryDirectory() as tmp:
     # function pointer signature, including when the lambda is returned.
     check("""
         import ops
-        type Make = (I64, I64): ops.Offset
+        alias Make = (I64, I64): ops.Offset
         factory := () => (x: I64, y: I64): ops.Offset => {x, y}
         offset: Make := factory()
         delta := offset(40, 2)
@@ -151,8 +151,8 @@ with TemporaryDirectory() as tmp:
 
     # A forward-inferred callee supplies the type of a bare structure literal.
     check("""
-        type Factory = (): Reader
-        type Reader = (Point): I64
+        alias Factory = (): Reader
+        alias Reader = (Point): I64
         struct Point: x: I64
         use := (): I64 =>
             f := choose()
@@ -165,7 +165,7 @@ with TemporaryDirectory() as tmp:
 
     # Save the target before evaluating arguments that mutate it.
     check("""
-        type Step = (I64): I64
+        alias Step = (I64): I64
         add := (x: I64) => x + 1
         double := (x: I64) => x * 2
         replace := (slot: ~Step@): I64 =>
@@ -177,7 +177,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Step = (I64): I64
+        alias Step = (I64): I64
         step := (x: I64) => x + 1
         f: Step := step
         p := &f
@@ -189,7 +189,7 @@ with TemporaryDirectory() as tmp:
     check("""
         struct Box: n: I64
         bump := (p: ~I64@): I64 => p[0] += 1; p[0]
-        type Combine = (Box, I64): I64
+        alias Combine = (Box, I64): I64
         select := (p: ~I64@): Combine =>
             bump(p)
             combine
@@ -202,7 +202,7 @@ with TemporaryDirectory() as tmp:
     # The indirect exception ABI adds the result pointer after all spread
     # fields. A handler supplies the same structure result on failure.
     check("""
-        type Combine = (I64, I64): Pair throws Empty
+        alias Combine = (I64, I64): Pair throws Empty
         struct Empty: count: I64
         struct Pair: x: I64; y: I64
         combine := (x: I64, y: I64): Pair throws Empty =>
@@ -218,7 +218,7 @@ with TemporaryDirectory() as tmp:
 
     # A callback signature can mention the structure that stores it by value.
     check("""
-        type Visit = (Item): I64
+        alias Visit = (Item): I64
         struct Item: n: I64; visitor: Visit
         read := (item: Item) => item.n
         item := Item{42, read}
@@ -226,9 +226,9 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Fold = (Result, I64): Result
-        type Result = I64 | Bool
-        type Higher = (Fold): Fold
+        alias Fold = (Result, I64): Result
+        alias Result = I64 | Bool
+        alias Higher = (Fold): Fold
         struct Args: result: Result; extra: I64
         identity := (op: Fold) => op
         add := (v: Result, n: I64): Result => v + n if v is I64 else false
@@ -239,7 +239,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Step = (I64): I64
+        alias Step = (I64): I64
         inc := (x: I64) => x + 1
         run := (v: Step | I64) => v(41) if v is Step else v
         off: Step := 0
@@ -250,7 +250,7 @@ with TemporaryDirectory() as tmp:
     # Both kinds of function can promise the same checked exception.
     check("""
         struct Fault: value: I64
-        type Read = (I64): I64 throws Fault
+        alias Read = (I64): I64 throws Fault
         apply := (read: Read, value: I64): I64 =>
             read(value) ?:
                 Fault: (e: Fault) => e.value
@@ -293,7 +293,7 @@ with TemporaryDirectory() as tmp:
 
     # Captures are taken before evaluating a later argument with side effects.
     check("""
-        type Get = (): I64
+        alias Get = (): I64
         get := (f: Get, ignored: I64) => f()
         set := (p: ~I64@): I64 => p[0] = 0; p[0]
         n: ~I64 := 42
@@ -302,7 +302,7 @@ with TemporaryDirectory() as tmp:
 
     check("""
         struct Fault: value: I64
-        type Get = (): I64 throws Fault
+        alias Get = (): I64 throws Fault
         recover := (f: Get) => f() ?: Fault: (err: Fault) => err.value
         make := (n: I64) => (): I64 throws Fault => throw Fault{n}
         recover(make(42))
@@ -321,7 +321,7 @@ with TemporaryDirectory() as tmp:
     """, "parameter cannot be called")
 
     check("""
-        type Get = (): I64
+        alias Get = (): I64
         save := (): Get =>
             local := 42
             pointer := &local
@@ -331,7 +331,7 @@ with TemporaryDirectory() as tmp:
     # Returned snapshots also work when the result follows an early return
     # and a callable parameter is forwarded by a local helper.
     check("""
-        type Step = (I64): I64
+        alias Step = (I64): I64
         select := (n: I64): Step =>
             add := (x: I64) => x + n
             if n > 0: return add
@@ -354,7 +354,7 @@ with TemporaryDirectory() as tmp:
 
     # A generic receiver and a spread both carry the concrete parameter.
     check("""
-        type Get = (): I64
+        alias Get = (): I64
         call := (f: Get) => f()
         extra := (T: Type, f: Get): I64 => f() + sizeof(T)
         make := (value: I64) => () => value
@@ -380,10 +380,10 @@ with TemporaryDirectory() as tmp:
 
     (root / 'foreign.at').write_text(dedent("""
         header "callbacks.h"
-        type Step = (I64): I64
+        alias Step = (I64): I64
         install := (f: Step): I64
         invoke := (index: I64, n: I64): I64
-        type Action = (): Void
+        alias Action = (): Void
         saveAction := (action: Action): Void
         runAction := (): Void
         store := (n: I64): Void
@@ -530,7 +530,7 @@ with TemporaryDirectory() as tmp:
         ('f := (): Missing => 1', 'unknown type'),
         ('f := (): Bool => 42', "expected type 'Bool'"),
         ('f := (): Bool =>\n  n := 42\n  n', "expected type 'Bool'"),
-        ('type F = (): Bool\nf: F := (): I64 => true', 'incompatible function signature'),
+        ('alias F = (): Bool\nf: F := (): I64 => true', 'incompatible function signature'),
         ('f := (p: I64@): ~I64@ => p', 'writable pointer requires writable storage'),
         ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
         ('f := (): I64[2] => [40, 2]', 'array return types are not supported'),
@@ -539,8 +539,8 @@ with TemporaryDirectory() as tmp:
         ('p := match 1: _: (): I64@ => [42]', 'cannot return a pointer to local array storage'),
         ('f := (x) => x', "expected ':' after parameter name"),
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
-        ('type F = (): I64\nf: F := () =>\n42', 'expected an indented lambda body'),
-        ('type F = (): I64\nf: F := () =>\n  # empty', 'expected an indented lambda body'),
+        ('alias F = (): I64\nf: F := () =>\n42', 'expected an indented lambda body'),
+        ('alias F = (): I64\nf: F := () =>\n  # empty', 'expected an indented lambda body'),
         ('f := (): I64 =>\n  x := 42', 'function must end with an expression'),
         ('f := (): I64 =>\n  while false: 42', 'function must end with an expression'),
         ('f := (x: I64): I64 =>\n  x := 1\n  x', 'duplicate local name'),
@@ -548,18 +548,18 @@ with TemporaryDirectory() as tmp:
         ('f := (): I64 =>\n  n := 42\n  n\nn', 'unknown name'),
         ('f := () => missing', 'unknown name'),
         ('f := (x: I64) => &x', 'cannot return the address of a value parameter'),
-        ('type Number = (I64): I64\nf: Number := (x: I64) => x == 42', 'incompatible function signature'),
-        ('type F = (I64) => I64', "expected ':' before callable result type"),
-        ('type F = (I64): Bool\nn := (x: I64) => x\nf: F := n', 'incompatible function signature'),
-        ('type F = (I64): I64\nn := (x: Bool) => 42\nf: F := n', 'incompatible function signature'),
-        ('type F = (): I64\nn := (x: I64) => 42\nf: F := n', 'incompatible function signature'),
-        ('type F = (I64@): I64\nn := (p: ~I64@) => p[0] += 1\nf: F := n', 'incompatible function signature'),
-        ('type F = (I64): I64\nbad := (f: F) => f()', 'too few arguments'),
-        ('type F = (): I64\nbad := (f: F) => f(1)', 'too many arguments'),
-        ('type F = (Bool): I64\nbad := (f: F) => f(42)', "expected type 'Bool'"),
-        ('type Factory = (F): I64\ntype F = (): Factory', 'cyclic type alias'),
-        ('type F = (): I64\nbad := (f: F) => f + 1', "expected type 'I64'"),
-        ('type F = (): I64\nbad := (f: F) => f = 0', 'assignment requires writable storage'),
+        ('alias Number = (I64): I64\nf: Number := (x: I64) => x == 42', 'incompatible function signature'),
+        ('alias F = (I64) => I64', "expected ':' before callable result type"),
+        ('alias F = (I64): Bool\nn := (x: I64) => x\nf: F := n', 'incompatible function signature'),
+        ('alias F = (I64): I64\nn := (x: Bool) => 42\nf: F := n', 'incompatible function signature'),
+        ('alias F = (): I64\nn := (x: I64) => 42\nf: F := n', 'incompatible function signature'),
+        ('alias F = (I64@): I64\nn := (p: ~I64@) => p[0] += 1\nf: F := n', 'incompatible function signature'),
+        ('alias F = (I64): I64\nbad := (f: F) => f()', 'too few arguments'),
+        ('alias F = (): I64\nbad := (f: F) => f(1)', 'too many arguments'),
+        ('alias F = (Bool): I64\nbad := (f: F) => f(42)', "expected type 'Bool'"),
+        ('alias Factory = (F): I64\nalias F = (): Factory', 'cyclic type alias'),
+        ('alias F = (): I64\nbad := (f: F) => f + 1', "expected type 'I64'"),
+        ('alias F = (): I64\nbad := (f: F) => f = 0', 'assignment requires writable storage'),
         ('bad := (): I64 => op := later(); op()\nlater := () => ops.increment\nimport ops', 'too few arguments'),
         ('self := () => self', 'cannot infer recursive type'),
     ]:

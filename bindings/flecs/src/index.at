@@ -8,7 +8,7 @@ type ecs_component_desc_t:
     entity: ~ecs_entity_t
     type: ~ecs_type_info_t
 type ecs_component_record_t
-type ecs_ctx_free_t = (~Void@): Void
+alias ecs_ctx_free_t = (~Void@): Void
 type ecs_delete_empty_tables_desc_t
 type ecs_entities_t:
     ids: ecs_entity_t@
@@ -19,13 +19,13 @@ type ecs_entity_desc_t:
     name: CChar~@
     symbol: CChar~@
     use_low_id: ~CBool
-type ecs_entity_t = ecs_id_t
+alias ecs_entity_t = ecs_id_t
 type ecs_event_desc_t
-type ecs_fini_action_t = (~ecs_world_t@, ~Void@): Void
-type ecs_flags32_t = U32
-type ecs_flags64_t = U64
-type ecs_id_t = U64
-type ecs_iter_action_t = (~ecs_iter_t@): Void
+alias ecs_fini_action_t = (~ecs_world_t@, ~Void@): Void
+alias ecs_flags32_t = U32
+alias ecs_flags64_t = U64
+alias ecs_id_t = U64
+alias ecs_iter_action_t = (~ecs_iter_t@): Void
 type ecs_iter_t:
     world: ~ecs_world_t@
     count: I32
@@ -36,7 +36,7 @@ type ecs_map_t
 type ecs_observer_desc_t
 type ecs_observer_t
 type ecs_pipeline_desc_t
-type ecs_poly_t = Void
+alias ecs_poly_t = Void
 type ecs_query_count_t:
     results: I32
     entities: I32
@@ -48,7 +48,7 @@ type ecs_query_group_info_t
 type ecs_query_t
 type ecs_ref_t:
     entity: ecs_entity_t
-type ecs_size_t = I32
+alias ecs_size_t = I32
 type ecs_strbuf_t
 type ecs_system_desc_t:
     entity: ~ecs_entity_t

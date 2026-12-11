@@ -89,7 +89,7 @@ with TemporaryDirectory() as temp:
         answer()
     """)
     check("""
-        type Byte = U8
+        alias Byte = U8
         struct Packet: marker: Byte
         highest := (): Byte => 255
         store := (p: ~Byte@, b: Byte): Byte => p@ = b; p@
