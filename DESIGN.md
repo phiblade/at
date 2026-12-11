@@ -823,22 +823,14 @@ A conversion can drop write access to the immediate pointee. All deeper layers m
 
 There is no garbage collection, ownership system, automatic destruction, or defer statement. Allocation and cleanup are explicit. Dangling references, double frees, and invalid memory access remain programmer responsibilities.
 
-Typed allocation uses the C allocator.
+Allocation and release use ordinary functions. A generic function can
+specialize a typed pointer cast around `stdlib.malloc` and `sizeof(T)`. Keep
+allocation size checks and initialization in the wrapper or caller as
+appropriate. Release a C allocation with `stdlib.free`, not an unrelated
+allocator's cleanup. Separately allocated pointees remain the caller's
+responsibility.
 
-```text
-p := alloc(Point)
-buffer := alloc(I64, 100)
-origin := alloc(Point{x = 0, y = 0})
-free(p)
-free(buffer)
-free(origin)
-```
-
-`alloc(T)` and `alloc(T, count)` take a compile-time type and allocate uninitialized storage. The count is an integer evaluated once. A nonpositive count, byte-size overflow, or allocator failure returns a null pointer. `alloc(value)` evaluates the value once before allocation and initializes one object on success. Bare type names in these operands resolve in lexical scope; a local value can shadow a type name.
-
-The result is a writable pointer to the object, except that ordinals retain read-only access. Constructing a structure initializes its read-only fields. Subsequent field writes follow ordinary field permissions. `free(p)` accepts an object pointer to the base of an allocation or the null pointer. It produces no value. Releasing a structure leaves separately allocated pointees under the caller's control.
-
-`realloc(p, count)` evaluates the pointer and integer element count once, in that order. The pointer must designate the base of a live allocation or be a typed null pointer. Its pointee must have a known size. The result has the same pointer type and access permissions. On success, the first `min(oldCount, count)` elements retain their contents, newly added storage is uninitialized, and all pointers into the old allocation become invalid even if the address stays the same. A typed null pointer starts a fresh allocation. A nonpositive count, byte-size overflow, or allocator failure returns `0` and preserves the old allocation. Use `free(p)` to release it.
+`realloc(p, count)` evaluates the pointer and integer element count once, in that order. The pointer must designate the base of a live allocation or be a typed null pointer. Its pointee must have a known size. The result has the same pointer type and access permissions. On success, the first `min(oldCount, count)` elements retain their contents, newly added storage is uninitialized, and all pointers into the old allocation become invalid even if the address stays the same. A typed null pointer starts a fresh allocation. A nonpositive count, byte-size overflow, or allocator failure returns `0` and preserves the old allocation. Use `stdlib.free(p)` to release a C allocation.
 
 GLib supplies containers through runtime bindings. C prefixes map to namespaces, and names adapt to at casing conventions. Exact binding naming is not final.
 

@@ -229,7 +229,6 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >
 > ```julia
 > import @math
-> import @stdlib
 > import @text
 >
 > import geometry as geo
@@ -526,17 +525,10 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Memory, text, and C libraries</summary>
 
-> **Allocating and freeing.** `alloc(I64, count)` reserves an array. `alloc(Samples{…})` allocates and initializes the structure that describes it. If the second allocation fails, `replay` frees the first. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L67-L74)
+> **Allocating and freeing.** The point demo uses ordinary C library calls. `replay` checks the byte count before allocating the decoded samples. If allocating the view fails, it frees the samples. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L67-L84)
 >
 > ```julia
-> replay := (code: I64, count: U32): ~Samples@ =>
->     data := alloc(I64, count)
->     if data == 0: 0
->     else:
->         written := decodeNewestFirst(code, data, count)
->         view := alloc(Samples{data, U32(written)})
->         if view == 0: free(data)
->         view
+> heap := (T: Type) => ~T@($stdlib.malloc(CSize(sizeof(T))))
 > ```
 
 > **Growing a buffer.** `realloc` takes a count of elements and preserves the data already read. The line reader returns `ReadFailed` immediately if growth fails. It updates the pointer and capacity together after a successful allocation. [lines.at](examples/point-demo/src/lines.at#L19-L25)

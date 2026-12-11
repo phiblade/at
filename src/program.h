@@ -167,7 +167,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               RETURN, RESULT_BLOCK, RAISE, ALLOCATE, REALLOCATE, RELEASE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
+               RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Capture {
     struct Expr *source;
@@ -421,7 +421,7 @@ static inline bool retains_condition(const Expr *expr) {
 /* A declaration's expression is its initializer. Only an expression statement has a value. */
 static inline Expr *body_result(const Body *body) {
     Statement *last = body->last;
-    return last && !last->name.text && last->expr && last->expr->kind != RELEASE ? last->expr : NULL;
+    return last && !last->name.text && last->expr ? last->expr : NULL;
 }
 
 struct Function {
@@ -522,7 +522,7 @@ typedef struct {
     bool raises;
     bool uses_range_type;
     bool c_headers[C_HEADER_COUNT];
-    bool uses_alloc, uses_realloc, uses_free;
+    bool uses_realloc;
     bool uses_f32, uses_f64;
     uint32_t native_integer_inputs[N_COUNT];
     uint32_t widen_to_i64; /* Native types whose full range must fit I64 on the target. */

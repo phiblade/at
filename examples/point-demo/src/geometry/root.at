@@ -1,2 +1,8 @@
-import .distance: distanceSquared, measure, Metric, milesPerBlock, squaredLength
-import .point: Offset, Point, translate
+alias distanceSquared = distance.distanceSquared
+alias measure = distance.measure
+alias Metric = distance.Metric
+alias milesPerBlock = distance.milesPerBlock
+alias squaredLength = distance.squaredLength
+alias Offset = point.Offset
+alias Point = point.Point
+alias translate = point.translate

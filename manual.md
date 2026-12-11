@@ -199,30 +199,32 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 
 ## Allocate, resize, and release storage
 
-`alloc(T)` allocates one uninitialized object. `alloc(T, count)` allocates contiguous storage for `count` objects. The compiler resolves `T` at compile time. The count can be a runtime integer. Allocation returns `0` for a nonpositive count, size overflow, or allocator failure.
+Use an ordinary allocator and its matching release function. The bundled C
+library binding exposes `$stdlib.malloc` and `$stdlib.free`. Pass a byte count
+to `malloc`, check for null before dereferencing, and release the base pointer
+once. `$stdlib.free(0)` is a no-op. For a runtime array length, check the count
+and multiplication before calling `malloc`.
 
 ```text
-struct Point: x: I64; y: I64
+heap := (T: Type) => ~T@($stdlib.malloc(CSize(sizeof(T))))
 
-p := alloc(Point{x = 40, y = 2})
-answer := if p == 0: 1
-else: @p.x + @p.y
-free(p)
-answer
+p := heap(I64)
+if p:
+    @p = 42
+    $stdlib.free(p)
 ```
-
-`alloc(value)` evaluates the initializer once, then copies it into the new object on success. This initializes read-only fields as part of construction. The pointer normally grants write access, and field permissions still apply. An ordinal retains its read-only permission. Use `free(p)` once on the base pointer when the allocation is no longer needed. Copies of that pointer share its lifetime. `free(0)` is a no-op.
 
 `realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
 
 ```text
-data: ~I64~@ := alloc(42)
+data: ~I64~@ := heap(I64)
 if data != 0:
+	@data = 42
 	grown := realloc(data, 2)
 	if grown != 0:
 		data = grown
 		data[1] = data[0] + 1
-free(data)
+$stdlib.free(data)
 ```
 
 `nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `alias Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.

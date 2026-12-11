@@ -230,3 +230,14 @@ import-free Warlock or the package manager's build time.
 | `0f7ea09` | Warlock, unchanged imports | 44,362 | 67.69 (66.37–72.81) | 568.86 (562.36–578.64) | 1988.12 (1966.30–2003.86) |
 | Directory aliases | Warlock, unchanged imports | 44,362 | 68.69 (67.13–75.58) | 573.50 (568.93–586.60) | 1994.06 (1952.73–2003.60) |
 | Directory aliases | Warlock, one directory alias | 44,362 | 68.62 (66.06–77.25) | 569.98 (556.94–575.33) | 1979.61 (1972.19–2002.85) |
+
+## Ordinary allocation functions, December 11
+
+Release At builds on arm64 macOS with Apple Clang, eleven measured runs per stage, no linking. The baseline is compiler `32058e2` with the same C-library declarations as the candidate so both build identical inputs. Point Demo uses the migrated example. The Warlock fixture uses `a7fb623` with local allocation-only adaptations in Warlock and its pinned Flecs binding; the same fixture, SDKs and flags were used on both sides. These are compiler-only comparisons, not a benchmark of the allocation migration.
+
+| Compiler | Workload | Generated C lines | At → C (ms) | C → debug object (ms) | C → release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Baseline | Point Demo | 2,433 | 12.45 | 62.30 | 88.53 |
+| Ordinary allocation | Point Demo | 2,433 | 12.01 | 61.25 | 89.75 |
+| Baseline | Warlock | 44,513 | 73.74 | 517.37 | 1965.61 |
+| Ordinary allocation | Warlock | 44,513 | 72.15 | 519.59 | 1977.39 |

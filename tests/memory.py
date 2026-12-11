@@ -26,52 +26,11 @@ with TemporaryDirectory() as temp:
             assert run.returncode == expected, (source, run.returncode)
 
     (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\nalias Number = I64\n")
+    # Former built-in names now have ordinary name resolution.
     check("""
-        import geometry as g
-        make := () => alloc(g.Point{x = 40, y = 1})
-        p := make()
-        @p.y += 1
-        count: ~U64 := 1
-        slots := alloc(g.Number, count += 1)
-        slot := alloc(I64)
-        @slot = @p.x
-        slots[0] = @slot
-        slots[1] = @p.y
-        result := slots[0] + slots[1] if count == 2 else 0
-        free(p)
-        free(slots)
-        free(slot)
-        result
-    """)
-    check("""
-        make := () => alloc(value())
-        value := () => 41
-        p := make()
-        slot := alloc(~I64@)
-        @slot = p
-        slot@@ += 1
-        v := @p
-        free(slot)
-        free(p)
-        v
-    """)
-    check("""
-        bump := (x: ~I64@): I64 => @x += 1; @x
-        x: ~I64 := 40
-        p := alloc(bump(&x))
-        q := alloc(bump(&x))
-        ok := @p == 41 and @q == 42 and x == 42
-        free(p)
-        free(q)
-        42 if ok
-    """)
-    check("p := alloc(I64); free(p)", expected=0)
-    check("free(0)", expected=0)
-    check("""
-        large := (n: U64) => alloc(I64, n)
-        signed := (n: I64) => alloc(U8, n)
-        wrapsToEight: U64 := 2305843009213693953
-        42 if large(wrapsToEight) == 0 and large(U64(-1)) == 0 and signed(-1) == 0 and signed(0) == 0
+        alloc := (count: I64): I64 => count + 1
+        free := (value: I64): I64 => value * 2
+        free(alloc(20))
     """)
 
     check("""
@@ -88,27 +47,8 @@ with TemporaryDirectory() as temp:
         ok := five[4].value == 42
         smaller := realloc(five, 2)
         total := smaller[0].marker + smaller[0].value + smaller[1].marker + smaller[1].value
-        free(smaller)
+        $stdlib.free(smaller)
         total if ok
-    """)
-    check("""
-        p: I64@ := alloc(42)
-        same := realloc(p, 1)
-        answer := @same
-        free(same)
-        answer
-    """)
-    check("""
-        resize := () => realloc(make(), 2)
-        make := () => alloc(40)
-        data := resize()
-        slots := alloc(data)
-        more := realloc(slots, 3)
-        more[0]@ += 2
-        value := @data
-        free(more)
-        free(data)
-        value
     """)
     check("""
         redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@): I64 =>
@@ -117,14 +57,16 @@ with TemporaryDirectory() as temp:
             2
         counted := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; p
         calls: ~I64 := 0
-        first: ~I64~@ := alloc(40)
-        other := alloc(2)
+        first: ~I64~@ := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
+        other := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
+        @first = 40
+        @other = 2
         resized := realloc(first, redirect(&first, other, &calls))
         again := realloc(counted(resized, &calls), calls *= 2)
         ok := calls == 4 and first == other
         answer := @again + @first
-        free(again)
-        free(other)
+        $stdlib.free(again)
+        $stdlib.free(other)
         answer if ok
     """)
     check("""
@@ -157,31 +99,13 @@ with TemporaryDirectory() as temp:
     check("""
         alias Number = I64
         sizeOfLocal := (Number: U8) => sizeof(Number)
-        copyLocal := (Number: U8) => alloc(Number)
-        p := copyLocal(41)
-        result := @p + sizeOfLocal(0)
-        free(p)
-        result
+        41 + sizeOfLocal(0)
     """)
-
-    # Force allocator failure. An initializer still runs once, and its value is never stored through null.
-    check("""
-        bump := (p: ~I64@): I64 => @p += 1; @p
-        n: ~I64 := 0
-        p := alloc(bump(&n))
-        live := p != 0
-        free(p)
-        if n != 1: 99
-        else: 42 if live else 17
-    """)
-    (root / "failure.c").write_text("#include <stddef.h>\nvoid *fail_alloc(size_t n) { (void)n; return NULL; }\n")
-    subprocess.run([cc, "-std=c11", "-pedantic-errors", "-Dmalloc=fail_alloc",
-                    "main.c", "failure.c", "-o", "failure"], cwd=root, check=True)
-    assert subprocess.run([root / "failure"], cwd=root, timeout=5).returncode == 17
 
     # Invalid counts must bypass libc (especially zero). A real resize failure keeps the old block live.
     check("""
-        p := alloc(42)
+        p := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
+        @p = 42
         zero := realloc(p, 0) == 0
         negative := realloc(p, -1) == 0
         overflow := realloc(p, 2305843009213693953) == 0
@@ -190,10 +114,10 @@ with TemporaryDirectory() as temp:
         answer: ~I64 := 0
         if resized == 0:
             answer = @p - 25
-            free(p)
+            $stdlib.free(p)
         else:
             answer = @resized
-            free(resized)
+            $stdlib.free(resized)
         answer if zero and negative and overflow and wide
     """)
     (root / "failure.c").write_text(dedent("""
@@ -209,27 +133,18 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([root / "failure"], cwd=root, timeout=5).returncode == 17
 
     for source, message in [
-        ("alloc()", "expected an expression"),
-        ("free(0, 0)", "expected ')'"),
-        ("p := alloc(42, 3)", "counted allocation requires a type"),
-        ("p := alloc(I64, 1.5)", "allocation count must be an integer"),
-        ("p := alloc(Void)", "complete object type"),
-        ("import @cstdio\nsizeof(cstdio.FILE)", "complete object type"),
+        ("alloc(I64)", "unknown function"),
+        ("free(0)", "unknown function"),
+        ("sizeof($cstdio.FILE)", "complete object type"),
         ("sizeof(unknown)", "unknown name"),
-        ("free(42)", "object pointer"),
-        ("free([1, 2])", "object pointer"),
-        ("x := free(0)", "does not produce a value"),
-        ("p := alloc(1); realloc(p)", "element count"),
-        ("p := alloc(1); realloc(p, 2, 3)", "expected ')'"),
+        ("p: ~I64@ := 0; realloc(p)", "element count"),
+        ("p: ~I64@ := 0; realloc(p, 2, 3)", "expected ')'"),
         ("realloc(0, 2)", "pointer to a complete object type"),
         ("realloc([1, 2], 3)", "pointer to a complete object type"),
         ("f := (): I64 => 42\nrealloc(f, 3)", "pointer to a complete object type"),
         ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
-        ("import @cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
-        ("p := alloc(1); realloc(p, true)", "allocation count must be an integer"),
-        ("p: I64@ := alloc(1); grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
-        ("f := (): I64@ => x := 1; p := alloc(&x); q := realloc(p, 2); @q", "return the address of a local"),
-        ("f := (): I64@ => x := 1; p := alloc(&x); q := @p; free(p); q", "return the address of a local"),
-        ("struct S: n: I64\np := alloc(S{1}); @p.n = 3", "requires writable storage"),
+        ("p := $cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
+        ("p: ~I64@ := 0; realloc(p, true)", "allocation count must be an integer"),
+        ("p: I64@ := 0; grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
     ]:
         check(source, error=message)
