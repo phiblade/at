@@ -80,6 +80,9 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-11 | `3d9399b` | point-demo · `7b49b15` | 2,360 | 10.46 (10.18–11.11) | 54.77 (53.63–56.20) | 81.74 (81.39–84.85) |
 | 2026-12-11 | `7b49b15` | warlock-at · `240c173` | 44,362 | 68.02 (65.12–72.10) | 518.80 (509.05–566.51) | 1961.41 (1931.59–1999.85) |
 | 2026-12-11 | `3d9399b` | warlock-at · `240c173` | 44,362 | 69.35 (67.10–76.29) | 519.32 (512.84–624.28) | 1972.78 (1955.01–2003.77) |
+| 2026-12-11 | `833a5a0` | point-demo · same source | 2,360 | 11.71 (11.25–12.45) | 58.16 (55.51–59.51) | 83.81 (82.59–88.66) |
+| 2026-12-11 | `d824e87` | point-demo · same source | 2,360 | 11.73 (10.90–12.38) | 58.10 (55.97–98.00) | 84.40 (80.97–93.89) |
+| 2026-12-11 | `d824e87` | warlock-at · `240c173` (alias spelling) | 44,362 | 69.49 (67.19–77.59) | 519.43 (514.02–580.76) | 1992.68 (1956.52–2032.87) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -145,6 +148,8 @@ python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/at" s
 The runner can also time an older compiler when you pass its executable as the first argument. Append a row when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, SDKs, and flags fixed. For point-demo, run the newer compiler from the pinned example checkout. Record changes to those conditions alongside the new rows.
 
 The December 11 alias-keyword comparison used arm64 macOS, Apple Clang 21, and release At builds. Warlock used the bindings pinned at `240c173` with Flecs 4.2.0, SDL 3.4.20, SDL_ttf 3.2.2, and Box2D 3.1.1 headers. The after inputs changed only the type-alias spelling in the workloads, bundled library, and pinned binding sources. Generated C line counts stayed the same.
+
+The value-alias comparison used the same host, C flags, and alias-spelling inputs as the preceding keyword change. Its Warlock baseline is the `3d9399b` row; Point Demo was rerun back-to-back with both compilers. Neither workload uses the new value-alias feature.
 
 ## Compiler changes
 
