@@ -200,20 +200,18 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 ## Allocate, resize, and release storage
 
 Use an ordinary allocator and its matching release function. The bundled C
-library binding exposes `stdlib.malloc` and `stdlib.free`. Pass a byte count
+library binding exposes `$stdlib.malloc` and `$stdlib.free`. Pass a byte count
 to `malloc`, check for null before dereferencing, and release the base pointer
-once. `stdlib.free(0)` is a no-op. For a runtime array length, check the count
+once. `$stdlib.free(0)` is a no-op. For a runtime array length, check the count
 and multiplication before calling `malloc`.
 
 ```text
-import @stdlib
-
-heap := (T: Type) => ~T@(stdlib.malloc(CSize(sizeof(T))))
+heap := (T: Type) => ~T@($stdlib.malloc(CSize(sizeof(T))))
 
 p := heap(I64)
 if p:
     @p = 42
-    stdlib.free(p)
+    $stdlib.free(p)
 ```
 
 `realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
@@ -226,7 +224,7 @@ if data != 0:
 	if grown != 0:
 		data = grown
 		data[1] = data[0] + 1
-stdlib.free(data)
+$stdlib.free(data)
 ```
 
 `nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `alias Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.

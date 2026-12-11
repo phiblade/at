@@ -13,7 +13,7 @@ with TemporaryDirectory() as temp:
     root = Path(temp)
 
     def check(source, expected=42, error=None):
-        (root / "main.at").write_text("import @stdlib\n" + dedent(source).strip() + "\n")
+        (root / "main.at").write_text(dedent(source).strip() + "\n")
         env = os.environ.copy()
         if error:
             env["CC"] = str(root / "absent-cc")
@@ -47,7 +47,7 @@ with TemporaryDirectory() as temp:
         ok := five[4].value == 42
         smaller := realloc(five, 2)
         total := smaller[0].marker + smaller[0].value + smaller[1].marker + smaller[1].value
-        stdlib.free(smaller)
+        $stdlib.free(smaller)
         total if ok
     """)
     check("""
@@ -57,16 +57,16 @@ with TemporaryDirectory() as temp:
             2
         counted := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; p
         calls: ~I64 := 0
-        first: ~I64~@ := ~I64@(stdlib.malloc(CSize(sizeof(I64))))
-        other := ~I64@(stdlib.malloc(CSize(sizeof(I64))))
+        first: ~I64~@ := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
+        other := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
         @first = 40
         @other = 2
         resized := realloc(first, redirect(&first, other, &calls))
         again := realloc(counted(resized, &calls), calls *= 2)
         ok := calls == 4 and first == other
         answer := @again + @first
-        stdlib.free(again)
-        stdlib.free(other)
+        $stdlib.free(again)
+        $stdlib.free(other)
         answer if ok
     """)
     check("""
@@ -104,7 +104,7 @@ with TemporaryDirectory() as temp:
 
     # Invalid counts must bypass libc (especially zero). A real resize failure keeps the old block live.
     check("""
-        p := ~I64@(stdlib.malloc(CSize(sizeof(I64))))
+        p := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
         @p = 42
         zero := realloc(p, 0) == 0
         negative := realloc(p, -1) == 0
@@ -114,10 +114,10 @@ with TemporaryDirectory() as temp:
         answer: ~I64 := 0
         if resized == 0:
             answer = @p - 25
-            stdlib.free(p)
+            $stdlib.free(p)
         else:
             answer = @resized
-            stdlib.free(resized)
+            $stdlib.free(resized)
         answer if zero and negative and overflow and wide
     """)
     (root / "failure.c").write_text(dedent("""
@@ -135,7 +135,7 @@ with TemporaryDirectory() as temp:
     for source, message in [
         ("alloc(I64)", "unknown function"),
         ("free(0)", "unknown function"),
-        ("import @cstdio\nsizeof(cstdio.FILE)", "complete object type"),
+        ("sizeof($cstdio.FILE)", "complete object type"),
         ("sizeof(unknown)", "unknown name"),
         ("p: ~I64@ := 0; realloc(p)", "element count"),
         ("p: ~I64@ := 0; realloc(p, 2, 3)", "expected ')'"),
@@ -143,7 +143,7 @@ with TemporaryDirectory() as temp:
         ("realloc([1, 2], 3)", "pointer to a complete object type"),
         ("f := (): I64 => 42\nrealloc(f, 3)", "pointer to a complete object type"),
         ("p: ~Void@ := 0; realloc(p, 2)", "pointer to a complete object type"),
-        ("import @cstdio\np := cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
+        ("p := $cstdio.tmpfile(); realloc(p, 2)", "pointer to a complete object type"),
         ("p: ~I64@ := 0; realloc(p, true)", "allocation count must be an integer"),
         ("p: I64@ := 0; grown := realloc(p, 2); grown@ = 8", "requires writable storage"),
     ]:
