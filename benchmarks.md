@@ -76,6 +76,10 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-08 | `3f8a68f` | point-demo · `d6a67b5`, annotated³ | 2,287 | 3.97 (3.58–5.08) | 65.90 (61.56–72.14) | 128.82 (123.10–174.77) |
 | 2026-12-08 | `0ecad34` | warlock-at · `bf4a469`, annotated³ | 25,246 | 33.76 (29.42–65.73) | 714.48 (609.89–756.86) | 1,556.08 (1,473.29–1,693.12) |
 | 2026-12-08 | `3f8a68f` | warlock-at · `bf4a469`, annotated³ | 25,246 | 32.52 (29.60–42.27) | 658.08 (606.49–724.35) | 1,548.72 (1,477.93–1,696.85) |
+| 2026-12-11 | `7b49b15` | point-demo · `7b49b15` | 2,360 | 10.28 (10.03–10.65) | 55.29 (53.94–56.99) | 81.56 (80.72–85.43) |
+| 2026-12-11 | `3d9399b` | point-demo · `7b49b15` | 2,360 | 10.46 (10.18–11.11) | 54.77 (53.63–56.20) | 81.74 (81.39–84.85) |
+| 2026-12-11 | `7b49b15` | warlock-at · `240c173` | 44,362 | 68.02 (65.12–72.10) | 518.80 (509.05–566.51) | 1961.41 (1931.59–1999.85) |
+| 2026-12-11 | `3d9399b` | warlock-at · `240c173` | 44,362 | 69.35 (67.10–76.29) | 519.32 (512.84–624.28) | 1972.78 (1955.01–2003.77) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -139,6 +143,8 @@ python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/at" s
 ```
 
 The runner can also time an older compiler when you pass its executable as the first argument. Append a row when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, SDKs, and flags fixed. For point-demo, run the newer compiler from the pinned example checkout. Record changes to those conditions alongside the new rows.
+
+The December 11 alias-keyword comparison used arm64 macOS, Apple Clang 21, and release At builds. Warlock used the bindings pinned at `240c173` with Flecs 4.2.0, SDL 3.4.20, SDL_ttf 3.2.2, and Box2D 3.1.1 headers. The after inputs changed only the type-alias spelling in the workloads, bundled library, and pinned binding sources. Generated C line counts stayed the same.
 
 ## Compiler changes
 
