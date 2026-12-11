@@ -91,12 +91,12 @@ def generate(header, clang_args):
                 raise Unsupported(spelling)
             params = [translate(arg, needed) for arg in proto.argument_types()]
             result = translate(proto.get_result(), needed)
-            declarations[spelling] = f'type {spelling} = ({", ".join(params)}): {result}'
+            declarations[spelling] = f'alias {spelling} = ({", ".join(params)}): {result}'
         else:
             if canonical.kind == c.TypeKind.ENUM:
                 raise Unsupported(spelling)
             result = translate(decl, needed)
-            declarations[spelling] = f'type {spelling} = {result}'
+            declarations[spelling] = f'alias {spelling} = {result}'
         return spelling
 
     used = set()

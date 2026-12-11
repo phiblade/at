@@ -466,17 +466,17 @@ with TemporaryDirectory() as tmp:
     # The importing file has its own Count. Resolve Packet in its defining file
     # and compare the canonical Result to the independently inferred return.
     (root / "wire.at").write_text(dedent("""
-        type Result = Count | Failure
-        type Packet = Frame
-        type Count = I64
+        alias Result = Count | Failure
+        alias Packet = Frame
+        alias Count = I64
         enum Failure: Empty
         struct Frame: value: Result
         encode := (ok: Bool) => 0 if ok else Empty
     """))
     check("""
         import wire as w
-        type Count = Bool
-        type Answer = w.Result
+        alias Count = Bool
+        alias Answer = w.Result
         value := (v: Answer): w.Count =>
             match v:
                 w.Count: (n) => n + 40
@@ -488,10 +488,10 @@ with TemporaryDirectory() as tmp:
     check("""
         struct Box: n: I64
         struct Other: n: I64
-        type Result = Count | Box
-        type Full = Result | Bool
-        type Count = I64
-        type Overlap = Other | Box | I64
+        alias Result = Count | Box
+        alias Full = Result | Bool
+        alias Count = I64
+        alias Overlap = Other | Box | I64
         number := (x: Result): I64 =>
             match x:
                 Box: (b) => b.n
@@ -519,8 +519,8 @@ with TemporaryDirectory() as tmp:
     check("""
         enum Even from 0 to 6 by 2: Zero; Two
         enum Odd from 1 to 3: One
-        type Number = I64 | Even
-        type Keys = Even | Odd
+        alias Number = I64 | Even
+        alias Keys = Even | Odd
         classify := (v: I64 | ordinal): I64 =>
             match v:
                 Number: (n) => 10 if n is Even else 20
@@ -535,8 +535,8 @@ with TemporaryDirectory() as tmp:
         42 if classify(Zero) == 10 and classify(0) == 20 and classify(One) == 30 and one(Two) == 1 and covered(One) == 1 and lengths[1] == 40
     """)
     check("""
-        type CellPtr = ~Cell@
-        type Value = I64 | Bool
+        alias CellPtr = ~Cell@
+        alias Value = I64 | Bool
         struct Cell: v: ~Value
         set := (p: CellPtr, n: I64): Void => @p.v = n
         number := (p: Value@): I64 =>
@@ -548,7 +548,7 @@ with TemporaryDirectory() as tmp:
         number(&cells[0].v)
     """)
     check("""
-        type List = Node
+        alias List = Node
         struct Node: next: List@; n: I64
         first := List{0, 42}
         second := Node{&first, 0}
@@ -556,7 +556,7 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Ref = ~I64@
+        alias Ref = ~I64@
         number: ~I64 := 0
         ref: ~Ref := 0
         ref = &number
@@ -567,9 +567,9 @@ with TemporaryDirectory() as tmp:
     """)
 
     check("""
-        type Ref = I64@
-        type Slot = Ref@
-        type Load = (Slot): Ref
+        alias Ref = I64@
+        alias Slot = Ref@
+        alias Load = (Slot): Ref
         read := (slot: I64@@) => slot@
         inspect := (v: Slot | Bool) =>
             match v:
@@ -580,31 +580,33 @@ with TemporaryDirectory() as tmp:
         inspect(slot) if f(slot) == p
     """)
 
-    (root / "a.at").write_text("import b\ntype First = b.Second\n")
-    (root / "b.at").write_text("import a\ntype Second = I64 | a.First\n")
+    (root / "a.at").write_text("import b\nalias First = b.Second\n")
+    (root / "b.at").write_text("import a\nalias Second = I64 | a.First\n")
     check("import a", "cyclic type alias")
 
     for source, message in [
-        ("type Bad = I64~@", "binding mutability is not allowed"),
+        ("type A = I64", "use 'alias Name = Type'"),
+        ("alias A", "expected '=' after type alias name"),
+        ("alias Bad = I64~@", "binding mutability is not allowed"),
         ("f := (v: I64 | ~U8@) => match v: I64: 0", "missing coverage for '~U8@'"),
-        ("type A = A", "cyclic type alias"),
-        ("type A = B@\ntype B = A", "cyclic type alias"),
-        ("type Unused = Missing", "unknown type"),
-        ("type A = I64\ntype A = Bool", "type alias name already in use"),
-        ("struct A: n: I64\ntype A = I64", "type alias name already in use"),
-        ("type A = I64\nstruct A: n: I64", "structure name already in use"),
-        ("type A = Bool\nA := () => 1", "function name conflicts"),
-        ("type wire = Bool\nimport wire", "import name already in use"),
-        ("type I64 = Bool", "type alias name already in use"),
-        ("enum Table: Item\ntype Item = Bool", "name already in use"),
-        ("type Pair = Bool | I64\ntype Bad = U8 | Pair | Bool", "duplicate variant alternative"),
+        ("alias A = A", "cyclic type alias"),
+        ("alias A = B@\nalias B = A", "cyclic type alias"),
+        ("alias Unused = Missing", "unknown type"),
+        ("alias A = I64\nalias A = Bool", "type alias name already in use"),
+        ("struct A: n: I64\nalias A = I64", "type alias name already in use"),
+        ("alias A = I64\nstruct A: n: I64", "structure name already in use"),
+        ("alias A = Bool\nA := () => 1", "function name conflicts"),
+        ("alias wire = Bool\nimport wire", "import name already in use"),
+        ("alias I64 = Bool", "type alias name already in use"),
+        ("enum Table: Item\nalias Item = Bool", "name already in use"),
+        ("alias Pair = Bool | I64\nalias Bad = U8 | Pair | Bool", "duplicate variant alternative"),
         ("v: Bool | U8 := 256", "outside U8 range"),
-        ("type P = I64@\nf := (p: ~P) => 0", "rebinding pointer parameters"),
+        ("alias P = I64@\nf := (p: ~P) => 0", "rebinding pointer parameters"),
         ("f := (v: ~I64~@@ | Bool) => match v: Bool: 0", "missing coverage for '~I64~@@'"),
-        ("type Loop = Box | I64\nstruct Box: v: Loop", "recursive structure has no finite"),
-        ("type AB = I64 | Bool\nf := (v: AB | U8) => match v: AB: 0", "missing coverage"),
-        ("type AB = I64 | Bool\nf := (v: U8@) => v is AB", "cannot match the subject"),
-        ("type AB = I64 | Bool\nf := (v: AB | U8) => if v is AB: &v", "bind the narrowed variant"),
+        ("alias Loop = Box | I64\nstruct Box: v: Loop", "recursive structure has no finite"),
+        ("alias AB = I64 | Bool\nf := (v: AB | U8) => match v: AB: 0", "missing coverage"),
+        ("alias AB = I64 | Bool\nf := (v: U8@) => v is AB", "cannot match the subject"),
+        ("alias AB = I64 | Bool\nf := (v: AB | U8) => if v is AB: &v", "bind the narrowed variant"),
         ("f := (v: I64 | Bool) => v is U8@", "cannot match the subject"),
         ("f := (v: I64 | Bool) => v is MissingType", "unknown type"),
         ("f := (v: Bool) => v is", "expected a type name"),

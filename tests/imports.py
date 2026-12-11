@@ -142,7 +142,7 @@ with TemporaryDirectory() as temp:
     tools.mkdir()
     index = tools / "index.at"
     index.write_text("import .shape as shapes\nimport .shape: Point as P\nimport .ops: answer as solve\n")
-    (tools / "shape.at").write_text("struct Point: x: I64\ntype Byte = U8\n")
+    (tools / "shape.at").write_text("struct Point: x: I64\nalias Byte = U8\n")
     (tools / "ops.at").write_text("import .shape: Point\nanswer := (p: Point) => helper(p.x)\n"
                                   "helper := (x: I64) => x + 1\n")
     entry.write_text("import tools as t\nimport tools: solve as answer\nimport tools.shapes: Byte as Byte\n"
@@ -281,7 +281,7 @@ with TemporaryDirectory() as temp:
     for module in [
         "value := later\nlater := 42\n",
         "value := outer()\nouter := () => inner()\ninner := () => later\nlater := 42\n",
-        "type Read = (): I64\napply := (f: Read) => f()\n"
+        "alias Read = (): I64\napply := (f: Read) => f()\n"
         "value := apply(() => later)\nlater := 42\n",
     ]:
         (pkg / "left.at").write_text(module)
@@ -336,7 +336,7 @@ with TemporaryDirectory() as temp:
     # callback mentions a later variant. A literal borrowed in a constructor
     # has backing storage after its initializer's conditional arm exits.
     (pkg / "left.at").write_text(
-        "type Number = I64 | Bool\nreader := () => item\nitem: Number := 40\n"
+        "alias Number = I64 | Bool\nreader := () => item\nitem: Number := 40\n"
         "struct View: data: I64@\n"
         "view := View{[2]} if true else View{[3]}\n"
         "add := (n: Number) =>\n  match n:\n    I64: (v) => v + view.data[0]\n    _: 0\n"

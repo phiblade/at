@@ -11,7 +11,7 @@ atol := (s: CChar@): CLong
 atoll := (s: CChar@): CLongLong
 atof := (s: CChar@): CDouble
 
-type Compare = (Void@, Void@): CInt
+alias Compare = (Void@, Void@): CInt
 qsort := (data: ~Void@, count: CSize, size: CSize, compare: Compare): Void
 
 srand := (seed: CUInt): Void

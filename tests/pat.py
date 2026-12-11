@@ -150,7 +150,7 @@ if value == 3:
     # Imports break after the colon. Union aliases keep their first member on
     # the header. Exactly 100 columns stays compact, regardless of item count.
     for prefix, sep, flag in [("import zoo: ", ", ", "--vertical-imports"),
-                              ("type Choice = ", " | ", "--vertical-alternatives")]:
+                              ("alias Choice = ", " | ", "--vertical-alternatives")]:
         names = [f"Member{i:02}" for i in range(17)]
         short = prefix + sep.join(["A", "B"]) + "\n"
         assert layout(short.replace(sep, sep.rstrip() + "\n    "), flag, "0") == short
@@ -183,22 +183,22 @@ if value == 3:
     labels = [f"LongAlternative{i:02}" for i in range(8)]
     (root / "choices.at").write_text("".join(f"struct {label}: n: I64\n" for label in labels))
     sample = ("import choices: " + ", ".join(reversed(labels)) + "\n" +
-              "type Value = " + " | ".join(labels) + "\n" +
+              "alias Value = " + " | ".join(labels) + "\n" +
               "pick := (v: Value): I64 => match v:\n"
               f"    {labels[0]}: (part: {labels[0]}) => part.n\n    _: 0\n" +
               f"pick({labels[0]}{{42}})\n")
     for opts in [(), ("--vertical-alternatives", "0", "--vertical-imports", "0")]:
         formatted = layout(sample, *opts)
         assert formatted.startswith("import choices:\n        " + labels[0] + ",")
-        assert "type Value = " + labels[0] + " |" in formatted
+        assert "alias Value = " + labels[0] + " |" in formatted
         run(at, "main.at", "-o", "game")
         assert subprocess.run([root / "game"]).returncode == 42
     independent = layout(sample, "--vertical-imports", "0", "--vertical-alternatives", "16")
     assert "LongAlternative00, LongAlternative01," in independent
-    assert "type Value = LongAlternative00 |\n        LongAlternative01 |" in independent
-    assert layout("type Either = ~one.Position@ |\n    two.Velocity~@\n") == (
-        "type Either = ~one.Position@ | two.Velocity~@\n")
-    annotated_union = "type Foo = One | # explanation\n    Two |\n\n    Three\n"
+    assert "alias Value = LongAlternative00 |\n        LongAlternative01 |" in independent
+    assert layout("alias Either = ~one.Position@ |\n    two.Velocity~@\n") == (
+        "alias Either = ~one.Position@ | two.Velocity~@\n")
+    annotated_union = "alias Foo = One | # explanation\n    Two |\n\n    Three\n"
     assert layout(annotated_union) == annotated_union
     assert layout("a := one | two\n") == "a := one | two\n"
 
@@ -207,7 +207,7 @@ if value == 3:
     ordered = "Broken!, io.Aborted!, io.Zed!, A | B, files.Missing, Zoo"
     for template in [
         "read := (): I64 throws {} => 1",
-        "type Reader = (): I64 throws {}",
+        "alias Reader = (): I64 throws {}",
         "read := (): I64 throws {}",
         "consume((): I64 throws {} => 1)",
         "read := (): I64 throws {} => match value:\n    _: 1",
@@ -230,8 +230,8 @@ if value == 3:
     native = "draw := (" + ", ".join(params[:8]) + "): I64\n"
     assert layout(native).splitlines() == ["draw := (", *["        " + p + "," for p in params[:7]],
                                             "        " + params[7], "): I64"]
-    alias = "type Fn = (I64): I64 throws " + ", ".join(errors[:12]) + "\n"
-    assert layout(alias).startswith("type Fn = (I64): I64 throws\n        Failure00,\n")
+    alias = "alias Fn = (I64): I64 throws " + ", ".join(errors[:12]) + "\n"
+    assert layout(alias).startswith("alias Fn = (I64): I64 throws\n        Failure00,\n")
     nested_decl = "    " + signature(params[:6], errors[:9]).replace("\n    1", "\n        1")
     assert "\n            argument00: I64,\n" in layout(nested_decl)
     assert "\n    ): I64 throws\n            Failure00," in layout(nested_decl)

@@ -200,7 +200,7 @@ with TemporaryDirectory() as temp:
         "f := () => if true: return 42",
         "f := () => match 1:\n  _: x := 42; x",
         "f := () => 2 + (if true: x := 40; x\nelse: 0)",
-        "type F = (): I64\nf: F := () => x := 42; x",
+        "alias F = (): I64\nf: F := () => x := 42; x",
         "f := (): I64 => match 1: _: () => x := 42; x",
         "g := (T: Type) => x := sizeof(T); x",
     ]:

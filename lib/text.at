@@ -1,6 +1,6 @@
 import @stdio
 
-type Arg = U8@ | I64
+alias Arg = U8@ | I64
 
 # Compare NUL-terminated strings in unsigned byte order.
 compare := (left: U8@, right: U8@): I64 =>

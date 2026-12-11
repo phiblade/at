@@ -131,7 +131,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >     dx: I64
 >     dy: I64
 >
-> type Metric = (I64, I64): I64
+> alias Metric = (I64, I64): I64
 > measure := (step: Offset, metric: Metric): I64 =>
 >     metric(..step)
 >
@@ -267,7 +267,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Functions as arguments.** `Metric` names a function type. `distanceSquared` passes a named function to `measure`, which reads both points through `@` and spreads the displacement’s fields into the callback with `..`. The last expression supplies the result. [geometry/distance.at](examples/point-demo/src/geometry/distance.at#L5-L12)
 >
 > ```julia
-> type Metric = (I64, I64): I64
+> alias Metric = (I64, I64): I64
 >
 > distanceSquared := (a: point.Point@, b: point.Point@): I64 =>
 >     measure(a, b, squaredLength)
@@ -426,7 +426,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     InvalidInput
 >     InvalidReading
 >
-> type EncodeResult = I64 | EncodeError
+> alias EncodeResult = I64 | EncodeError
 > ```
 
 > **Testing a variant.** Subtracting pointers counts elements. `Samples` pairs the first address with the count, and `..view` passes both to `encode`. The `is I64` check makes the packed integer available on the matching branch. [main.at](examples/point-demo/src/main.at#L74-L77)
@@ -484,8 +484,8 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > struct MissingBuffer: count: U32
 > struct UnreadableTrace: count: U32
 >
-> type SampleFailure = MissingSample | MissingBuffer
-> type SampleReader = (Samples): I64@ throws UnreadableTrace
+> alias SampleFailure = MissingSample | MissingBuffer
+> alias SampleReader = (Samples): I64@ throws UnreadableTrace
 >
 > sampleAt := (view: Samples, index: I64): I64@ throws SampleFailure =>
 >     if index < 0 or index >= view.count:

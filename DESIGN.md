@@ -436,7 +436,7 @@ A lambda copies the enclosing locals and parameters it uses when the literal is 
 Callable type aliases use `(parameter types): result type`. Parameter names are local to the function definition.
 
 ```text
-type Operation = (I64, I64): I64
+alias Operation = (I64, I64): I64
 ```
 
 A named function used as a value has its declared parameter types and its declared or inferred result type. Positional signatures require identical types in order, including pointer access permissions. Each parameter’s local binding mutability applies inside the function. Callable values use ordinary call syntax, including callable fields and returned callbacks. The call evaluates the callee once, then evaluates the arguments from left to right. The C11 backend uses a function pointer for a noncapturing callable and an inline environment passed to a shared function for a concrete closure.
@@ -458,8 +458,8 @@ Omitting `throws` promises that no checked exception or panic escapes. The compi
 A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract.
 
 ```text
-type Reader = (I64): I64 throws ReadError
-type CachedReader = (I64): I64 throws ReadError, BrokenCache!
+alias Reader = (I64): I64 throws ReadError
+alias CachedReader = (I64): I64 throws ReadError, BrokenCache!
 ```
 
 | Call | Behavior |
@@ -600,7 +600,7 @@ Members share storage. The programmer tracks which member can be read.
 
 ```text
 enum Status: Ok; Missing
-type Reply = I64 | Status
+alias Reply = I64 | Status
 
 reply := (found: Bool): Reply =>
 	0 if found else Missing
@@ -612,7 +612,7 @@ exitCode := (result: Status | I64): I64 =>
 		Missing: 1
 ```
 
-A file-level `type Name = T` gives an existing type another name. The right-hand side can be a named type, a pointer, a `|` variant, or a positional callable signature. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
+A file-level `alias Name = T` gives an existing type another name. The right-hand side can be a named type, a pointer, a `|` variant, or a positional callable signature. The right-hand side resolves in the declaring file and may refer to later declarations. Other files can use `module.Name` through a direct import. Alias cycles and duplicate alternatives after expansion are compile errors.
 
 In an `is` test or a `match` arm, a variant alias matches any of its alternatives. For example, `reply is Reply` accepts an integer or a `Status` ordinal and checks the ordinal against the enum's keys. A matching arm can pass the tagged value to its lambda. To take the address of a narrowed variant with a different set of alternatives, bind the narrowed value to a local first.
 

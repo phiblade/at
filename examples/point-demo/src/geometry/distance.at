@@ -2,7 +2,7 @@ import .point
 
 milesPerBlock: Float := 0.5
 
-type Metric = (I64, I64): I64
+alias Metric = (I64, I64): I64
 
 distanceSquared := (a: point.Point@, b: point.Point@): I64 =>
 	measure(a, b, squaredLength)

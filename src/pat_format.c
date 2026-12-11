@@ -351,7 +351,7 @@ static bool signature(const Layout *l, size_t base)
         int kind = p[open].token.kind;
         if (kind == '(' && (!open || p[open - 1].token.kind == TOK_BIND ||
                             p[open - 1].token.kind == ':' ||
-                            (p[open - 1].token.kind == '=' && token_is(p[0].token, "type"))))
+                            (p[open - 1].token.kind == '=' && token_is(p[0].token, "alias"))))
             break;
         if (opening(kind)) open = p[open].mate;
         ++open;
@@ -363,7 +363,7 @@ static bool signature(const Layout *l, size_t base)
     size_t arrow = signature_end(l, open);
     if (arrow == l->count) {
         bool native = open == 2 && p[0].token.kind == TOK_NAME && p[1].token.kind == TOK_BIND;
-        bool alias = open == 3 && token_is(p[0].token, "type") && p[2].token.kind == '=';
+        bool alias = open == 3 && token_is(p[0].token, "alias") && p[2].token.kind == '=';
         if (!native && !alias) return false;
     } else if (p[arrow].token.kind != TOK_ARROW) return false;
     size_t end = arrow + (arrow < l->count);
@@ -425,7 +425,7 @@ static void embedded_headers(const Layout *l, const char *end)
 
 static bool alias_rhs(const Layout *l)
 {
-    return l->count > 3 && token_is(l->parts[0].token, "type") && l->parts[1].token.kind == TOK_NAME &&
+    return l->count > 3 && token_is(l->parts[0].token, "alias") && l->parts[1].token.kind == TOK_NAME &&
            l->parts[2].token.kind == '=' && l->parts[3].token.kind != '(';
 }
 

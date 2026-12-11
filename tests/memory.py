@@ -25,7 +25,7 @@ with TemporaryDirectory() as temp:
             run = subprocess.run([root / "main"], cwd=root, timeout=5)
             assert run.returncode == expected, (source, run.returncode)
 
-    (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\ntype Number = I64\n")
+    (root / "geometry.at").write_text("struct Point: x: I64; y: ~I64\nalias Number = I64\n")
     check("""
         import geometry as g
         make := () => alloc(g.Point{x = 40, y = 1})
@@ -140,7 +140,7 @@ with TemporaryDirectory() as temp:
     check("""
         import geometry
         struct Padded: marker: U8; value: I64
-        type Callback = (I64): Bool
+        alias Callback = (I64): Bool
         missing := (): U8
         x: ~I64 := 0
         p: I64@ := 0
@@ -155,7 +155,7 @@ with TemporaryDirectory() as temp:
     (root / "startup.at").write_text("bytes := sizeof(read())\nread := () => later\nlater := 42\n")
     check("import startup\n42 if startup.bytes == 8")
     check("""
-        type Number = I64
+        alias Number = I64
         sizeOfLocal := (Number: U8) => sizeof(Number)
         copyLocal := (Number: U8) => alloc(Number)
         p := copyLocal(41)

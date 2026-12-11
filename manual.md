@@ -211,7 +211,7 @@ if data != 0:
 free(data)
 ```
 
-`nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `type Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.
+`nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `alias Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.
 
 `alignof(T)` gives the target C11 alignment of a complete type in bytes as an `I64`.
 
@@ -256,7 +256,7 @@ A named function with a `Structure` parameter accepts either kind and specialize
 A callable type lists its positional parameter types, followed by `:` and its result type. A named function supplies its address when used as a value.
 
 ```text
-type Transform = (I64): I64
+alias Transform = (I64): I64
 
 twice := (f: Transform, x: I64): I64 => f(f(x))
 increment := (x: I64) => x + 1
@@ -324,7 +324,7 @@ chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
 A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its declared contract.
 
 ```text
-type Reader = (I64): I64 throws InvalidPort
+alias Reader = (I64): I64 throws InvalidPort
 readWith := (read: Reader, n: I64) throws InvalidPort => read(n)?
 portNumber := readWith(readPort, 70000) ?: InvalidPort: 8080
 ```
@@ -345,7 +345,7 @@ A handler can supply the call's recovery value or select a wrapper listed in the
 A union of exception structures can name a set of failures in a contract and in a handler. In this example, a caller of `read` can catch either member individually. The configuration loader handles both the same way.
 
 ```text
-type ReadFailure = MissingFile | InvalidPort
+alias ReadFailure = MissingFile | InvalidPort
 
 read := (path: CChar@): Config throws ReadFailure =>
     parseConfig(readFile(path)?)?
@@ -417,7 +417,7 @@ A `|` annotation lists the types a value can hold. It works on locals, function 
 ```text
 enum Foo from 0 to 10 by 2: Bar; Baz
 
-type KeyOrNumber = ordinal | I64
+alias KeyOrNumber = ordinal | I64
 
 isBaz := (value: KeyOrNumber): Bool =>
 	match value:
@@ -798,7 +798,7 @@ type Packet:
 read_packet := (device: ~Device@, packet: ~Packet@): CInt
 ```
 
-`type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
+Use `alias Name = Type` to give a type another name. The `type` keyword here declares a C type rather than an alias. `type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
 
 Use the C header name as an import alias, such as `@stdio`. Project files that declare native bindings can specify the header explicitly with `header "stdio.h"`. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `ap.yml`.
 

@@ -7,9 +7,9 @@ struct Velocity:
     x: CFloat
     y: CFloat
 
-type Positions = ~Position@
-type Velocities = Velocity@
-type ReadPosition = Position@
+alias Positions = ~Position@
+alias Velocities = Velocity@
+alias ReadPosition = Position@
 
 move := (it: ~flecs.ecs_iter_t@): Void =>
     positions := Positions(flecs.ecs_field_w_size(it, CSize(sizeof(Position)), 0))
