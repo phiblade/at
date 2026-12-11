@@ -227,6 +227,7 @@ typedef struct Expr {
             struct Expr *unrefined; /* Original name whose storage a narrowed read uses. */
             Type *tested; /* Set when refinement depends on the subject's inferred type. */
             bool matched;
+            Token local_path_head; /* First segment of an inferred file namespace. */
         };
         struct Conditional *branch;
         struct Match *match;
@@ -483,7 +484,7 @@ struct SourceFile {
     size_t id;
     CHeader c_header;
     Token native_header;
-    bool package_root, has_value_aliases;
+    bool package_root, has_value_aliases, has_explicit_imports;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;

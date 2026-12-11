@@ -90,6 +90,9 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([native]).returncode == 42
 
     geo.write_text("x := (a: I64) => a\n")
+    entry.write_text("geometry.x(42)\n")
+    build()
+    assert subprocess.run([native]).returncode == 42
     for program, message in [
         ("import geometry, lib.left", "use one import per module"),
         ("import geometry,", "use one import per module"),
@@ -103,7 +106,6 @@ with TemporaryDirectory() as temp:
         ("import geometry: x\ngeometry.x(2)", "unknown import namespace"),
         ("import lib.shared.ten", "use ':' to select a declaration"),
         ("import nowhere", "src/main.at:1:8: error: could not load imported file"),
-        ("geometry.x(2)", "unknown import namespace"),
         ("import geometry as g\ngeometry.x(2)", "unknown import namespace"),
         ("import geometry\nx(2)", "unknown function"),
         ("import geometry\ngeometry.x()", "too few arguments"),
