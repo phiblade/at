@@ -5,7 +5,7 @@
 #include <string.h>
 
 static const char usage[] = "Usage: at [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
-                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--cc-arg ARG]... [--link-arg ARG]...\n"
+                            "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       at --help\n";
 
 int main(int argc, char **argv)
@@ -21,6 +21,7 @@ int main(int argc, char **argv)
               "--package ID DIR declares a package source directory. The first package owns the entry file.\n"
               "  Add --as NAME for an explicit @NAME alias of the package.\n"
               "--dep OWNER NAME TARGET makes TARGET available as @NAME within OWNER. IDs refer to --package entries.\n"
+              "--module-dir OWNER NAME DIR makes a directory under OWNER available as $NAME.\n"
               "--cc-arg ARG and --link-arg ARG pass one argument each to the native compiler or linker.\n"
               "--link-object FILE links a native object or static archive. Repeat in link order.\n", stdout);
         return EXIT_SUCCESS;
@@ -64,8 +65,8 @@ int main(int argc, char **argv)
                 i += 2;
             }
             graph.packages[graph.count++] = package;
-        } else if (!strcmp(arg, "--dep") && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
-            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3]};
+        } else if ((!strcmp(arg, "--dep") || !strcmp(arg, "--module-dir")) && argc - i > 3 && *argv[i + 1] && *argv[i + 2] && *argv[i + 3]) {
+            graph.edges[graph.edge_count++] = (PackageEdge){argv[i + 1], argv[i + 2], argv[i + 3], !strcmp(arg, "--module-dir")};
             i += 3;
         } else if (!strcmp(arg, "--cc-arg") && i + 1 < argc) {
             native.cflags.items[native.cflags.count++] = argv[++i];

@@ -12,6 +12,7 @@ typedef struct AtPackage AtPackage;
 typedef struct {
     const char *name; /* Namespace visible in the declaring package. */
     const AtPackage *target;
+    char *directory; /* Canonical directory for a $-only alias in the owner. */
 } AtDependency;
 
 struct AtPackage {

@@ -54,3 +54,4 @@ test('configured module references', python, args: [files('tests/configured_refe
 test('package arguments', python, args: [files('tests/package_args.py'), at])
 test('raw Flecs movement system', python,
      args: [files('tests/flecs.py'), at, meson.current_source_dir()])
+test('explicit directory module aliases', python, args: [files('tests/module_dirs.py'), at])

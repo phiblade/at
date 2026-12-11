@@ -65,7 +65,7 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
     }
     for (size_t i = 0; i < args->edge_count; ++i) {
         PackageEdge e = args->edges[i];
-        AtPackage *owner = find_package(args, e.owner), *target = find_package(args, e.target);
+        AtPackage *owner = find_package(args, e.owner), *target = e.directory ? owner : find_package(args, e.target);
         if (!owner || !target) {
             fprintf(stderr, "at: unknown package ID '%s'\n", owner ? e.target : e.owner);
             return false;
@@ -84,14 +84,34 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
         AtDependency *items = realloc(owner->dependencies, (owner->dependency_count + 1) * sizeof *items);
         if (!items) { perror("at"); return false; }
         owner->dependencies = items;
-        items[owner->dependency_count++] = (AtDependency){e.name, target};
+        char *directory = NULL;
+        if (e.directory) {
+            char *root = realpath(owner->source_dir, NULL);
+            directory = realpath(e.target, NULL);
+            size_t n = root ? strlen(root) : 0;
+            struct stat info;
+            bool valid = root && directory && !strncmp(root, directory, n) &&
+                         (n == 1 || directory[n] == '/' || directory[n] == '\0') &&
+                         stat(directory, &info) == 0 && S_ISDIR(info.st_mode);
+            free(root);
+            if (!valid) {
+                fprintf(stderr, "at: module alias '%s' needs a directory inside its package source root\n", e.name);
+                free(directory);
+                return false;
+            }
+        }
+        items[owner->dependency_count++] = (AtDependency){e.name, target, directory};
     }
     return true;
 }
 
 void free_packages(PackageArgs *args)
 {
-    for (size_t i = 0; i < args->count; ++i) free(args->packages[i].package.dependencies);
+    for (size_t i = 0; i < args->count; ++i) {
+        AtPackage *p = &args->packages[i].package;
+        for (size_t n = 0; n < p->dependency_count; ++n) free(p->dependencies[n].directory);
+        free(p->dependencies);
+    }
     free(args->packages);
     free(args->edges);
 }
