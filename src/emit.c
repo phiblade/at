@@ -397,9 +397,9 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc(')', out);
         break;
     case LOGICAL_NOT:
-        fputs("(!", out);
+        fputs("(!(", out);
         emit_condition(out, expr->operands.right);
-        fputc(')', out);
+        fputs("))", out);
         break;
     case DEREFERENCE:
         fputs("(*", out);
