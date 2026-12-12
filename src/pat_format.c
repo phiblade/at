@@ -340,7 +340,7 @@ static size_t signature_end(const Layout *l, size_t open)
     for (; i < l->count; ++i) {
         int k = l->parts[i].token.kind;
         if (k != ':' && k != TOK_NAME && k != TOK_THROWS && k != '.' && k != ',' &&
-            k != '!' && k != '@' && k != '~' && k != '|') break;
+            k != '!' && k != '@' && k != '~' && k != '|' && k != '$') break;
     }
     return i;
 }
@@ -774,6 +774,7 @@ static bool order_throws(Lexer scan, const char *source, char **formatted)
         do { t = next_token(&scan); } while (t.kind == TOK_NEWLINE);
         const char *start = t.text;
         const char *end;
+        if (t.kind == '$') t = next_token(&scan);
         for (;;) {
             if (t.kind != TOK_NAME) goto done;
             end = scan.cursor;
@@ -781,6 +782,7 @@ static bool order_throws(Lexer scan, const char *source, char **formatted)
             if (t.kind != '.' && t.kind != '|') break;
             bool allow_newline = t.kind == '|';
             do { t = next_token(&scan); } while (allow_newline && t.kind == TOK_NEWLINE);
+            if (allow_newline && t.kind == '$') t = next_token(&scan);
         }
         const char *key_end = end;
         bool panic = t.kind == '!';
