@@ -85,6 +85,8 @@ How long does At take to produce one C11 translation unit, and how long does a C
 | 2026-12-11 | `833a5a0` | point-demo · same source | 2,360 | 11.71 (11.25–12.45) | 58.16 (55.51–59.51) | 83.81 (82.59–88.66) |
 | 2026-12-11 | `d824e87` | point-demo · same source | 2,360 | 11.73 (10.90–12.38) | 58.10 (55.97–98.00) | 84.40 (80.97–93.89) |
 | 2026-12-11 | `d824e87` | warlock-at · `240c173` (alias spelling) | 44,362 | 69.49 (67.19–77.59) | 519.43 (514.02–580.76) | 1992.68 (1956.52–2032.87) |
+| 2026-12-12 | `7a1e511` | point-demo · `7a1e511` | 2,360 | 3.82 (3.42–4.57) | 67.99 (64.64–100.24) | 140.93 (128.39–178.03) |
+| 2026-12-12 | `3714f91` | point-demo · `7a1e511` | 2,360 | 3.70 (3.59–4.21) | 68.13 (64.14–82.38) | 143.33 (126.84–157.85) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 
@@ -123,6 +125,8 @@ For the project alias resolver (`52c91a1`), both compilers used the same pinned 
 For the `U64` constant-folding fix (`b1bb875`), the two compilers emitted identical C on both workloads after normalizing the library checkout paths in line directives.
 
 For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler read copies of the pinned workloads with only their imports migrated. Both compilers used GCC 14.2.0 with the same SDKs and object flags.
+
+For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. The pinned Warlock source at `1a6e8de` could not be used with compiler `7a1e511`: it still uses `function` declarations and direct dependency imports that this compiler rejects, so no Warlock timing is recorded for this change.
 
 ## Repeat the measurements
 
