@@ -271,6 +271,17 @@ static void newlines(Parser *p)
         ;
 }
 
+static bool signature_arrow_on_next_line(Parser *p, bool allow)
+{
+    if (!allow || p->token.kind != TOK_NEWLINE) return false;
+    Lexer lookahead = p->lexer;
+    Token next;
+    do { next = next_token(&lookahead); } while (next.kind == TOK_NEWLINE);
+    if (next.kind != TOK_ARROW) return false;
+    newlines(p);
+    return true;
+}
+
 static bool more_items(Parser *p, int close)
 {
     bool comma = accept(p, ',');
@@ -2047,6 +2058,7 @@ static Expr *lambda_expression(Parser *p, unsigned depth)
     f->next = p->lambdas;
     p->lambdas = f;
     callable_signature(p, f);
+    signature_arrow_on_next_line(p, f->errors != NULL);
     expect(p, TOK_ARROW, "expected '=>' before lambda body");
     bool indented = p->token.kind == TOK_NEWLINE;
     ptrdiff_t indent = (ptrdiff_t)strspn(opening.line_start, " \t");
@@ -2088,7 +2100,8 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
     }
     take(p); /* ( */
     callable_signature(p, f);
-    if (f->result.name.text && ends_declaration(p->token)) {
+    bool split_arrow = signature_arrow_on_next_line(p, f->errors != NULL);
+    if (f->result.name.text && ends_declaration(p->token) && !split_arrow) {
         if (f->generic) fail(p, name, "a generic function requires an At body");
         if (f->errors && !has_header(p->file))
             fail(p, name, "a native function declaring throws requires a checked C header");

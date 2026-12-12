@@ -134,15 +134,17 @@ if value == 3:
     params = [f"argument{i:02}: I64" for i in range(17)]
     errors = [f"Failure{i:02}" for i in range(17)]
     def lists(result):
-        header, body = result.split(" =>\n")
-        assert body == "    1\n"
-        head, tail = header.split("\n): I64 throws\n")
-        return head.splitlines()[1:], tail.splitlines()
+        lines = result.splitlines()
+        arrow = lines.index("=>")
+        header = lines[:arrow]
+        close = header.index("): I64 throws")
+        assert lines[arrow + 1:] == ["    1"]
+        return header[1:close], header[close + 1:]
 
     for n in (16, 17):
         source = signature(params[:n], errors[:n])
-        tall_p = ["        " + item + ("," if i + 1 < n else "") for i, item in enumerate(params[:n])]
-        tall_e = ["        " + item + ("," if i + 1 < n else "") for i, item in enumerate(errors[:n])]
+        tall_p = ["    " + item + ("," if i + 1 < n else "") for i, item in enumerate(params[:n])]
+        tall_e = ["    " + item + ("," if i + 1 < n else "") for i, item in enumerate(errors[:n])]
         default = layout(source)
         rows_p, rows_e = lists(default)
         assert (rows_p == tall_p) == (n == 16) and (rows_e == tall_e) == (n == 16)
@@ -160,7 +162,28 @@ if value == 3:
     assert "\n): I64 throws Failure =>" in single
     exact = "f := (v: I64): I64 throws " + "E" * 71 + " =>"
     assert len(exact) == 100 and layout(exact + "\n") == exact + "\n"
-    assert layout(exact.replace("E", "Ex", 1) + "\n").startswith("f := (v: I64): I64 throws\n        Ex")
+    assert layout(exact.replace("E", "Ex", 1) + "\n").startswith("f := (v: I64): I64 throws\n    Ex")
+
+    exception_signature = (
+        "struct World: id: I64\n"
+        "struct Entity: id: I64\n"
+        "struct CallbackPanic: code: I64\n"
+        "struct CallbackFailed: code: I64\n"
+        "struct ControlFocusError: code: I64\n"
+        "pop := (world: ~World@, current: Entity): Entity throws "
+        "CallbackPanic!, ControlFocusError, CallbackFailed =>\n"
+        "    current\n"
+        "0\n")
+    formatted = layout(exception_signature)
+    assert ("pop := (world: ~World@, current: Entity): Entity throws\n"
+            "    CallbackPanic!,\n"
+            "    CallbackFailed,\n"
+            "    ControlFocusError\n"
+            "=>\n"
+            "    current\n") in formatted
+    main.write_text(formatted)
+    run(at, "main.at", "-o", "game")
+    assert subprocess.run([root / "game"]).returncode == 0
 
     # Imports break after the colon. Union aliases keep their first member on
     # the header. Exactly 100 columns stays compact, regardless of item count.
@@ -177,11 +200,11 @@ if value == 3:
             text = prefix + sep.join(names[:n]) + "\n"
             lines = layout(text).splitlines()
             if prefix.startswith("import"):
-                vertical = [prefix.rstrip(), *["        " + name for name in names[:n]]]
+                vertical = [prefix.rstrip(), *["    " + name for name in names[:n]]]
                 for i in range(1, n):
                     vertical[i] += ","
             else:
-                vertical = [prefix + names[0], *["        " + name for name in names[1:n]]]
+                vertical = [prefix + names[0], *["    " + name for name in names[1:n]]]
                 for i in range(n - 1):
                     vertical[i] += " |"
             assert layout(text, flag, str(n)).splitlines() == vertical
@@ -190,7 +213,7 @@ if value == 3:
             else:
                 assert len(lines) < len(vertical)
                 assert all(len(line) <= 100 for line in lines)
-                assert all(line.startswith("        ") for line in lines[1:])
+                assert all(line.startswith("    ") for line in lines[1:])
                 assert " ".join(line.strip() for line in lines) == text.strip()
                 assert layout("\n".join(vertical) + "\n").splitlines() == lines
 
@@ -204,13 +227,13 @@ if value == 3:
               f"pick({labels[0]}{{42}})\n")
     for opts in [(), ("--vertical-alternatives", "0", "--vertical-imports", "0")]:
         formatted = layout(sample, *opts)
-        assert formatted.startswith("import choices:\n        " + labels[0] + ",")
+        assert formatted.startswith("import choices:\n    " + labels[0] + ",")
         assert "alias Value = " + labels[0] + " |" in formatted
         run(at, "main.at", "-o", "game")
         assert subprocess.run([root / "game"]).returncode == 42
     independent = layout(sample, "--vertical-imports", "0", "--vertical-alternatives", "16")
     assert "LongAlternative00, LongAlternative01," in independent
-    assert "alias Value = LongAlternative00 |\n        LongAlternative01 |" in independent
+    assert "alias Value = LongAlternative00 |\n    LongAlternative01 |" in independent
     assert layout("alias Either = ~one.Position@ |\n    two.Velocity~@\n") == (
         "alias Either = ~one.Position@ | two.Velocity~@\n")
     annotated_union = "alias Foo = One | # explanation\n    Two |\n\n    Three\n"
@@ -243,20 +266,20 @@ if value == 3:
     assert layout(literal) == literal
 
     native = "draw := (" + ", ".join(params[:8]) + "): I64\n"
-    assert layout(native).splitlines() == ["draw := (", *["        " + p + "," for p in params[:7]],
-                                            "        " + params[7], "): I64"]
+    assert layout(native).splitlines() == ["draw := (", *["    " + p + "," for p in params[:7]],
+                                            "    " + params[7], "): I64"]
     alias = "alias Fn = (I64): I64 throws " + ", ".join(errors[:12]) + "\n"
-    assert layout(alias).startswith("alias Fn = (I64): I64 throws\n        Failure00,\n")
+    assert layout(alias).startswith("alias Fn = (I64): I64 throws\n    Failure00,\n")
     nested_decl = "    " + signature(params[:6], errors[:9]).replace("\n    1", "\n        1")
-    assert "\n            argument00: I64,\n" in layout(nested_decl)
-    assert "\n    ): I64 throws\n            Failure00," in layout(nested_decl)
+    assert "\n        argument00: I64,\n" in layout(nested_decl)
+    assert "\n    ): I64 throws\n        Failure00," in layout(nested_decl)
     commented = "f := (): I64 throws\n    A, # first case\n    B =>\n    1\n"
     assert layout(commented) == commented
 
     callback = "consume((" + ", ".join(params[:8]) + "): I64 =>"
     for body in (" 1)\n", "\n    1)\n"):
         formatted = layout(callback + body)
-        assert formatted.startswith("consume((\n        argument00: I64,\n")
+        assert formatted.startswith("consume((\n    argument00: I64,\n")
         assert formatted.endswith("): I64 =>" + body)
     match_body = signature(params[:6], errors[:9]).replace("=>\n    1", "=> match value:\n    _: 1")
     assert layout(match_body) == match_body

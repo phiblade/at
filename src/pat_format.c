@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 100, INDENT = 4, CONTINUATION = 2 * INDENT };
+enum { WIDTH = 100, INDENT = 4, CONTINUATION = INDENT };
 
 typedef struct {
     Token token;
@@ -291,8 +291,9 @@ static size_t list_rows(const Layout *l, size_t start, size_t first, size_t stop
 
 /* Break the longer list when either list alone would fit. */
 static size_t signature_header(const Layout *l, size_t start, size_t open, size_t arrow,
-                               size_t end, size_t base, size_t col)
+                               size_t end, size_t base, size_t col, bool *split_arrow)
 {
+    if (split_arrow) *split_arrow = false;
     const Part *p = l->parts;
     size_t close = p[open].mate;
     size_t errors = close + 1;
@@ -318,8 +319,16 @@ static size_t signature_header(const Layout *l, size_t start, size_t open, size_
         col = base;
     }
     col = span(l, start, failures ? errors + 1 : end, l->out, col);
-    if (failures)
-        col = list_rows(l, errors + 1, errors + 1, arrow, end, base, ',', l->options->vertical_exceptions);
+    if (failures) {
+        size_t tail = arrow < end ? arrow : end;
+        col = list_rows(l, errors + 1, errors + 1, arrow, tail, base, ',',
+                        l->options->vertical_exceptions);
+        if (arrow < end) {
+            newline(l, 0);
+            col = span(l, arrow, end, l->out, base);
+            if (split_arrow) *split_arrow = true;
+        }
+    }
     return col;
 }
 
@@ -378,9 +387,10 @@ static bool signature(const Layout *l, size_t base)
         raw(l->out, first.text, last.text + last.length - first.text);
         return true;
     }
-    size_t col = signature_header(l, 0, open, arrow, end, base, base);
+    bool split_arrow;
+    size_t col = signature_header(l, 0, open, arrow, end, base, base, &split_arrow);
     if (end < l->count) {
-        if (span(l, end, l->count, NULL, col + 1) > WIDTH) {
+        if (split_arrow || span(l, end, l->count, NULL, col + 1) > WIDTH) {
             newline(l, INDENT);
             render(l, end, l->count, base, INDENT);
         } else {
@@ -423,7 +433,7 @@ static void embedded_headers(const Layout *l, const char *end)
         inner.start = first.line_start;
         inner.indent = strspn(inner.start, " \t");
         raw(l->out, from, first.text - from);
-        signature_header(&inner, open, open, i, i + 1, columns(inner.start, inner.indent, 0), col);
+        signature_header(&inner, open, open, i, i + 1, columns(inner.start, inner.indent, 0), col, NULL);
         from = arrow.text + arrow.length;
     }
     raw(l->out, from, end - from);
@@ -450,8 +460,11 @@ static bool declaration_list(const Layout *l, size_t base)
         }
         return true;
     }
-    if (!alias_rhs(l) || next_item(l, 3, l->count, '|') == l->count ||
-        span(l, 0, l->count, NULL, base) <= WIDTH) return false;
+    if (!alias_rhs(l) || next_item(l, 3, l->count, '|') == l->count) return false;
+    if (span(l, 0, l->count, NULL, base) <= WIDTH) {
+        span(l, 0, l->count, l->out, base);
+        return true;
+    }
     list_rows(l, 0, 3, l->count, l->count, base, '|', l->options->vertical_alternatives);
     return true;
 }
@@ -582,10 +595,12 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
             }
             if (parent == SIZE_MAX && l.count && t.kind == TOK_NEWLINE) {
                 Token prev = l.parts[l.count - 1].token;
-                if ((throws_list && (prev.kind == TOK_THROWS || prev.kind == ',' || prev.kind == '|')) ||
-                    (prev.kind == '|' && alias_rhs(&l))) {
-                    if (prev.line != t.line) keep = true;
+                if (throws_list && (prev.kind == TOK_THROWS || prev.kind == ',' || prev.kind == '|'))
                     continue;
+                if (prev.kind == '|' && alias_rhs(&l)) continue;
+                if (throws_list) {
+                    Lexer look = lexer;
+                    if (next_token(&look).kind == TOK_ARROW) continue;
                 }
                 if (l.parts[0].token.kind == TOK_IMPORT && (prev.kind == ':' || prev.kind == ',') &&
                     next_import_line(&lexer, l.indent, &keep)) continue;
