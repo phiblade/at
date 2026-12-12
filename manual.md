@@ -40,9 +40,9 @@ pat --check src tests
 pat --vertical-params 8 --vertical-exceptions 16 src
 ```
 
-Parameters, declared exceptions, selected imports, and union type aliases use the same three layouts. A declaration that fits in 100 columns stays on one line. Wrapped lists of up to 16 items use one item per line. Longer lists pack whole items into rows up to column 100. Continuation rows indent eight spaces beyond the declaration.
+Parameters, declared exceptions, selected imports, and union type aliases use the same three layouts. A declaration that fits in 100 columns stays on one line. Wrapped lists of up to 16 items use one item per line. Longer lists pack whole items into rows up to column 100. Continuation rows indent one level (four spaces) beyond the declaration.
 
-A wrapped import puts the first selected name on the line after the colon. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration, and the arrow follows the last exception.
+A wrapped import puts the first selected name on the line after the colon. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration. A wrapped exception list ends before a standalone `=>` aligned with the declaration; the body starts one level in.
 
 Pat groups imports by origin: compiler aliases first, project-root paths second, and relative paths last. It separates the groups with a blank line and alphabetizes the module paths within each group, ignoring case and the origin prefix. It sorts selected names by their original spelling and keeps aliases with their names. For example, `import @flecs: World as W, Entity` becomes `import @flecs: Entity, World as W`. Imports of the same path retain their relative order.
 

@@ -59,20 +59,23 @@ align the closing `)` with the start of the statement. Related arguments
 can share a line.
 
 Keep a callable signature on one line when it fits through the body arrow.
-When parameters or exceptions wrap, indent them two levels. Give each item
+When parameters or exceptions wrap, indent them one level. Give each item
 its own line through 16 items and pack longer lists to 100 columns. Apply
-the limit to each list independently. The body uses its usual single indent.
+the limit to each list independently. When an exception list wraps, put the
+body arrow on its own line at the declaration indent. The body uses its usual
+single indent.
 
 ```text
 title := (v: Canvas, image: ~sdl.Texture@, world: ~flecs.World@): Bool throws
-        flecs.EntityCreationFailed,
-        flecs.InvalidArgument,
-        flecs.InvalidEntity,
-        flecs.InvalidOperation,
-        flecs.OperationFailed,
-        flecs.OutOfMemory,
-        flecs.RegistrationNameInUse,
-        sdl.Error =>
+    flecs.EntityCreationFailed,
+    flecs.InvalidArgument,
+    flecs.InvalidEntity,
+    flecs.InvalidOperation,
+    flecs.OperationFailed,
+    flecs.OutOfMemory,
+    flecs.RegistrationNameInUse,
+    sdl.Error
+=>
     event: ~sdl.Event := {}
 ```
 
