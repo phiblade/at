@@ -236,8 +236,27 @@ static void emit_shift(FILE *out, const Expr *expr, const Expr *left)
     fputs("))", out);
 }
 
+static void emit_comparison(FILE *out, const Expr *expr, bool parentheses)
+{
+    if (parentheses) fputc('(', out);
+    if (expr->operands.left) {
+        operand_cast(out, expr, expr->operands.left);
+        emit_expr(out, expr->operands.left);
+    }
+    name(out, " ", expr->token);
+    fputc(' ', out);
+    operand_cast(out, expr, expr->operands.right);
+    emit_value(out, expr->operands.right);
+    if (parentheses) fputc(')', out);
+}
+
 static void emit_condition(FILE *out, const Expr *value)
 {
+    if (value->kind == COMPARE && !value->operands.left->type->closure &&
+        !value->operands.right->type->closure) {
+        emit_comparison(out, value, false);
+        return;
+    }
     if (value->type->closure) fputs("((void)(", out);
     emit_expr(out, value);
     if (value->type->closure) fputs("), 1)", out);
@@ -378,9 +397,9 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputc(')', out);
         break;
     case LOGICAL_NOT:
-        fputs("(!", out);
+        fputs("(!(", out);
         emit_condition(out, expr->operands.right);
-        fputc(')', out);
+        fputs("))", out);
         break;
     case DEREFERENCE:
         fputs("(*", out);
@@ -394,6 +413,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         if (expr->kind == COMPARE && (expr->operands.left->type->closure || expr->operands.right->type->closure)) {
             if (expr->token.kind == TOK_EQ) fputc('!', out);
             emit_condition(out, expr->operands.left->type->closure ? expr->operands.left : expr->operands.right);
+            break;
+        }
+        if (expr->kind == COMPARE) {
+            emit_comparison(out, expr, true);
             break;
         }
         if (shift_operator(expr->token)) {
@@ -655,13 +678,15 @@ static void emit_match(Writer *w, Expr *expr)
     for (MatchArm *arm = match->arms; arm; arm = arm->next) {
         statement_line(w, arm->token);
         if (arm->labels) {
-            fputs("if (", out);
+            bool single = !arm->labels->next_argument;
+            fputs(single ? "if " : "if (", out);
             for (Expr *label = arm->labels; label; label = label->next_argument) {
                 emit_pattern(out, match->subject, label);
                 if (label->next_argument)
                     fputs(" || ", out);
             }
-            fputs(") ", out);
+            if (!single) fputc(')', out);
+            fputc(' ', out);
         }
         fputs("{\n", out);
         ++w->indent;
