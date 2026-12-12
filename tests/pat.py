@@ -185,6 +185,22 @@ if value == 3:
     run(at, "main.at", "-o", "game")
     assert subprocess.run([root / "game"]).returncode == 0
 
+    qualified_signature = (
+        "pop := (world: ~$flecs.World@, current: $flecs.Entity): $flecs.Entity throws\n"
+        "        $flecs.CallbackFailed,\n"
+        "        $fault.ControlFocusError,\n"
+        "        $flecs.CallbackPanic! =>\n"
+        "    current\n")
+    main.write_text(qualified_signature)
+    run(pat, "--check", "main.at", success=False)
+    assert layout(qualified_signature) == (
+        "pop := (world: ~$flecs.World@, current: $flecs.Entity): $flecs.Entity throws\n"
+        "    $flecs.CallbackPanic!,\n"
+        "    $fault.ControlFocusError,\n"
+        "    $flecs.CallbackFailed\n"
+        "=>\n"
+        "    current\n")
+
     # Imports break after the colon. Union aliases keep their first member on
     # the header. Exactly 100 columns stays compact, regardless of item count.
     for prefix, sep, flag in [("import zoo: ", ", ", "--vertical-imports"),
