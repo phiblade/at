@@ -2,6 +2,8 @@
 
 How long does At take to produce one C11 translation unit, and how long does a C compiler take to turn that exact file into a relocatable object? Each timing column measures a separate compiler invocation. All times are wall-clock milliseconds, reported as the median of 11 warm runs with the observed minimum and maximum in parentheses.
 
+Use point-demo as the stable compiler performance workload. Warlock is actively changing, so use it as a full-project compile regression check when its source and compiler revisions are compatible, not as a performance data point. The older Warlock timing rows below are historical measurements of specific snapshots and are not a comparable ongoing series.
+
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | 2026-12-11 | `acaf6cf` | point-demo · `acaf6cf`, before `root.at` rename⁴ | 2,360 | 3.99 (3.66–5.97) | 71.55 (64.16–88.22) | 144.24 (132.96–188.67) |
@@ -126,7 +128,7 @@ For the `U64` constant-folding fix (`b1bb875`), the two compilers emitted identi
 
 For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler read copies of the pinned workloads with only their imports migrated. Both compilers used GCC 14.2.0 with the same SDKs and object flags.
 
-For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. The pinned Warlock source at `1a6e8de` could not be used with compiler `7a1e511`: it still uses `function` declarations and direct dependency imports that this compiler rejects, so no Warlock timing is recorded for this change.
+For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. Warlock was not used as a performance data point; it remains an in-flight compile regression workload.
 
 ## Repeat the measurements
 
@@ -141,19 +143,9 @@ compiler_repo=$(pwd)
 python3 tools/time-compile.py ./build-bench/atc examples/point-demo/src/main.at
 ```
 
-For Warlock, start in its checkout at `1a6e8de`, keep `compiler_repo` from above, and make the native SDKs visible to pkg-config. The package paths below come from the game's lockfile.
+For Warlock, build the checkout with its matching compiler and dependencies as a regression check. Because its source is in flight, do not append Warlock timing or generated-C-size rows or compare them across revisions.
 
-```sh
-ap install
-flecs_src=".ap-packages/$(awk '$2 ~ /\/flecs-at\.git$/ {print $1}' ap.lock)/src"
-sdl_src=".ap-packages/$(awk '$2 ~ /\/sdl3-at\.git$/ {print $1}' ap.lock)/src"
-export CPPFLAGS="$(pkg-config --cflags flecs sdl3 sdl3-ttf)"
-python3 "$compiler_repo/tools/time-compile.py" "$compiler_repo/build-bench/atc" src/main.at \
-    --package app src --package flecs "$flecs_src" --package sdl "$sdl_src" \
-    --dep app flecs flecs --dep app sdl sdl
-```
-
-The runner can also time an older compiler when you pass its executable as the first argument. Append a row when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, SDKs, and flags fixed. For point-demo, run the newer compiler from the pinned example checkout. Record changes to those conditions alongside the new rows.
+The runner can also time an older compiler when you pass its executable as the first argument. Append point-demo rows when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, and flags fixed. Record changes to those conditions alongside the new rows.
 
 The December 11 alias-keyword comparison used arm64 macOS, Apple Clang 21, and release At builds. Warlock used the bindings pinned at `240c173` with Flecs 4.2.0, SDL 3.4.20, SDL_ttf 3.2.2, and Box2D 3.1.1 headers. The after inputs changed only the type-alias spelling in the workloads, bundled library, and pinned binding sources. Generated C line counts stayed the same.
 
@@ -161,7 +153,7 @@ The value-alias comparison used the same host, C flags, and alias-spelling input
 
 ## Compiler changes
 
-The standard compiler check pairs the test suite with a release benchmark. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
+The standard compiler check pairs the test suite with a point-demo release benchmark. Warlock can serve as a larger compile regression check when its source is compatible with the compiler under test. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
 
 ```sh
 meson test -C build-bench --benchmark --verbose
