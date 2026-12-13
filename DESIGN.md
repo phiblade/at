@@ -189,7 +189,7 @@ answer: ~I64
 answer = 42
 ```
 
-Reading before initialization is a compile-time error. The intended analysis covers branches and function calls. Guarantees through aliases, foreign calls, and output parameters remain open.
+Writable declarations without initializers follow C storage rules. Automatic storage starts indeterminate, and static module storage starts zero-initialized. At does no definite-assignment analysis.
 
 A read-only declaration requires an immediate initializer or an explicit deferred expression.
 
@@ -621,7 +621,7 @@ In an `is` test or a `match` arm, a variant alias matches any of its alternative
 
 An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed enum lookup has the same type as an explicit variant of its value types.
 
-The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. A variant requires an explicit initializer.
+The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. Assign a valid alternative before using a variant declared without an initializer.
 
 A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal.
 

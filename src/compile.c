@@ -1269,6 +1269,11 @@ static void parse_binding(Parser *p, Body *body, unsigned depth)
             link_statement(&p->file->header_values, s);
             return;
         }
+        if (s->writable && ends_declaration(p->token)) {
+            s->expr = node(p, UNINITIALIZED, s->name);
+            link_statement(body, s);
+            return;
+        }
     }
     expect(p, TOK_BIND, "expected ':=' in binding");
     link_statement(body, s);
@@ -4683,6 +4688,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         }
         break;
     }
+    case UNINITIALIZED:
+        if (unsized_array(expected))
+            fail(p, expr->token, "an array without an initializer requires an explicit length");
+        expr->type = expected;
+        break;
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
     case TYPE_OF:
@@ -6274,7 +6284,8 @@ static Type *storage_type(const Statement *s)
 static Expr *static_zero(Parser *p, Type *type)
 {
     Expr *e = &allocate(p)->expr;
-    e->kind = type->record || is_table(type) ? CONSTRUCT : type->element ? ARRAY_LITERAL : LITERAL;
+    e->kind = type->record || type->alternatives || is_table(type) ? CONSTRUCT :
+              type->element ? ARRAY_LITERAL : LITERAL;
     e->type = type;
     return e;
 }
@@ -6341,6 +6352,7 @@ static Expr *static_body(Parser *p, Body body, StaticFrame *frame, unsigned dept
     for (Statement *s = body.first; s && !frame->returned; s = s->next) {
         if (s->type_value) continue;
         if (s->loop) runtime_initializer(p);
+        if (s->expr->kind == UNINITIALIZED) continue;
         Type *to = s->name.text ? storage_type(s) : s->expr->expected;
         value = static_as(p, s->expr, to, frame, depth);
         if (s->name.text && !frame->returned)
@@ -6607,6 +6619,8 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
 static Expr *static_binding(Parser *p, Statement *s, unsigned depth)
 {
     if (s->static_value) return s->static_value;
+    if (s->expr->kind == UNINITIALIZED)
+        return s->static_value = static_zero(p, storage_type(s));
     if (s->reducing) fail(p, p->static_site, "cyclic module initializer");
     s->reducing = true;
     SourceFile *outer = p->file;
@@ -7008,7 +7022,9 @@ static bool check_files(Parser *p) {
             if (e->kind == TYPE_TEST && !accepts_subject_pattern(e->operands.left->type, e->operands.right))
                 fail(p, e->operands.right->token, "type test cannot match the subject's type");
             if (e->kind == ASSIGN) {
-                if (e->type->record || e->type->element)
+                Expr *target = e->operands.left;
+                bool direct_store = e->token.kind == '=' && target->kind == NAME_REF && target->binding;
+                if (e->type->element || (e->type->record && !direct_store))
                     fail(p, e->token, "assignment requires a scalar target");
                 if (is_ordinal(e->type))
                     fail(p, e->token, "ordinals are read-only");
@@ -7086,7 +7102,8 @@ static bool check_files(Parser *p) {
                 if (!e->call.target) checked_callable(p, e->call.callee);
                 check_call_contract(p, e);
             }
-            if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
+            if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' &&
+                (carries_pointer(e->type) || e->type->record)) {
                 Expr *base = storage_base(e->operands.left);
                 if (base->kind == NAME_REF && base->binding && base->binding->module_storage)
                     check_pointer_escape(p, e->operands.right, MODULE_STORE, 0);

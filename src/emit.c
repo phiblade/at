@@ -350,7 +350,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
+    case UNINITIALIZED: case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -1470,6 +1470,10 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
         statement_line(w, s->expr->token);
         if (s->name.text) {
             binding_declaration(out, s);
+            if (s->expr->kind == UNINITIALIZED) {
+                fputs(";\n", out);
+                continue;
+            }
             fputs(" = ", out);
         } else {
             fputs("(void)", out);
@@ -1963,6 +1967,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         source_file(out, file->path);
         for (Statement *s = file->bindings.first; s; s = s->next) {
+            if (s->expr->kind == UNINITIALIZED) continue; /* The tentative definition suffices. */
             fprintf(out, "#line %zu\n", s->name.line);
             static_definition(out, s);
         }
