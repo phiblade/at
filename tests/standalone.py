@@ -215,11 +215,24 @@ match I64(bytes[0x0]):
         ("n: ~I64 := 13; (n += 1) + (n *= 2)", 42),
         ("pack := (a: I64, b: I64, c: I64) => a * 100 + b * 10 + c\n"
          "n: ~I64 := 1; pack(n, (n = 2), n)", 122),
+        ("n: ~I64; n = 42; n", 42),
+        ("n := 42; p: I64~@; p = &n; @p", 42),
+        ("a: ~I64[2]; a[1] = 42; a[1]", 42),
+        ("struct World: id: I64\ncreate := () => World{42}\n"
+         "space: ~World\nspace = create()\nspace.id", 42),
         ("freezer_stock := 9; freezer_stock", 9),
     ]:
         entry.write_text(source)
         run(root, at)
         run(root, root / "main", status=status)
+
+    # Compile only. Reading an indeterminate automatic variable has C semantics.
+    entry.write_text("read := (): I64 =>\n    local: ~I64\n    local\nentry: ~I64\nentry + read()\n")
+    run(root, at, "--emit-c")
+    declarations = [line.strip() for line in (root / "main.c").read_text().splitlines()
+                    if line.strip().startswith("int64_t at_local_")]
+    assert any(line.endswith("_local;") for line in declarations), declarations
+    assert any(line.endswith("_entry;") for line in declarations), declarations
 
     entry.write_text("f := (): I64 =>\n  42\n  unused := 9\n  0\nf()")
     warning = run(root, at)
@@ -237,6 +250,12 @@ match I64(bytes[0x0]):
         ("square := (x: I64): I64 =>\n  result := x * x\n  # end\n",
          "2:3", "function must end with an expression that produces a value"),
         ("f := (): I64 => answer: ~I64 := 1", "1:17", "function must end with an expression"),
+        ("n: I64", "1:7", "expected ':=' in binding"),
+        ("p: ~I64@", "1:9", "expected ':=' in binding"),
+        ("n: ~I64 = 42", "1:9", "expected ':=' in binding"),
+        ("n: ~I64[]", "1:1", "an array without an initializer requires an explicit length"),
+        ("n: ~I64\nn: ~I64", "2:1", "duplicate local name"),
+        ('n: ~I64\nn = "x"', "2:5", "unexpected pointer value"),
         ("x := y := 5", "1:8", "':=' starts a declaration"),
         ("x: ~I64 := 1; x = x = 9", "1:21", "assignments cannot be nested"),
         ("x: ~I64 := 1; x = (x = 9) + 2", "1:17", "assignments cannot be nested"),

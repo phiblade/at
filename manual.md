@@ -161,6 +161,10 @@ The compiler accepts uniquely named file-scope functions with positional paramet
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
+Use `name: ~I64` to declare writable storage and assign it later with `name = 42`. A mutable named structure can also receive a whole value with `=`. Arrays declared without an initializer need explicit lengths.
+
+In a function or the entry file, a declaration without an initializer leaves the value indeterminate. Reading it before writing can cause undefined behavior, just as in C. At does no definite-assignment checks. Imported module bindings have static storage and start zero-initialized.
+
 Expressions support integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
 Write integers in decimal, hexadecimal (`0x2A`), binary (`0b101010`), or octal (`0o52`). All three examples equal `42`. A leading zero alone keeps the number decimal, so `052` equals `52`.
