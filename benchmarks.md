@@ -95,6 +95,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 | 2026-12-17 | `76f49ca` | point-demo · `e6e8792` | 2,429 | 6.34 (4.73–9.60) | 106.78 (86.14–131.05) | 197.81 (173.17–226.06) |
 | 2026-12-17 | `3ddaf2b` | point-demo · `3ddaf2b` | 2,429 | 5.69 (4.50–7.94) | 88.65 (76.36–146.42) | 173.72 (155.65–225.33) |
 | 2026-12-17 | `52c3f62` | point-demo · `3ddaf2b` | 2,429 | 5.80 (5.10–7.88) | 89.99 (83.71–145.62) | 175.45 (166.08–189.23) |
+| 2026-12-17 | `a6d6f30` | point-demo · `a6d6f30` | 2,429 | 5.59 (4.65–6.67) | 89.46 (80.13–108.71) | 171.78 (151.84–216.03) |
+| 2026-12-17 | `8ff9bb8` | point-demo · `a6d6f30` | 2,429 | 5.43 (4.62–6.65) | 91.10 (85.31–109.03) | 174.20 (162.54–194.92) |
 
 In the initial baseline on Warlock, GCC took 20.1× the At stage time for a debug object and 53.1× for a release object.
 

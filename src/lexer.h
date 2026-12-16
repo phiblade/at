@@ -31,6 +31,7 @@ typedef struct {
 } Lexer;
 
 Token next_token(Lexer *lexer);
+bool starts_path_import(Lexer after_import);
 unsigned integer_base(const char *text);
 int simple_escape(char c);
 bool token_is(Token token, const char *text);

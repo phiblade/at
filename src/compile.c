@@ -1134,6 +1134,9 @@ static Function *find_function(SourceFile *file, Token name)
     return NULL;
 }
 
+static RangeTable *file_table(Parser *p, SourceFile *file, Token name);
+static RangeEntry *file_entry(Parser *p, SourceFile *file, Token name, RangeTable **owner);
+
 static Import *find_import(SourceFile *file, Token name) {
     for (Import *i = file->imports; i; i = i->next)
         if (i->name.kind == name.kind && same_name(i->name, name))
@@ -1143,9 +1146,11 @@ static Import *find_import(SourceFile *file, Token name) {
 
 static SourceFile *configured_source(SourceFile *owner, Token name)
 {
-    if (!path_namespace(name)) return NULL;
     Import *edge = find_import(owner, name);
-    return edge ? edge->source : NULL;
+    if (!edge || (!path_namespace(name) && (!edge->path_import || edge->member.text || edge->selection.text)))
+        return NULL;
+    edge->used = true;
+    return edge->source;
 }
 
 static Statement *find_global(SourceFile *file, Token name)
@@ -1163,10 +1168,11 @@ static bool file_name_taken(SourceFile *file, Token name)
            find_function(file, name) || find_import(file, name) || find_global(file, name);
 }
 
-/* Ordinary imports are file-local. A package root also publishes its imports. */
+/* Only the legacy root.at syntax implicitly re-exports imports. */
 static Import *visible_import(SourceFile *file, Token name, bool qualified)
 {
     Import *import = !qualified || file->package_root ? find_import(file, name) : NULL;
+    if (qualified && import && import->path_import) return NULL;
     if (import) import->used = true;
     return import;
 }
@@ -1198,7 +1204,8 @@ static void resolve_import(Parser *p, Import *root)
             i->member = export->member;
         } else {
             if (!find_function(i->file, name) && !find_alias(i->file, name) &&
-                !find_structure(i->file, name) && !find_global(i->file, name)) {
+                !find_structure(i->file, name) && !find_global(i->file, name) &&
+                !(i->path_import && (file_table(p, i->file, name) || file_entry(p, i->file, name, NULL)))) {
                 source_error(i->owner->path, name, "unknown name in import");
                 fprintf(stderr, "at: selected module is %s\n", i->file->path);
                 longjmp(p->failed, 1);
@@ -1357,6 +1364,7 @@ static ptrdiff_t column(Token t) {
 
 static RangeTable *find_table(Parser *p, Token name)
 {
+    if (p->file->path_imports) return file_table(p, p->file, name);
     for (RangeTable *t = p->unit->program.tables; t; t = t->next)
         if (t->file->package == p->file->package && same_name(t->key_type.name, name))
             return t;
@@ -1365,6 +1373,7 @@ static RangeTable *find_table(Parser *p, Token name)
 
 static RangeEntry *find_entry(Parser *p, Token name, RangeTable **owner)
 {
+    if (p->file->path_imports) return file_entry(p, p->file, name, owner);
     for (RangeTable *t = p->unit->program.tables; t; t = t->next) {
         if (t->file->package != p->file->package) continue;
         for (RangeEntry *e = t->entries; e; e = e->next)
@@ -1390,7 +1399,7 @@ static RangeEntry *file_entry(Parser *p, SourceFile *file, Token name, RangeTabl
         if (t->file == file)
             for (RangeEntry *e = t->entries; e; e = e->next)
                 if (same_name(e->name, name)) {
-                    *owner = t;
+                    if (owner) *owner = t;
                     return e;
                 }
     return NULL;
@@ -2534,9 +2543,176 @@ static void bind_import(Parser *p, const Import *module, Token name, Token selec
     append_import(p->file, import);
 }
 
+/* A relative spelling starts at the importer. A bare first component
+   always denotes a configured alias, bundled module, or -I dependency. */
+static SourceFile *load_path_import(Parser *p, Token literal)
+{
+    Token path = literal;
+    ++path.text;
+    path.length -= 2;
+    if (!path.length || path.length > INT32_MAX || path.text[0] == '/' || path.text[path.length - 1] == '/' ||
+        memchr(path.text, '\\', path.length))
+        fail(p, literal, "expected a relative path or package name using '/'");
+    bool relative = !strncmp(path.text, "./", 2) || !strncmp(path.text, "../", 3);
+    const AtPackage *target = p->file->package;
+    const char *root = p->file->source_root, *base = NULL, *exact = NULL;
+    if (relative) {
+        base = configured_directory(p, p->file, literal);
+    } else {
+        const char *slash = memchr(path.text, '/', path.length);
+        Token alias = path;
+        if (slash) alias.length = (size_t)(slash - path.text);
+        const AtPackage *owner = target;
+        target = NULL;
+        if (owner && owner->alias && token_is(alias, owner->alias)) target = owner;
+        for (size_t i = 0; owner && i < owner->dependency_count; ++i) {
+            const AtDependency *dep = &owner->dependencies[i];
+            if (!token_is(alias, dep->name)) continue;
+            target = dep->target;
+            base = dep->directory;
+            exact = dep->file;
+            break;
+        }
+        if (target) {
+            if (exact && slash) fail(p, literal, "a file alias has no submodules");
+            root = target->source_dir;
+            if (!base) base = root;
+            path.length -= alias.length;
+            path.text += alias.length;
+            if (slash) { ++path.text; --path.length; }
+        } else {
+            if (alias.text[0] == '.') fail(p, literal, "use './' or '../' for relative imports");
+            if (!slash && !p->exclude_c_runtime) {
+                SourceFile *file = probe_module(p, NULL, AT_LIBRARY_DIR, AT_LIBRARY_DIR, alias, alias, NULL);
+                if (file) return file;
+            }
+            if (!p->import_dirs || !*p->import_dirs) fail(p, literal, "unknown import alias");
+        }
+    }
+
+    /* Keep packaged sources inside the declared root even through symlinks. */
+    bool explicit_at = path.length >= 3 && !memcmp(path.text + path.length - 3, ".at", 3);
+    const char *const *extra = base ? NULL : p->import_dirs;
+    do {
+        if (extra) root = base = *extra++;
+        const char *suffix = !path.length ? "root.at" : explicit_at ? "" : ".at";
+        size_t size = strlen(base) + path.length + sizeof "//root.at";
+        char *leaf = exact ? strdup(exact) : malloc(size);
+        if (!leaf) fail(p, literal, "out of memory");
+        if (!exact) snprintf(leaf, size, "%s/%.*s%s", base, (int)path.length, path.text, suffix);
+        bool found = module_source_exists(p, literal, leaf);
+        if (!exact && path.length && !explicit_at) {
+            char *dir = malloc(size);
+            if (!dir) { free(leaf); fail(p, literal, "out of memory"); }
+            snprintf(dir, size, "%s/%.*s/root.at", base, (int)path.length, path.text);
+            if (module_source_exists(p, literal, dir)) {
+                if (found) {
+                    free(dir); free(leaf);
+                    fail(p, literal, "ambiguous import: both a file and a directory root match");
+                }
+                free(leaf);
+                leaf = dir;
+                found = true;
+            } else free(dir);
+        }
+        if (!found) { free(leaf); continue; }
+        if (target || extra) {
+            char *boundary = realpath(relative || exact ? root : base, NULL);
+            char *resolved = realpath(leaf, NULL);
+            size_t n = boundary ? strlen(boundary) : 0;
+            bool inside = boundary && resolved && !strncmp(resolved, boundary, n) &&
+                          (n == 1 || resolved[n] == '/');
+            free(boundary);
+            free(resolved);
+            if (!inside) { free(leaf); fail(p, literal, "import escapes its package directory"); }
+        }
+        SourceFile *file = load_source(&p->unit->program, leaf, NULL, target, root);
+        if (!file) fail(p, literal, "could not read imported file");
+        const char *name = strrchr(file->path, '/');
+        if (file == p->unit->program.files || file == p->file ||
+            !strcmp(name ? name + 1 : file->path, "main.at"))
+            fail(p, literal, "cannot import the entry file or the importing file itself");
+        return file;
+    } while (extra && *extra);
+    fail(p, literal, "could not load imported file or directory module");
+}
+
+static void path_import(Parser *p, ptrdiff_t indent)
+{
+    SourceFile *owner = p->file;
+    owner->path_imports = true;
+    newlines(p);
+    Import *first = NULL;
+    for (;;) {
+        Token item = p->token;
+        if (item.kind == '*') {
+            if (first) fail(p, item, "a wildcard must come first");
+            take(p);
+        } else expect(p, TOK_NAME, "expected a name or '*' in import");
+        Token name = accept(p, TOK_AS) ? expect(p, TOK_NAME, "expected an import alias") : item;
+        if (name.kind != '*' && (file_name_taken(owner, name) || builtin_type(name)))
+            fail(p, name, "import name already in use");
+        Import *edge = &allocate(p)->import;
+        edge->path_import = true;
+        edge->name = name;
+        if (item.kind != '*') edge->selection = item;
+        append_import(owner, edge);
+        if (!first) first = edge;
+        if (!accept(p, ',')) break;
+        if (name.kind == '*') fail(p, item, "an unaliased wildcard must stand alone");
+        if (p->token.kind == TOK_NEWLINE) {
+            newlines(p);
+            if (column(p->token) <= indent && token_is(p->token, "from")) break;
+        }
+    }
+    newlines(p);
+    if (!accept_word(p, "from")) fail(p, p->token, "expected 'from' after import list");
+    Token literal = expect(p, TOK_TEXT, "expected a quoted import path");
+    SourceFile *file = load_path_import(p, literal);
+    file->path_imports = true;
+    for (Import *edge = first; edge; edge = edge->next)
+        edge->file = edge->source = file;
+}
+
+/* Expand only declarations owned by the target, after parsing the graph.
+   Each wildcard keeps its original dependency edge, even for an empty file. */
+static void wildcard_name(Parser *p, Import *star, Token name)
+{
+    if (file_name_taken(p->file, name) || builtin_type(name) ||
+        file_table(p, p->file, name) || file_entry(p, p->file, name, NULL))
+        fail(p, star->name, "wildcard import name already in use");
+    Import *i = &allocate(p)->import;
+    i->name = i->member = name;
+    i->source = i->file = star->source;
+    i->path_import = i->used = true;
+    append_import(p->file, i);
+}
+
+static void expand_wildcards(Parser *p)
+{
+    for (Import *i = p->file->imports; i; i = i->next) {
+        if (i->name.kind != '*') continue;
+        i->used = true;
+        SourceFile *f = i->source;
+        for (Function *fn = f->functions; fn && fn->name.kind == TOK_NAME; fn = fn->next)
+            wildcard_name(p, i, fn->name);
+        for (Structure *s = f->structures; s; s = s->next) wildcard_name(p, i, s->type.name);
+        for (TypeAlias *a = f->aliases; a; a = a->next) wildcard_name(p, i, a->name);
+        for (Statement *s = f->bindings.first; s; s = s->next) wildcard_name(p, i, s->name);
+        for (Statement *s = f->header_values.first; s; s = s->next) wildcard_name(p, i, s->name);
+        for (RangeTable *t = p->unit->program.tables; t; t = t->next) {
+            if (t->file != f) continue;
+            wildcard_name(p, i, t->key_type.name);
+            for (RangeEntry *e = t->entries; e; e = e->next) wildcard_name(p, i, e->name);
+        }
+    }
+}
+
 static void import_files(Parser *p, ptrdiff_t top_indent)
 {
+    bool modern = starts_path_import(p->lexer);
     take(p);
+    if (modern) { path_import(p, top_indent); return; }
     bool from_alias = accept(p, '@');
     size_t dots = 0;
     while (!from_alias && (p->token.kind == '.' || p->token.kind == TOK_SPREAD))
@@ -2657,6 +2833,7 @@ static void parse_file(Parser *p)
         for (Token t = next_token(&scan); t.kind != TOK_END; t = next_token(&scan))
             if (t.kind == TOK_IMPORT) {
                 p->file->has_explicit_imports = true;
+                if (starts_path_import(scan)) p->file->path_imports = true;
                 break;
             }
     }
@@ -2839,7 +3016,7 @@ static TypeAlias *resolve_type(Parser *p, TypeRef *type, Token *declared_name)
     Token name = type->name;
     SourceFile *file = type_name_file(p, type, &name);
     if (declared_name) *declared_name = name;
-    if (type->qualifiers && path_namespace(type->qualifiers->name)) {
+    if (file != p->file || type->qualifiers) {
         RangeTable *table = file_table(p, file, name);
         if (table) {
             use_table(p, table);
@@ -2932,6 +3109,18 @@ static bool resolve_table_constant_from(Parser *p, Expr *expr, SourceFile *file)
 
 static bool resolve_table_constant(Parser *p, Expr *expr)
 {
+    if (p->file->path_imports && (expr->kind != ASSOCIATED || !expr->associated_file)) {
+        SourceFile *file = p->file;
+        Token member = expr->token;
+        follow_import(&file, &member, false);
+        if (file != p->file && member.text && file_entry(p, file, member, NULL)) {
+            Token use = expr->token;
+            expr->token = member;
+            bool ok = resolve_table_constant_from(p, expr, file);
+            expr->token = use;
+            return ok;
+        }
+    }
     return resolve_table_constant_from(p, expr, expr->kind == ASSOCIATED ? expr->associated_file : NULL);
 }
 
@@ -3074,7 +3263,7 @@ static void resolve_name(Parser *p, const Scope *scope, Expr *expr)
             fail(p, expr->token, "type arguments require a named generic function");
         if (resolve_table_constant(p, expr))
             return;
-        RangeTable *table = find_table(p, expr->token);
+        RangeTable *table = file != p->file ? file_table(p, file, name) : find_table(p, expr->token);
         if (table) {
             use_table(p, table);
             expr->kind = TABLE_REF;
@@ -3566,8 +3755,7 @@ static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token
     Token name = expr->token;
     follow_import(&file, &name, expr->kind == FIELD);
     if (spelling) *spelling = name;
-    if (expr->kind == FIELD && expr->operands.left->kind == NAME_REF &&
-        path_namespace(expr->operands.left->token)) {
+    if (file != p->file) {
         RangeTable *table = file_table(p, file, name);
         if (table) return &table->key_type;
     }
@@ -4873,7 +5061,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case FIELD: {
         Expr *base = expr->operands.left;
-        SourceFile *module = base->kind == NAME_REF && path_namespace(base->token) ?
+        SourceFile *module = base->kind == NAME_REF && (p->file->path_imports || path_namespace(base->token)) ?
             expression_namespace(p, scope, base, false) : NULL;
         if (module) {
             if (resolve_table_constant_from(p, expr, module)) {
@@ -7203,6 +7391,15 @@ static bool check_files(Parser *p) {
     AT_PHASE(timer, "parse and load imports");
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
+        if (file->path_imports) {
+            expand_wildcards(p);
+            if (file == program->files) {
+                for (Statement *s = program->entry.first; s; s = s->next) {
+                    if (s->name.text && find_import(file, s->name))
+                        fail(p, s->name, "entry binding conflicts with an import");
+                }
+            }
+        }
         for (TypeAlias *a = file->aliases; a; a = a->next)
             check_package_name(p, a->name);
         for (Function *f = file->functions; f && f->name.kind == TOK_NAME; f = f->next)
