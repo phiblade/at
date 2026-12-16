@@ -117,6 +117,12 @@ typedef struct PointerOrigin {
     struct PointerOrigin *next, *next_for_expr;
 } PointerOrigin;
 
+typedef struct InitState {
+    Statement *binding;
+    bool pending, scheduled;
+    struct InitState *next;
+} InitState;
+
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     char identifier[32];
@@ -158,6 +164,9 @@ typedef union {
     NativeCallback native_callback;
     PointerOrigin origin;
     UnusedLocal unused;
+    Placeholder placeholder;
+    Initialization initialization;
+    InitState init_state;
 } Node;
 typedef struct Block {
     struct Block *next;
@@ -200,6 +209,8 @@ typedef struct {
     UnusedLocal *unused_locals;
     FailureScope *failures;
     bool header_expression;
+    Statement *initializer;
+    bool entry_placeholders;
     bool unevaluated;
     jmp_buf failed;
 } Parser;
@@ -724,6 +735,16 @@ static Expr *module_member_expression(Parser *p, Token first, TypeRef type, unsi
 static Expr *primary(Parser *p, unsigned depth)
 {
     Token t = p->token;
+    if (accept(p, '?')) {
+        if (!p->initializer)
+            fail(p, t, "a placeholder requires a local initializer");
+        Token name = expect(p, TOK_NAME, "expected a placeholder name after '?'");
+        Placeholder *input = &allocate(p)->placeholder;
+        input->use = node(p, NAME_REF, name);
+        input->next = p->initializer->inputs;
+        p->initializer->inputs = input;
+        return input->use;
+    }
     if (t.kind == TOK_BYTE || t.kind == TOK_RUNE)
         return character_literal(p);
     if (accept(p, TOK_TEXT)) {
@@ -1269,15 +1290,13 @@ static void parse_binding(Parser *p, Body *body, unsigned depth)
             link_statement(&p->file->header_values, s);
             return;
         }
-        if (s->writable && ends_declaration(p->token)) {
-            s->expr = node(p, UNINITIALIZED, s->name);
-            link_statement(body, s);
-            return;
-        }
     }
     expect(p, TOK_BIND, "expected ':=' in binding");
     link_statement(body, s);
+    Statement *outer = p->initializer;
+    p->initializer = body == &p->file->bindings ? NULL : s;
     s->expr = parse_context_expression(p, depth, false);
+    p->initializer = outer;
 }
 
 static void parse_statement(Parser *p, Body *body, unsigned depth) {
@@ -1847,7 +1866,10 @@ static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t ind
     ReturnBlock *outer = p->return_block;
     ReturnBlock block = {0};
     p->return_block = &block;
+    Statement *initializer = p->initializer;
+    if (!arm) p->initializer = NULL;
     parse_suite(p, body, indent, depth, missing);
+    p->initializer = initializer;
     p->return_block = outer;
     bool needs_result = block.sites || block.needs_result_annotation;
     if (arm && outer && needs_result) outer->needs_result_annotation = true;
@@ -3700,6 +3722,12 @@ static bool is_integer_literal(const Expr *expr)
     return expr->kind == WIDE_INTEGER || (expr->kind == LITERAL && expr->token.kind == TOK_INTEGER);
 }
 
+static bool accepts_numeric_context(const Expr *operand)
+{
+    return operand->kind == REAL_LITERAL || is_integer_literal(operand) ||
+           (operand->kind == NAME_REF && operand->binding && operand->binding->placeholder);
+}
+
 static bool literal_fits(const Expr *expr, const IntegerRange *range)
 {
     if (expr->kind == WIDE_INTEGER) return expr->magnitude <= range->max;
@@ -4482,6 +4510,44 @@ static Function *execution_owner(const Scope *scope)
     return NULL;
 }
 
+/* A placeholder owns a single local slot. References with no contextual type
+   depend on a shared type source until we reach the first binding. */
+static void declare_inputs(Parser *p, Scope *scope, Statement *s)
+{
+    Function *owner = execution_owner(scope);
+    if (owner) owner->has_placeholders = true;
+    else p->entry_placeholders = true;
+    for (Placeholder *input = s->inputs; input; input = input->next) {
+        Token name = input->use->token;
+        Binding existing = find_binding(scope, name);
+        Statement *slot = existing.local;
+        if (same_name(name, s->name) || existing.parameter ||
+            (slot && (!slot->placeholder || existing.owner->function != scope->function)))
+            fail(p, name, "placeholder conflicts with an existing binding");
+        if (!slot) {
+            slot = &allocate(p)->statement;
+            slot->name = name;
+            slot->placeholder = true;
+            slot->local_id = ++p->next_local_id;
+            slot->expr = node(p, NAME_REF, name);
+            slot->expr->token.kind = '?'; /* Type anchor only, never a storage reference. */
+            slot->expr->file = p->file;
+            slot->expr->type = NULL;
+            slot->previous_binding = scope->locals;
+            scope->locals = slot;
+            input->declares = true;
+        }
+        input->slot = input->use->binding = slot;
+    }
+}
+
+static void set_placeholder_type(Statement *slot, Type *type)
+{
+    slot->type = (TypeRef){.name = slot->name, .resolved = type};
+    slot->expr->type = type;
+    slot->expr->type_known = true;
+}
+
 /* Arm parameters have an isolated name scope but the arm executes inline. */
 static Scope inline_arm_scope(const Scope *scope)
 {
@@ -4688,18 +4754,13 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         }
         break;
     }
-    case UNINITIALIZED:
-        if (unsized_array(expected))
-            fail(p, expr->token, "an array without an initializer requires an explicit length");
-        expr->type = expected;
-        break;
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
     case TYPE_OF:
         fail(p, expr->token, "Type cannot be used as a runtime value");
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
-    case STATIC_DECAY: case STATIC_VARIANT:
+    case FILL: case STATIC_DECAY: case STATIC_VARIANT:
     case TABLE_REF: case NUMERIC_CAST: case POINTER_CAST: case HEADER_VALUE:
         abort(); /* Created by resolution or handled as a pattern. */
     case REAL_LITERAL:
@@ -4751,9 +4812,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Type *context = expr->kind == ARITHMETIC && native_info(expected) ? expected : NULL;
         if (expr->kind == BITWISE && integer_type(expected)) context = expected;
         bool left = !left_operand || resolve(p, scope, left_operand,
-            left_operand->kind == REAL_LITERAL || is_integer_literal(left_operand) ? context : NULL);
+            accepts_numeric_context(left_operand) ? context : NULL);
         bool right = resolve(p, scope, right_operand,
-            !shift_operator(expr->token) && (right_operand->kind == REAL_LITERAL || is_integer_literal(right_operand)) ? context : NULL);
+            !shift_operator(expr->token) && accepts_numeric_context(right_operand) ? context : NULL);
         if (expr->kind != COMPARE) {
             expr->type_source = left_operand ? left_operand : right_operand;
             expr->second_type_source = left_operand ? right_operand : NULL;
@@ -4764,7 +4825,14 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     }
     case NAME_REF:
-        resolve_name(p, scope, expr);
+        if (expr->binding && expr->binding->placeholder) {
+            Statement *slot = expr->binding;
+            if (p->unevaluated)
+                fail(p, expr->token, "a placeholder requires an evaluated initializer");
+            if (!slot->type.resolved && expected && !unsized_array(expected))
+                set_placeholder_type(slot, expected);
+            bind_storage(expr, slot);
+        } else resolve_name(p, scope, expr);
         constant = expr->kind == LITERAL;
         break;
     case ARRAY_LITERAL: {
@@ -4842,6 +4910,30 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case ASSIGN: {
         Expr *target = expr->operands.left;
+        if (target->kind == NAME_REF) {
+            Binding binding = find_binding(scope, target->token);
+            Statement *slot = binding.local;
+            if (slot && slot->placeholder) {
+                if (binding.owner->function != scope->function || expr->token.kind != '=' ||
+                    !scope->current || scope->current->expr != expr || scope->current->name.text ||
+                    target->binding || p->unevaluated)
+                    fail(p, target->token, "bind a placeholder with a standalone 'name = value' statement");
+                Expr *value = expr->operands.right;
+                resolve(p, scope, value, slot->type.resolved);
+                if (!slot->type.resolved) {
+                    Type *type = reflection_type(p, value);
+                    if (type == &void_type || type == &never_type)
+                        fail(p, target->token, "a placeholder requires a value");
+                    set_placeholder_type(slot, type);
+                }
+                bind_storage(target, slot);
+                expr->kind = FILL;
+                expr->type = slot->type.resolved;
+                expr->operands.next_fill = slot->fills;
+                slot->fills = expr;
+                break;
+            }
+        }
         resolve(p, scope, target, NULL);
         if (!p->unevaluated && expr->token.kind == '=' && target->kind == NAME_REF && target->binding)
             target->binding->reassigned = true;
@@ -5389,6 +5481,8 @@ static void infer_type(Parser *p, Expr *expr)
                                expr->kind == FUNCTION_REF ? expr->function : NULL;
             if (target && target->name.kind == TOK_NAME && !target->instance_id && !target->result.resolved)
                 bind_function_body(p, target);
+            if (expr->kind == NAME_REF && expr->token.kind == '?')
+                fail(p, expr->token, "unresolved placeholder type; check for a cycle or give the initializer an explicit type");
             if (!expr->file || (!expr->type_source && expr->kind != RESULT_BLOCK))
                 fail(p, expr->token, "reflection needs a known type; annotate the function result");
             Inference *f = &allocate(p)->inference;
@@ -5593,6 +5687,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
                                                find_member(scope.function->type_arguments, s->name))))
                 fail(p, s->name, "duplicate local name");
             s->local_id = ++p->next_local_id;
+            if (s->inputs) declare_inputs(p, &scope, s);
         }
         if (s->name.text && !s->module_storage && !s->dimensions && !s->type.qualifiers &&
             !s->type.pointers && !s->type.next && (!s->type.name.text || token_is(s->type.name, "Type"))) {
@@ -5649,9 +5744,13 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
         fail(p, where, is_function_scope(&scope) ? "function must end with an expression that produces a value" :
              "conditional branch must end with a value");
     }
-    for (Statement *s = body->first; s; s = s->next)
+    for (Statement *s = body->first; s; s = s->next) {
+        for (Placeholder *i = s->inputs; i; i = i->next)
+            if (i->declares && !i->slot->fills)
+                fail(p, i->use->token, "placeholder is never bound in this scope");
         if (s->name.text && !s->module_storage)
             warn_unused_local(p, s, "unused local");
+    }
     p->type_scope = outer_types;
     return runtime_result;
 }
@@ -6085,6 +6184,9 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             queue_pointer_source(p, &pending, e->memory.operand, loads);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
+        } else if (e->kind == NAME_REF && e->binding && e->binding->placeholder) {
+            for (Expr *fill = e->binding->fills; fill; fill = fill->operands.next_fill)
+                queue_pointer_source(p, &pending, fill->operands.right, loads);
         } else if (e->kind == NAME_REF && e->binding && !e->binding->module_storage && !e->binding->reassigned) {
             queue_pointer_source(p, &pending, e->binding->expr, loads);
         } else if (e->kind == RESULT_BLOCK) {
@@ -6102,7 +6204,7 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
                 queue_pointer_source(p, &pending, body_result(&arm->body), loads);
         } else if (e->kind == ARITHMETIC) {
             queue_pointer_source(p, &pending, e->operands.left->type->pointee ? e->operands.left : e->operands.right, loads);
-        } else if (e->kind == ASSIGN) {
+        } else if (e->kind == ASSIGN || e->kind == FILL) {
             queue_pointer_source(p, &pending, e->token.kind == '=' ? e->operands.right : e->operands.left, loads);
         }
     }
@@ -6352,7 +6454,7 @@ static Expr *static_body(Parser *p, Body body, StaticFrame *frame, unsigned dept
     for (Statement *s = body.first; s && !frame->returned; s = s->next) {
         if (s->type_value) continue;
         if (s->loop) runtime_initializer(p);
-        if (s->expr->kind == UNINITIALIZED) continue;
+        if (s->delayed) continue;
         Type *to = s->name.text ? storage_type(s) : s->expr->expected;
         value = static_as(p, s->expr, to, frame, depth);
         if (s->name.text && !frame->returned)
@@ -6443,6 +6545,7 @@ static Expr *static_match(Parser *p, Expr *expr, StaticFrame *frame, unsigned de
             static_local(p, &nested, param->name, param->local_id, static_convert(p, static_payload(subject), to));
         }
         Expr *value = static_body(p, arm->body, &nested, depth);
+        frame->values = nested.values;
         static_body(p, match->cleanup, frame, depth);
         if (nested.returned) frame->returned = nested.returned;
         return frame->returned ? frame->returned : static_convert(p, value, expr->type);
@@ -6477,6 +6580,17 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
            validate every evaluated header value as a static initializer. */
         e->binding->static_value = v;
         return v;
+    case FILL: {
+        Statement *slot = e->operands.left->binding;
+        Expr *value = static_as(p, e->operands.right, e->type, frame, depth);
+        static_local(p, frame, slot->name, slot->local_id, value);
+        for (Initialization *i = e->operands.ready; i; i = i->next) {
+            Statement *s = i->target;
+            Expr *init = static_as(p, s->expr, storage_type(s), frame, depth);
+            static_local(p, frame, s->name, s->local_id, init);
+        }
+        return value;
+    }
     case NAME_REF:
         if (e->unrefined)
             return static_convert(p, static_payload(static_expr(p, e->unrefined, frame, depth)), e->type);
@@ -6619,8 +6733,6 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
 static Expr *static_binding(Parser *p, Statement *s, unsigned depth)
 {
     if (s->static_value) return s->static_value;
-    if (s->expr->kind == UNINITIALIZED)
-        return s->static_value = static_zero(p, storage_type(s));
     if (s->reducing) fail(p, p->static_site, "cyclic module initializer");
     s->reducing = true;
     SourceFile *outer = p->file;
@@ -6743,7 +6855,7 @@ static Match *result_arms(const Expr *expr)
 static void check_implicit_result(Parser *p, Expr *value)
 {
     if (!value) return;
-    if (value->kind == ASSIGN)
+    if (value->kind == ASSIGN || value->kind == FILL)
         fail(p, value->token, "an assignment cannot supply a function result; write the result on its own line");
     if (value->kind == RESULT_BLOCK) {
         TypeSources sources = type_sources(value);
@@ -6779,6 +6891,237 @@ static size_t loop_iterations(const Loop *loop)
     uint64_t stride = step > 0 ? (uint64_t)step : 0 - (uint64_t)step;
     uint64_t count = 1 + (distance - 1) / stride;
     return count < SIZE_MAX ? (size_t)count : SIZE_MAX;
+}
+
+/* Follow the structured control flow once the names, callable bodies and loop
+   bounds are known. Only functions containing placeholders need this pass.
+   At a join, paths that continue must agree on each live slot. Otherwise a
+   later fill would either bind twice or leave one path uninitialized. */
+typedef struct {
+    InitState *locals;
+    InitState *return_boundary;
+    unsigned depth;
+} InitFlow;
+
+static InitState *init_state(InitFlow flow, const Statement *binding)
+{
+    for (InitState *s = flow.locals; s; s = s->next)
+        if (s->binding == binding) return s;
+    return NULL;
+}
+
+static void track_init(Parser *p, InitFlow *flow, Statement *binding)
+{
+    InitState *s = &allocate(p)->init_state;
+    *s = (InitState){.binding = binding, .pending = true, .next = flow->locals};
+    flow->locals = s;
+}
+
+static void require_initialized(Parser *p, InitState *s, InitState *stop)
+{
+    for (; s != stop; s = s->next)
+        if (s->pending)
+            fail(p, s->binding->name, "deferred initializer must resolve before leaving its scope");
+}
+
+static InitFlow fork_init(Parser *p, InitFlow flow)
+{
+    /* Fully initialized outer slots cannot change again. */
+    InitState *pending = flow.locals;
+    while (pending && !pending->pending) pending = pending->next;
+    if (!pending) return flow;
+    InitState **tail = &flow.locals;
+    for (InitState *s = flow.locals; s; s = s->next) {
+        InitState *copy = &allocate(p)->init_state;
+        *copy = *s;
+        if (flow.return_boundary == s) flow.return_boundary = copy;
+        *tail = copy;
+        tail = &copy->next;
+    }
+    return flow;
+}
+
+static void join_init(Parser *p, InitFlow dest, InitFlow branch, bool compare, const char *message)
+{
+    InitState *src = branch.locals;
+    for (InitState *s = dest.locals; s; s = s->next, src = src->next) {
+        if (compare && s->pending != src->pending)
+            fail(p, s->binding->name, message);
+        s->pending = src->pending;
+    }
+}
+
+static bool waiting_for_input(InitFlow flow, Statement *s)
+{
+    for (Placeholder *i = s->inputs; i; i = i->next)
+        if (init_state(flow, i->slot)->pending) return true;
+    return false;
+}
+
+static bool init_body(Parser *p, InitFlow flow, Body body);
+static bool init_expr(Parser *p, InitFlow flow, Expr *e);
+
+static bool init_fill(Parser *p, InitFlow flow, Expr *e)
+{
+    if (!init_expr(p, flow, e->operands.right)) return false;
+    Expr *target = e->operands.left;
+    InitState *slot = init_state(flow, target->binding);
+    if (!slot || !slot->pending)
+        fail(p, target->token, "placeholder already bound on this path");
+    slot->pending = false;
+
+    /* The scope list is newest first. Prepending restores declaration order. */
+    Initialization *ready = NULL;
+    for (InitState *s = flow.locals; s; s = s->next) {
+        if (!s->pending || s->scheduled || !s->binding->inputs) continue;
+        Placeholder *input = s->binding->inputs;
+        while (input && input->slot != slot->binding) input = input->next;
+        if (!input || waiting_for_input(flow, s->binding)) continue;
+        s->scheduled = true;
+        Initialization *item = &allocate(p)->initialization;
+        *item = (Initialization){s->binding, ready};
+        ready = item;
+    }
+    e->operands.ready = ready;
+    for (; ready; ready = ready->next) {
+        if (flow.depth >= MAX_DEPTH)
+            fail(p, target->token, "deferred initialization is too deeply nested");
+        InitFlow nested = flow;
+        ++nested.depth;
+        if (!init_expr(p, nested, ready->target->expr)) return false;
+        init_state(flow, ready->target)->pending = false;
+    }
+    return true;
+}
+
+static const char branch_binding_error[] = "placeholder must be bound consistently on every branch";
+
+static bool init_arms(Parser *p, InitFlow flow, Match *match, bool success_path)
+{
+    InitFlow merged = fork_init(p, flow);
+    bool live = success_path;
+    for (MatchArm *arm = match->arms; arm; arm = arm->next) {
+        InitFlow path = fork_init(p, flow);
+        if (init_expr(p, path, arm->guard) && init_body(p, path, arm->body)) {
+            join_init(p, merged, path, live, branch_binding_error);
+            live = true;
+        }
+    }
+    if (live) join_init(p, flow, merged, false, NULL);
+    return init_body(p, flow, match->cleanup) && live;
+}
+
+static bool init_expr(Parser *p, InitFlow flow, Expr *e)
+{
+    if (!e || e->unevaluated) return true;
+    switch (e->kind) {
+    case NAME_REF: {
+        Statement *s = e->binding;
+        if (s && (s->inputs || s->placeholder)) {
+            InitState *state = init_state(flow, s);
+            if (state && state->pending)
+                fail(p, e->token, s->placeholder ? "placeholder used before binding" :
+                                                  "use of a deferred value before initialization");
+        }
+        break;
+    }
+    case FUNCTION_REF:
+        for (Capture *c = e->function->captures; c; c = c->next)
+            if (!init_expr(p, flow, c->source)) return false;
+        break;
+    case FILL:
+        return init_fill(p, flow, e);
+    case RESULT_BLOCK:
+        flow.return_boundary = flow.locals;
+        init_body(p, flow, e->result_block->body);
+        break;
+    case RETURN: case RAISE:
+        init_expr(p, flow, e->kind == RETURN ? e->returned.value : e->raised.payload);
+        require_initialized(p, flow.locals, e->kind == RETURN ? flow.return_boundary : NULL);
+        return false;
+    case CONDITIONAL: {
+        Conditional *b = e->branch;
+        if (!init_body(p, flow, b->binding) || !init_expr(p, flow, b->condition)) return false;
+        InitFlow yes = fork_init(p, flow);
+        bool then_live = init_body(p, yes, b->yes);
+        bool else_live = init_body(p, flow, b->no);
+        if (then_live) join_init(p, flow, yes, else_live, branch_binding_error);
+        return then_live || else_live;
+    }
+    case MATCH:
+        return init_expr(p, flow, e->match->subject) && init_arms(p, flow, e->match, false);
+    case CALL:
+        if ((!e->call.target || e->call.target->captures) && !init_expr(p, flow, e->call.callee))
+            return false;
+        if (e->call.spread_source) {
+            if (!init_expr(p, flow, e->call.spread_source)) return false;
+        } else {
+            for (Expr *arg = e->call.arguments; arg; arg = arg->next_argument)
+                if (!init_expr(p, flow, arg)) return false;
+        }
+        return !e->call.handlers || init_arms(p, flow, e->call.handlers, true);
+    case CONSTRUCT: case ARRAY_LITERAL:
+        for (Expr *arg = e->kind == CONSTRUCT ? e->construct.items : e->array.items;
+             arg; arg = arg->next_argument)
+            if (!init_expr(p, flow, arg)) return false;
+        break;
+    case REALLOCATE:
+        return init_expr(p, flow, e->memory.operand) && init_expr(p, flow, e->memory.count);
+    case FIELD: case TYPE_TEST: case ITER_ELEMENT: case ITER_VALUE:
+        return init_expr(p, flow, e->operands.left);
+    case NUMERIC_CAST: case POINTER_CAST: case LOGICAL_NOT: case ADDRESS_OF: case DEREFERENCE:
+        return init_expr(p, flow, e->operands.right);
+    case INDEX: case ARITHMETIC: case BITWISE: case COMPARE: case ASSIGN:
+        return init_expr(p, flow, e->operands.left) && init_expr(p, flow, e->operands.right);
+    default:
+        break;
+    }
+    return true;
+}
+
+static bool init_loop(Parser *p, InitFlow flow, Loop *loop)
+{
+    if (loop->fields) {
+        if (!init_body(p, flow, loop->fields->storage)) return false;
+        for (FieldBody *field = loop->fields->bodies; field; field = field->next)
+            if (!init_body(p, flow, field->body)) return false;
+        return true;
+    }
+    ForLoop *it = loop->iteration;
+    if (it && (!init_expr(p, flow, it->variable.expr) || !init_expr(p, flow, it->stop) ||
+               !init_expr(p, flow, it->step))) return false;
+    int64_t again;
+    if ((it && loop_iterations(loop) == 1) ||
+        (loop->keyword.kind == TOK_DO && known_truth(body_result(&loop->body), &again) && !again))
+        return init_body(p, flow, loop->body);
+    InitFlow path = fork_init(p, flow);
+    if (init_expr(p, path, loop->precondition) && init_body(p, path, loop->body))
+        join_init(p, flow, path, true, "binding an outer placeholder requires exactly one loop iteration");
+    return true;
+}
+
+static bool init_body(Parser *p, InitFlow flow, Body body)
+{
+    InitState *outer = flow.locals;
+    for (Statement *s = body.first; s; s = s->next) {
+        if (s->type_value) continue;
+        if (s->loop) {
+            if (!init_loop(p, flow, s->loop)) return false;
+            continue;
+        }
+        if (s->inputs) {
+            for (Placeholder *i = s->inputs; i; i = i->next)
+                if (i->declares) track_init(p, &flow, i->slot);
+            if (waiting_for_input(flow, s)) {
+                s->delayed = true;
+                track_init(p, &flow, s);
+                continue;
+            }
+        }
+        if (!init_expr(p, flow, s->expr)) return false;
+    }
+    require_initialized(p, flow.locals, outer);
+    return true;
 }
 
 static size_t invocation_bound(Function *owner, unsigned depth);
@@ -7140,6 +7483,13 @@ static bool check_files(Parser *p) {
             if (e->type == &native_types[N_F32].type) program->uses_f32 = true;
             if (e->type == &native_types[N_F64].type) program->uses_f64 = true;
         }
+    }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        if (p->entry_placeholders)
+            init_body(p, (InitFlow){0}, file == program->files ? program->entry : file->bindings);
+        for (Function *f = file->functions; f; f = f->next)
+            if (f->has_placeholders) init_body(p, (InitFlow){0}, f->body);
     }
     size_native_callbacks(p);
     AT_PHASE(timer, "check types, calls and escapes");

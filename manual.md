@@ -161,9 +161,21 @@ The compiler accepts uniquely named file-scope functions with positional paramet
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
-Use `name: ~I64` to declare writable storage and assign it later with `name = 42`. A mutable named structure can also receive a whole value with `=`. Arrays declared without an initializer need explicit lengths.
+Every variable needs an initializer, including writable variables. A mutable named structure can receive a whole value with `=` after initialization.
 
-In a function or the entry file, a declaration without an initializer leaves the value indeterminate. Reading it before writing can cause undefined behavior, just as in C. At does no definite-assignment checks. Imported module bindings have static storage and start zero-initialized.
+In a function or the entry file, use `?name` to defer a local initializer until an input is available. Bind the input once with `name = expression`. The result can stay read-only even when different branches supply the input.
+
+```at
+offset: ~I64 := 10
+total: I64 := ?left + ?right + offset
+left = 2
+offset = 20
+right = 3  # total becomes 25 here
+```
+
+The last input triggers the whole initializer immediately. Multiple initializers waiting on that input run in declaration order. A nested block can bind an outer placeholder. Each path must resolve the initializer before leaving its scope, even if the result is unused. A loop can supply an outer input only when the compiler can prove it runs exactly once. Reading or taking the address of a pending value is an error.
+
+The prefix in `?input` marks a placeholder. The suffix in `read()?` propagates a checked exception.
 
 Expressions support integer and floating-point literals, parameters, locals, calls, parentheses, unary signs, and the arithmetic operators `+`, `-`, `*`, `/`, and `%`. Blank lines and `#` comments are allowed.
 
