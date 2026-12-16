@@ -48,6 +48,7 @@ test('heap allocation and sizeof', python, args: [files('tests/memory.py'), atc]
 test('checked exceptions', python, args: [files('tests/exceptions.py'), atc])
 test('text and buffers', python, args: [files('tests/text.py'), atc])
 
+test('documentation examples', python, args: [files('tests/documentation.py'), atc])
 test('point demo', python,
      args: [files('tests/point_demo.py'), atc, files('examples/point-demo/src/main.at')])
 test('count lines', python,

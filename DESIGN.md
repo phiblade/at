@@ -441,6 +441,22 @@ When a direct native call takes a bare function pointer, At can register a captu
 
 Named functions and standalone lambdas currently require parameter types. Specializing unannotated parameters for the argument types used is a design proposal. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
+## Generic functions
+
+A named At function introduces type parameters between `:=` and the value parameter list.
+
+```at
+identity := <T>(value: T): T => value
+bytes := <T>() => sizeof(T)
+
+n := identity(42)
+size := bytes<I64>()
+```
+
+The compiler specializes a definition for each concrete combination of types. The resulting C function receives only the value arguments. Inference uses parameters whose entire annotation is the type parameter. Repeated uses must agree. Supply explicit type arguments for types the compiler cannot infer. A concrete specialization such as `identity<I64>` can be used as a callable value.
+
+A `Type` parameter lets a function accept a type as an ordinary positional argument for compile-time operations. A `Structure` parameter specializes on the caller’s field layout. Use a generic type parameter when the signature itself needs to relate the types of arguments and results. See [generic functions](manual.md#generic-functions).
+
 ## Exceptions and panics
 
 Direct calls and calls through function pointers support checked exceptions and panics. Handler arms can wrap a failure at a change in abstraction.
@@ -828,58 +844,31 @@ responsibility.
 
 `realloc(p, count)` evaluates the pointer and integer element count once, in that order. The pointer must designate the base of a live allocation or be a typed null pointer. Its pointee must have a known size. The result has the same pointer type and access permissions. On success, the first `min(oldCount, count)` elements retain their contents, newly added storage is uninitialized, and all pointers into the old allocation become invalid even if the address stays the same. A typed null pointer starts a fresh allocation. A nonpositive count, byte-size overflow, or allocator failure returns `0` and preserves the old allocation. Use `stdlib.free(p)` to release a C allocation.
 
-GLib supplies containers through runtime bindings. C prefixes map to namespaces, and names adapt to at casing conventions. Exact binding naming is not final.
+### Possible library bindings
 
-GLib `void*` payloads can point to `at` tagged variants, whose active type remains available to `is` and `match`.
-
-The programmer supplies payload storage, on the stack or heap, and keeps it alive. Freeing list nodes does not automatically free payloads.
-
-Wrappers may improve C APIs by accepting the address of a head pointer and updating it internally:
-
-```text
-append(&items, &payload)
-```
-
-The wrapper updates the head using ordinary pointer assignment.
+An optional GLib binding could supply containers. A list of `void*` payloads can hold pointers to At variants. The caller would keep each payload alive and arrange its cleanup separately from freeing the list nodes. A wrapper such as `append(&items, &payload)` could update the caller’s head pointer.
 
 ## Modules and package imports
 
-A directory's `root.at` defines its module. Its functions, structures, type aliases, and imports are public under their local names. For example, `import .point: Point as Position` inside `geometry/root.at` exposes `geometry.Position` with the identity of the original structure. Importing a whole namespace also exposes it under its local name. Imports in other files are private to those files. Enum tables and ordinals use their package-scope names.
+Each source file has its own scope. Import declarations name a quoted path and select the names visible in that file. The same syntax works for a sibling file, a directory module and a dependency.
 
-Each source file has its own scope. Declarations from another file enter that scope through explicit imports, including when both files are in the same directory.
-
-Each import names one module. A dotted path descends into submodules. The last component becomes the local namespace unless `as` gives it another name. A colon introduces selected public names. Each name can have its own alias. To use both a namespace alias and selected names, write two imports.
-
-```text
-import @math as m
-import @math: sin, cos as cosine
+```at
+import * as math from "math"
+import * as geo, Point from "./geometry"
+import Button, Key as Control from "../input/controls"
 ```
 
-A longer selection can continue on indented lines. Separate the names with commas. The last comma is optional.
+`import * from "./geometry"` brings every declaration into scope and must stand alone. A namespace selection such as `* as geo` can precede named selections. Name collisions and missing selections are errors.
 
-```text
-import geometry:
-    Point,
-    Offset as Step,
-    translate,
-```
+A path starting with `./` or `../` resolves relative to the importing file. A configured package confines relative paths to its source root. For a bare path, the first component identifies a configured module, a bundled module or a standalone search through `-I` directories. Use `--exclude-c-runtime` to disable the bundled aliases. For example, `"stdio"` selects the bundled binding by default and `"./stdio"` selects a local module.
 
-An `@` prefix selects a compiler alias in the importing package. A dependency alias names that package's root namespace or a public submodule. A package's own `--as NAME` also supplies an alias. The bundled library supplies aliases such as `@stdio` unless the compiler receives `--exclude-c-runtime`. The prefix appears only in imports. For example, `import @flecs` makes `flecs` the local name.
+A path can select a file (`geometry.at`) or a directory entry (`geometry/root.at`). If both exist, the extensionless path is ambiguous. Write `"./geometry.at"` to choose the file. Use `"./geometry/point"` to select a specific file inside the directory.
 
-A bare import starts at the current source root. Standalone builds use the entry directory and can add fallback roots with `-I` in command-line order. A leading dot starts in the importing file’s directory. Each additional dot ascends one parent directory. Ascending above the source root is a compile error. A relative import searches only its designated directory.
+Only declarations in the selected file are exposed. Imports stay local even in `root.at`. To publish a name, declare an alias such as `alias Point = point.Point` after importing the namespace `point`. All paths to the same declaration share its identity. A leading underscore signals intended privacy by convention.
 
-Within a root, an import selects the longest prefix that names a source file or directory module. Remaining dotted components must resolve to public namespaces. Names after the colon resolve in that module, even when a sibling file has the same name as an export. At tries `path.at` before `path/root.at` at the same prefix. Direct file imports bypass the barrel. A cycle consisting only of re-exported aliases is an error.
+Pat groups bundled modules, packages, parent paths and local paths in that order. It sorts each group by path. A wrapped import indents the selections one level and places `from` at the indent of `import`. By default Pat gives each selection its own line through 16 items, then packs whole selections into lines of up to 100 columns.
 
-The first root with a matching module owns the import. For example, `import @stdio: fopen` selects `fopen` from the system `stdio` even if a project contains `stdio/fopen.at`. A missing export is diagnosed at the import and the diagnostic names the selected module.
-
-For example, from the directory containing foo:
-
-```text
-import foo.bar       # Loads foo/bar/root.at.
-import foo.bar.blah  # Loads foo/bar/blah.at.
-```
-
-Local functions obey lexical scope.
+Whole-program builds also support [legacy imports](manual.md#legacy-imports) during migration. Separate compilation uses explicit path imports.
 
 Imported module bindings define static storage. The compiler may reduce an At helper call to data, including a concrete specialization over `Type`. Reduction follows known callees, substitutes arguments, and evaluates the selected branch. Aggregate literals, addresses of static objects, and target-dependent constants such as `sizeof` and `alignof` can appear in the resulting C11 initializers. Mutable storage starts with the same statically determined data and can change during execution.
 
@@ -902,9 +891,9 @@ dependencies:
 
 Each dependency path identifies a directory containing its own manifest. Relative paths start at the declaring manifest, including when a library declares its own dependencies. Multiple paths to the same package directory share one instance.
 
-The dependency key supplies the compiler alias unless `as` gives another name. A source file imports that dependency with `import @name`. A package root can re-export a dependency by importing it. A direct import such as `import @g.widgets` can load a dependency submodule even without a source-root `root.at`.
+The dependency key supplies the compiler alias unless `as` gives another name. In this example, `import * as glib from "g"` selects the dependency’s `root.at`. A path such as `"g/widgets"` selects a module in the dependency even when the dependency has no source-root `root.at`.
 
-An alias must be an At identifier and unique among the aliases visible to its owner. Local files may share an alias’s name. Private names, including enum members, belong to their declaring package.
+Each alias must be an At identifier unique within the declaring package’s alias list. A sibling file may share a dependency’s name because a local import starts with `./`.
 
 An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
 
@@ -920,13 +909,13 @@ The top-level code in `main.at` runs once in source order with module data alrea
 
 If the final top-level executable statement is an expression, its value supplies the exit status and must be representable as C `int`. Otherwise the exit status is 0. The compiler checks literal arithmetic at compile time. For a final expression that reads a local, makes an assignment, or calls a function, the executable checks the result before converting it. General static range proofs and access to command-line arguments remain open.
 
-The compiler emits C11 and invokes a C compiler to build native executables. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
+The `atc` driver emits C11 and invokes a C compiler. It uses `#line` to map backend diagnostics to `.at` source locations. `--emit-c` preserves generated C.
 
-For fast compilation, the intended front end parses each source file once per build and indexes its top-level declarations and imports as it parses. Name resolution and body checking use the index. The C11 backend emits forward declarations and file-scope definitions for module data.
+Running `atc` with no arguments builds `./main.at` and its transitive imports as one translation unit and writes `./main`. An explicit entry path selects the input. Both `atc -o hello` and `atc main.at -o hello` write `./hello`.
 
-For a standalone program, `at` compiles `./main.at` into the executable `./main`. The input and output can be specified independently. An explicit entry path selects the input, and `-o` selects the output path. For example, `at -o hello` and `at main.at -o hello` both compile `./main.at` into `./hello`. Standalone compilation requires only the source file and the C toolchain.
+For [separate compilation](manual.md#compile-and-link-separately), `atc -c geometry.at` writes `geometry.o` and the interface `geometry.ati`. Each invocation compiles a single translation unit. A client loads the interface in preference to the source. Interfaces can include definitions needed for specialization and static initialization. The entry object owns the exception pool. Link with `atc geometry.o main.o -o hello`. Recompile clients when a dependency’s interface changes.
 
-For a local package, `ap build` compiles its entry point into `bin/main` under the package directory. The package manager reads YAML and invokes the separate `at` compiler.
+For a local package, `ap build` reads `ap.yml` and invokes `atc` to produce `bin/main`.
 
 Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Both profiles use the same indexing rules and omit lifetime tracking.
 
@@ -966,9 +955,9 @@ The current design omits named function arguments, `break`, `continue`, `defer`,
 
 ## Implementation targets
 
-The compiler builds `main.at` and its transitive imports into one C11 translation unit. It supports `I64` arithmetic, comparisons, `Bool`, `and`, `or`, `not`, block and inline conditional expressions, exhaustive `match` on integers and Booleans, `while` and `do`/`while` loops, integer range loops, named structures with by-value and pointer fields, field access, positional calls, argument spreading, function returns, and local bindings. Fixed-size arrays in locals and structure fields support indexing and iteration by value or by reference. Structure literals can name their type or take it from a binding, parameter, or declared return type. File and directory imports support qualified and individual names, re-exports from `root.at`, forward references, and aliases. Checked exceptions and panics on direct and indirect calls use a static pool and explicit propagation and recovery.
+The [language manual](manual.md) describes the current front end. The C11 backend supports whole-program builds and separate object compilation. Both modes use the same type rules, native C bindings, and checked exception contracts.
 
-The point demo exercises the implemented constructs, including read-only and writable pointer parameters and address-of. Meson compiles and runs it as an integration test. [Point demo](examples/point-demo/README.md)
+The [point demo](examples/point-demo/README.md) shows both build modes. Meson runs it as an integration test and checks the README excerpts against its source.
 
 ### Shipping tasks
 

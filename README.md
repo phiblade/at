@@ -4,7 +4,7 @@
 
 At is a small general-purpose programming language with manual memory management for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
-`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `enum tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `modules` `C interop` `C11 output`
+`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `lambdas` `closures` `generics` `deferred inputs` `enum tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `path imports` `separate compilation` `C interop` `C11 output`
 
 **Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
@@ -14,7 +14,7 @@ Programmers make mistakes. We’ve spent decades designing languages around that
 
 These days I can ask an agent to write a file reader and tests for its edge cases. Then I sit down with the diff. If a read fails halfway through, can I follow that path and see who frees the buffer? Would I make the same call? I created At because I want C’s control over the machine, and I want those decisions to be easy to spot and question when I read the code.
 
-[Comparisons](#comparisons) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md)
+[Comparisons](#comparisons) · [at, at a glance](#at-at-a-glance) · [More examples](#more-at) · [Compiler](#compiler) · [Language manual](manual.md) · [Editor setup](editors/vscode/README.md) · [GitHub highlighting](https://github.com/phiblade/at-chrome)
 
 ## installing at
 
@@ -24,7 +24,7 @@ On macOS or Linux, install Git, a C11 compiler, Python 3, Meson, and Ninja. Buil
 git clone https://github.com/phiblade/at.git
 meson setup at/build at
 meson compile -C at/build
-export PATH="$PWD/at/build:valueof(PATH)"
+export PATH="$PWD/at/build:$PATH"
 ```
 
 The build also produces `pat`, the At source formatter. Run `pat --check` in a project to check its layout. [Formatter usage](manual.md#format-at-source-with-pat)
@@ -38,7 +38,7 @@ atc
 ./main
 ```
 
-For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
+For a project with dependencies, [`ap init hello`](https://github.com/phiblade/ap) scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
 
 <a name="comparisons"></a>
 
@@ -63,11 +63,11 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 | When you want to… | C11 | At |
 | --- | --- | --- |
-| Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. `alloc(T, n)` counts elements. |
+| Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. Use `stdlib.malloc` for bytes and `realloc(p, count)` to resize by element count. |
 | Represent alternatives | An `enum` gives names to integers. A tagged union pairs a `union` with a separately maintained discriminator. | An enum pairs named ordinals with optional values. A variant carries its active type, which `is` and exhaustive `match` can inspect. |
 | Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Use distinct names for distinct operations. A `Structure` parameter can accept multiple concrete structure types. |
 | Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |
-| Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Modules share declarations. `Type` and `Structure` specialize functions, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
+| Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Generic functions specialize on type arguments. `Type` and `Structure` support compile-time inspection, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
 | Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. By default the compiler emits one C11 translation unit. Use `atc -c` to compile individual files and link the resulting objects with At or C code. |
 | Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, variadic functions, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
 
@@ -119,12 +119,13 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 >     @p.y += dy
 >
 > p: ~Point := {3, 4}
-> translate(&p, 1, 2)  # p now holds {4, 6}.
+> translate(&p, 1, 2)
+> p.x + p.y  # 10
 > ```
 
 ### Named functions, lambdas, and structure expansion
 
-> **Choose a distance function.** Pass `manhattan` or an inline lambda to `measure`. The callback receives the two fields of `step` in declaration order.
+> **Choose a distance function.** Pass `manhattan` from the first example or an inline lambda to `measure`. The callback receives the two fields of `step` in declaration order.
 >
 > ```julia
 > struct Offset:
@@ -140,15 +141,28 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 > climb := measure(step, (_: I64, dy: I64) => dy)   # 4
 > ```
 
+### Generics and closures
+
+> **Give the type and the value different jobs.** The compiler infers `T` separately at each call to `identity`. Each call to `add` copies its own `amount` into the returned function.
+>
+> ```julia
+> identity := <T>(value: T): T => value
+> add := (amount: I64) => (n: I64) => n + amount
+>
+> plusTwo := add(2)
+> plusTwo(identity(40))  # 42
+> ```
+
 ### A predictable place for imports
 
 > **Read the dependencies at the top of each file.** A quoted path starting with `./` or `../` is relative to that file. A bare name selects a configured dependency or a bundled module. Bring in just the types you use and keep function calls qualified.
 >
 > ```julia
-> import * as math from "math"
 > import * as geo, Point from "./geometry"
 >
 > origin: Point := {}
+> target := Point{3, 4}
+> geo.distanceSquared(&origin, &target)  # 25
 > ```
 
 ### Enums with ordinal keys and associated values
@@ -221,15 +235,15 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details open>
 <summary>Points, modules, and functions</summary>
 
-> **Imports.** A namespace can share a line with selected names. Here the caller can use both `point.translate` and `Point`. An unaliased `*` brings every declaration from a file into scope.
+> **Imports.** A namespace can share a line with selected names. The demo calls `geo.translate` and names `Point` directly. The geometry directory exposes both through explicit aliases in [root.at](examples/point-demo/src/geometry/root.at). [main.at](examples/point-demo/src/main.at#L1-L6)
 >
 > ```julia
 > import * as math from "math"
+> import * as stdlib from "stdlib"
 > import * as text from "text"
 >
-> import measure from "./geometry/distance"
-> import * as point, Point from "./geometry/point"
-> import * as trace from "./trace"
+> import * as geo, Offset, Point from "./geometry"
+> import * as trace, EncodeError, InvalidReading from "./trace"
 > ```
 
 > **Structures.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
@@ -242,13 +256,13 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > struct Offset: dx: ~I64; dy: ~I64
 > ```
 
-> **Bindings and copies.** `{}` starts the origin at `(0, 0)`. Named fields can appear in either order. `:=` declares a binding, and `~geo.Point` makes `position` writable. `start` keeps a copy at `(3, 4)` as `position` moves. [main.at](examples/point-demo/src/main.at#L30-L34)
+> **Bindings and copies.** `{}` starts the origin at `(0, 0)`. Named fields can appear in either order. `:=` declares a binding, and `~Point` makes `position` writable. `start` keeps a copy at `(3, 4)` as `position` moves. [main.at](examples/point-demo/src/main.at#L29-L33)
 >
 > ```julia
-> origin: geo.Point := {}
+> origin: Point := {}
 > east: Int := 3
 > north: Int := 4
-> position: ~geo.Point := {y = north, x = east}
+> position: ~Point := {y = north, x = east}
 > start := position
 > ```
 
@@ -257,26 +271,26 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > ```julia
 > alias Metric = (I64, I64): I64
 >
-> distanceSquared := (a: point.Point@, b: point.Point@): I64 =>
+> distanceSquared := (a: Point@, b: Point@): I64 =>
 >     measure(a, b, squaredLength)
 >
-> measure := (a: point.Point@, b: point.Point@, metric: Metric): I64 =>
+> measure := (a: Point@, b: Point@, metric: Metric): I64 =>
 >     delta := displacement(@a, @b)
 >     metric(..delta)
 > ```
 
-> **Lambdas and Unicode.** The lambda takes a `Rune` and returns a `geo.Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L35-L40)
+> **Lambdas and Unicode.** The lambda takes a `Rune` and returns an `Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L34-L39)
 >
 > ```julia
-> offset := (mark: Rune): geo.Offset =>
+> offset := (mark: Rune): Offset =>
 >     match mark:
 >         c"↗": {+1, +2}
 >         c"↑": {dy = 1}
 >         _: {}
-> steps: ~geo.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
+> steps: ~Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 > ```
 
-> **Conditional expressions.** Each `if … else` selects a coordinate’s absolute value. The lambda returns their sum, so it fits the same `Metric` type as `squaredLength`. [main.at](examples/point-demo/src/main.at#L42-L45)
+> **Conditional expressions.** Each `if … else` selects a coordinate’s absolute value. The lambda returns their sum, so it fits the same `Metric` type as `squaredLength`. [main.at](examples/point-demo/src/main.at#L41-L44)
 >
 > ```julia
 > manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
@@ -290,22 +304,22 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Arrays, pointers, and loops</summary>
 
-> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L19-L20)
+> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L18-L19)
 >
 > ```julia
 > struct Route:
->     legs: geo.Point@[2][2]
+>     legs: Point@[2][2]
 > ```
 
-> **Addresses and indexing.** `&` takes each point’s address. `route.legs[1]` selects the homeward row, and indexing that row selects its departure or arrival. [main.at](examples/point-demo/src/main.at#L47-L49)
+> **Addresses and indexing.** `&` takes each point’s address. `route.legs[1]` selects the homeward row, and indexing that row selects its departure or arrival. [main.at](examples/point-demo/src/main.at#L46-L48)
 >
 > ```julia
 > route := Route{[[&origin, &start], [&start, &origin]]}
 > homeward := route.legs[1]
-> blocksToOrigin := measure(homeward[0], homeward[1], manhattan)
+> blocksToOrigin := geo.measure(homeward[0], homeward[1], manhattan)
 > ```
 
-> **Walking an array by pointer.** `samples` has a fixed length computed from the checkpoint ordinals. In `~I64~@`, the first `~` allows writes to a sample and the second lets the pointer move. `sample += 1` advances one element, `sample@ =` fills it, and `first` keeps a read-only address at the start. [main.at](examples/point-demo/src/main.at#L57-L67)
+> **Walking an array by pointer.** `samples` has a fixed length computed from the checkpoint ordinals. In `~I64~@`, the first `~` allows writes to a sample and the second lets the pointer move. `sample += 1` advances one element, `sample@ =` fills it, and `first` keeps a read-only address at the start. [main.at](examples/point-demo/src/main.at#L56-L66)
 >
 > ```julia
 > stepCount := LastTurn - Departure
@@ -314,11 +328,11 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > sample: ~I64~@ := samples
 > first: I64@ := sample
 > metric: geo.Metric := geo.squaredLength
-> sample@ = measure(route.legs[0][0], route.legs[0][1], metric)
+> sample@ = geo.measure(route.legs[0][0], route.legs[0][1], metric)
 > for step in steps:
 >     geo.translate(&position, step)
 >     sample += 1
->     sample@ = measure(&origin, &position, metric)
+>     sample@ = geo.measure(&origin, &position, metric)
 > ```
 
 > **Writing through a pointer.** `&@point.x` takes the address of the caller’s `x` field so `shift` can update it. `@point.y` reaches the other field directly. `step` is passed by value. [geometry/point.at](examples/point-demo/src/geometry/point.at#L8-L12)
@@ -334,14 +348,14 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > **Iteration by reference and by index.** The first loop binds `step` to each element’s address and reverses the offsets in place. The second counts backward by one. Its exclusive `to -1` bound includes index zero. [main.at](examples/point-demo/src/main.at#L107-L111)
 >
 > ```julia
-> for step: ~geo.Offset@ in steps:
+> for step: ~Offset@ in steps:
 >     @step.dx = -@step.dx
 >     @step.dy = -@step.dy
 > for j from stepCount - 1 to -1 by -1:
 >     geo.translate(&position, steps[j])
 > ```
 
-> **Pre-test loops and variant results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. The declared result, `EncodeResult`, holds either the packed number or an error ordinal. [trace.at](examples/point-demo/src/trace.at#L39-L51)
+> **Pre-test loops and variant results.** `while` checks each reading before packing it. The `and` test stops at `i < count` if the buffer is exhausted. The declared result, `EncodeResult`, holds either the packed number or an error ordinal. [trace.at](examples/point-demo/src/trace.at#L46-L58)
 >
 > ```julia
 > encode := (samples: I64@, count: I64): EncodeResult =>
@@ -359,7 +373,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >             _: InvalidReading
 > ```
 
-> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L57-L64)
+> **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L64-L71)
 >
 > ```julia
 > decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
@@ -372,7 +386,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     written
 > ```
 
-> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L82-L85)
+> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L95-L98)
 >
 > ```julia
 > # Last digit of the sum of the decimal digits.
@@ -386,7 +400,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Enums, variants, and matching</summary>
 
-> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `valueof(LastTurn)` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L9-L17)
+> **Enum tables.** `Departure`, `FirstTurn`, and `LastTurn` are ordinal keys `0`, `1`, and `2`. `valueof(LastTurn)` retrieves its associated value, `65`. The `from 1` in `Failure` makes its two keys usable as exit codes `1` and `2`. [main.at](examples/point-demo/src/main.at#L8-L16)
 >
 > ```julia
 > enum Checkpoint:
@@ -407,7 +421,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > for _, distance in Checkpoint: expectedCode = expectedCode * 100 + distance
 > ```
 
-> **Variant types.** `|` lets the encoder return either a packed integer or an error ordinal. The active type distinguishes a successful `I64` zero from `InvalidInput`, whose ordinal is also zero. [trace.at](examples/point-demo/src/trace.at#L5-L9)
+> **Variant types.** `|` lets the encoder return either a packed integer or an error ordinal. The active type distinguishes a successful `I64` zero from `InvalidInput`, whose ordinal is also zero. [trace.at](examples/point-demo/src/trace.at#L8-L12)
 >
 > ```julia
 > enum EncodeError:
@@ -437,7 +451,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > largeRejected := large is EncodeError and large == InvalidReading
 > ```
 
-> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [trace.at](examples/point-demo/src/trace.at#L76-L80)
+> **Matching by value and running cleanup.** `0` and `_` cover every reading. After the selected arm saves its result, `*:` removes the last two digits from the caller’s number. For `255265`, the call returns `65` and leaves `2552`. [trace.at](examples/point-demo/src/trace.at#L89-L93)
 >
 > ```julia
 > takeNewest := (code: ~I64@): I64 =>
@@ -465,7 +479,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Checked exceptions and panics</summary>
 
-> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. The `SampleFailure` union names both causes. One handler wraps either as `UnreadableTrace` with the sample count. [trace.at](examples/point-demo/src/trace.at#L15-L30)
+> **Wrapping exceptions.** Reading a sample can fail because the index is outside the trace or the buffer is missing. The `SampleFailure` union names both causes. One handler wraps either as `UnreadableTrace` with the sample count. [trace.at](examples/point-demo/src/trace.at#L22-L37)
 >
 > ```julia
 > struct MissingSample: index: I64
@@ -493,7 +507,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > last := readLast(view) ?: trace.UnreadableTrace: 0
 > ```
 
-> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L33-L36)
+> **Panics and pointers to pointers.** `I64~@@` lets `previous` move the caller’s pointer. `cursor@@` reads the sample through both addresses. At the first sample, `panic` raises the failure marked with `!` in the contract. [trace.at](examples/point-demo/src/trace.at#L40-L43)
 >
 > ```julia
 > previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
@@ -514,10 +528,23 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Memory, text, and C libraries</summary>
 
-> **Allocating and freeing.** The point demo uses ordinary C library calls. `replay` checks the byte count before allocating the decoded samples. If allocating the view fails, it frees the samples. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L67-L84)
+> **Allocating and freeing.** The point demo uses ordinary C library calls. `replay` checks the byte count before allocating the decoded samples. If allocating the view fails, it frees the samples. On success the caller owns both allocations. [trace.at](examples/point-demo/src/trace.at#L74-L87)
 >
 > ```julia
-> heap := (T: Type) => ~T@($stdlib.malloc(CSize(sizeof(T))))
+> replay := (code: I64, count: U32): ~OwnedSamples@ =>
+>     bytes := I64(count) * sizeof(I64)
+>     if count == 0 or I64(CSize(bytes)) != bytes:
+>         return 0
+>     data := ~I64@(stdlib.malloc(CSize(bytes)))
+>     if data == 0: 0
+>     else:
+>         written := decodeNewestFirst(code, data, count)
+>         view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
+>         if view == 0: stdlib.free(data)
+>         else:
+>             value: OwnedSamples := {data, U32(written)}
+>             string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
+>         view
 > ```
 
 > **Growing a buffer.** `realloc` takes a count of elements and preserves the data already read. The line reader returns `ReadFailed` immediately if growth fails. It updates the pointer and capacity together after a successful allocation. [lines.at](examples/point-demo/src/lines.at#L19-L25)
@@ -550,7 +577,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     readings[3 * k + 1] = U8(b"0" + samples[k] % 10)
 > ```
 
-> **Numeric conversions and C calls.** `CInt(...)` converts coordinates to the type that libc’s `abs` expects. `math.hypot` takes two doubles. The imported `Float` scale, `geo.milesPerBlock`, is initialized once before `main.at` runs. [main.at](examples/point-demo/src/main.at#L50-L54)
+> **Numeric conversions and C calls.** `CInt(...)` converts coordinates to the type that libc’s `abs` expects. `math.hypot` takes two doubles. The imported `Float` scale, `geo.milesPerBlock`, is initialized once before `main.at` runs. [main.at](examples/point-demo/src/main.at#L49-L53)
 >
 > ```julia
 > expectedBlocks := stdlib.abs(CInt(start.x)) + stdlib.abs(CInt(start.y))
@@ -560,7 +587,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 > ```
 
-> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L22-L28)
+> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L23-L27)
 >
 > ```julia
 > compareReadings := (left: Void@, right: Void@): CInt =>
@@ -577,7 +604,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > median := samples[sampleCount / 2]
 > ```
 
-> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L88-L93)
+> **File I/O.** `stdio.FILE` names C’s opaque stream type. The `x` in `"wbx"` requests exclusive creation, preserving the first failure report. The function checks both the byte count and the result of closing the stream. [trace.at](examples/point-demo/src/trace.at#L101-L106)
 >
 > ```julia
 > saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
@@ -588,7 +615,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     false
 > ```
 
-> **Check an anonymous structure.** The call below gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L138-L144)
+> **Check an anonymous structure.** The caller gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L138-L142)
 >
 > ```julia
 > allPassed := (checks: Structure): Bool =>
@@ -598,12 +625,16 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     true
 > ```
 
-> **Report a failed route.** `typeof(route)` supplies the compile-time `Type` argument. The reporter uses `nameof(T)` to print the route’s type alongside its readings. The failing branch yields the process exit status. [main.at](examples/point-demo/src/main.at#L133-L150)
+> **Report a failed route.** The caller supplies the compile-time `Type` argument with `typeof(route)`. The reporter uses `nameof(T)` to print the route’s type alongside its readings. [main.at](examples/point-demo/src/main.at#L133-L134)
 >
 > ```julia
 > reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
 >     text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
+> ```
+
+> **Exit status.** On failure the demo reports the first problem and tries to save the readings. The last expression supplies the program’s exit code. [main.at](examples/point-demo/src/main.at#L144-L150)
 >
+> ```julia
 > if not allPassed({route = routeOK, samples = samplesOK}):
 >     status := firstFailure(routeOK, samplesOK)
 >     RouteType := typeof(route)
