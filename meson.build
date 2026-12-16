@@ -6,7 +6,7 @@ if get_option('phase_timings')
     core_args += ['-DAT_PHASE_TIMINGS']
 endif
 core = static_library('at-core', 'src/driver.c', 'src/compile.c', 'src/lexer.c',
-    'src/emit.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
+    'src/emit.c', 'src/interface.c', 'src/source.c', 'src/native.c', 'src/constant.c', 'src/table.c', 'src/variant.c',
     c_args: core_args)
 atc = executable('atc', 'src/main.c', 'src/cli_package.c', link_with: core, c_args: [library_dir])
 pat = executable('pat', 'src/pat.c', 'src/pat_format.c', link_with: core, install: true)
@@ -23,6 +23,7 @@ test('standalone build profiles', python, args: [profiles, atc, 'main'])
 test('standalone compilation', python,
      args: [files('tests/standalone.py'), atc])
 test('path imports', python, args: [files('tests/path_imports.py'), atc, pat])
+test('separate compilation', python, args: [files('tests/separate.py'), atc])
 test('direct file imports', python, args: [files('tests/imports.py'), atc])
 test('structures by value', python, args: [files('tests/structs.py'), atc])
 test('conditions and comparisons', python, args: [files('tests/conditions.py'), atc])

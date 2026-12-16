@@ -53,7 +53,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
     const char *base = strrchr(path, '/');
     base = base ? base + 1 : path;
     CHeader header = binding_header(path, base);
-    bool package_root = strcmp(base, "root.at") == 0;
+    bool package_root = strcmp(base, "root.at") == 0 || strcmp(base, "root.ati") == 0;
     if (missing) *missing = false;
     FILE *input = fopen(path, "rb");
     if (!input) {
@@ -107,13 +107,30 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
     file->text = text;
     file->c_header = header;
     if (header) program->c_headers[header] = true;
+    file->separate = program->separate && strcmp(source_root, AT_LIBRARY_DIR);
+    file->imported = file->separate && program->files;
+    file->path_imports = file->separate;
+    if (file->separate && !set_unit_identity(file)) {
+        free(file);
+        file = NULL;
+        goto done;
+    }
+    if (file->separate) {
+        for (SourceFile *seen = program->files; seen; seen = seen->next) {
+            if (seen->separate && seen->id == file->id) {
+                free(file);
+                file = seen;
+                goto done;
+            }
+        }
+    }
     file->package_root = package_root;
     file->device = info.st_dev;
     file->inode = info.st_ino;
     file->directory_device = directory.st_dev;
     file->directory_inode = directory.st_ino;
     if (program->last_file) {
-        file->id = program->last_file->id + 1;
+        if (!file->separate) file->id = program->last_file->id + 1;
         program->last_file->next = file;
     } else {
         program->files = file;

@@ -82,33 +82,41 @@ echo $?    # 25
 
 `atc` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `atc --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
 
-The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the entry file. Each `--dep OWNER NAME TARGET` makes the target package available as `@NAME` inside the owner. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
+The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the input file. Each `--dep OWNER NAME TARGET` lets the owner import from `"NAME"`. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
 
 ```sh
 atc game/src/main.at --package game game/src --package physics physics/src \
   --dep game physics physics --cc-arg -I/opt/physics/include --link-arg -lphysics
 ```
 
-A directory inside a package's source root can also have an explicit alias:
-`--module-dir game systems game/src/systems` lets any file in `game` use
-`$systems.operations.install(world)`. The third argument is a filesystem path
-relative to the compiler's working directory (or an absolute path). It names a
-lookup root, not another package: the selected files keep their original package
-identity and dependencies. `$systems.member` selects the directory's optional
-`root.at`; `$systems.operations.member` selects `operations.at` or
-`operations/root.at`. An explicit directory alias may cross sibling directories;
-unconfigured local references and self-aliases still cannot look upward. These
-directory aliases are available only through `$`, not legacy `import @name`.
-`--dep-dir app short lib lib/src/nested` selects a directory from the declared
-`lib` package instead. `$short.member` and a qualified reference into that
-directory through `lib` share the same source and dependency scope.
+Use `--module-dir game systems game/src/systems` to give a directory a name inside `game`. For example, `import install from "systems/operations"` selects `operations.at` or `operations/root.at` inside that directory. The short path `"systems"` selects its own `root.at`. With `--dep-dir app short lib lib/src/nested`, the files keep the identity and dependencies of `lib` when imported through `"short"` in `app`.
 
-Use `--module-file game GameTypes game/src/types/gameTypes.at` to bind an
-exact file as `$GameTypes` instead of creating a directory lookup root.
-`--dep-file app short lib lib/src/nested/types.at` does the same within an
-already declared dependency. The file must be inside its owning package's
-source root and cannot be `main.at`. Both spellings of the same module share
-types, functions, and storage, and its dependency lookups still use its owner.
+Use `--module-file game GameTypes game/src/types/gameTypes.at` to make `"GameTypes"` select one file. `--dep-file app short lib lib/src/nested/types.at` does the same inside a declared dependency. The file must be inside its owning package's source root and cannot be `main.at`. All paths to the same module share its types, functions and storage.
+
+### Compile and link separately
+
+Put the `distanceSquared` definition above in `geometry.at`. In `main.at`, write just the import and the call.
+
+```at
+import distanceSquared from "./geometry"
+distanceSquared(3, 4)
+```
+
+```sh
+atc -c geometry.at
+atc -c main.at
+atc geometry.o main.o -o distance
+./distance
+echo $?  # 25
+```
+
+Each `-c` command sends one translation unit to the C compiler. Only `main.at` defines the entry point. Library files produce an object and an At interface next to it. For instance, `-o build/geometry.o` also writes `build/geometry.ati`. Add `--emit-c` to keep `build/geometry.o.c`. Use the desired optimization profile and native include flags when compiling each object. Put native archives and `--link-arg` options on the final command in link order.
+
+Use explicit [path imports](#import-a-file-or-directory-module) with `-c`. The compiler looks for a generated `.ati` at the imported path first. If none exists it reads the `.at` source for declarations. This also lets either side of a declaration cycle compile first. A relative path starts at the importing file, so keep relative interface paths intact when moving a library. To select `build/geometry.ati` from another directory, use `import distanceSquared from "geometry"` with `-I build`. Ordinary `atc main.at` builds read source files and ignore interfaces.
+
+The interface records inferred results, contracts and declarations. It can contain source, including generic definitions, initializers and functions used for specialization. A module initializer that evaluates a function at compile time needs the body in its unit or in the imported interface. The entry object owns the exception pool. Set `--exception-slots` when compiling `main.at`.
+
+Build dependencies first after an edit. If an ordinary body changes and its interface stays identical, relink the new object with existing callers. Recompile dependents when an interface changes, including transitive changes to layouts, constants or specializations. The linker cannot check At type compatibility. Use the same compiler version and target ABI for all objects. For standalone source builds, moving the source changes its symbol identity. Configured packages use the package ID and path within the package, so keep IDs consistent across commands.
 
 ## Build a local package
 

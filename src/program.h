@@ -33,6 +33,7 @@ typedef struct Type {
     Function *closure; /* Concrete literal whose captured values form this type. */
     size_t callable_id;
     size_t variant_id;
+    uint64_t link_id; /* Cached structural hash during separate emission. */
     size_t depth; /* Structural nesting of array, pointer, and variant types. */
     unsigned tag;
     bool custom_layout;
@@ -341,6 +342,7 @@ typedef struct Statement {
     bool writable;
     bool integer_known, wide_integer_known, float_known;
     bool module_storage, reducing;
+    SourceFile *module; /* Linkage owner for separately compiled storage. */
     Placeholder *inputs;
     bool delayed, placeholder;
     Expr *fills; /* All possible sources for a placeholder, including branch alternatives. */
@@ -468,6 +470,8 @@ struct Function {
     bool counting, counted;
     bool unevaluated_lambda;
     bool has_placeholders;
+    bool interface_decl, used_in_initializer;
+    const char *result_site, *arrow, *body_end; /* Preserve source signatures in .ati files. */
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }
@@ -509,6 +513,7 @@ struct SourceFile {
     CHeader c_header;
     Token native_header;
     bool package_root, has_value_aliases, has_explicit_imports, path_imports;
+    bool separate, imported, interface_file, raises;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;
@@ -531,6 +536,7 @@ static inline bool has_header(const SourceFile *file)
 typedef struct {
     SourceFile *files; /* The entry file is first. */
     SourceFile *last_file;
+    bool separate, library;
     Body entry;
     SourceFile *initializers;
     Body static_backings; /* Storage for array literals borrowed by module pointers. */
@@ -554,6 +560,9 @@ typedef struct {
     bool runtime_step_check;
 } Program;
 
+bool write_interface(FILE *out, const SourceFile *file);
+bool set_unit_identity(SourceFile *file);
+void stabilize_layouts(Program *program);
 void emit_program(FILE *out, Program *program);
 void emit_table_initializer(FILE *out, const RangeTable *table);
 void emit_tables(FILE *out, const Program *program);

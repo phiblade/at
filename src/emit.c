@@ -10,8 +10,16 @@ static void name(FILE *out, const char *prefix, Token token)
     fwrite(token.text, 1, token.length, out);
 }
 
+/* A specialization belongs to its use site. Only named, concrete At
+   declarations have external linkage across separate translation units. */
+static bool linked_function(const Function *f)
+{
+    return f->file->separate && f->name.kind == TOK_NAME && !f->instance_id &&
+           (!is_external(f) || f->interface_decl);
+}
+
 static void function_name(FILE *out, const Function *f) {
-    if (is_external(f)) {
+    if (is_external(f) && !f->interface_decl) {
         /* Parentheses select the actual C function even if its header defines a macro. */
         name(out, "(", f->name);
         fputc(')', out);
@@ -81,6 +89,14 @@ static void variable_name(FILE *out, size_t id, Token token)
     name(out, "", token);
 }
 
+static void binding_name(FILE *out, const Statement *s)
+{
+    if (s->module) {
+        fprintf(out, "at_file%zu_var_", s->module->id);
+        name(out, "", s->name);
+    } else variable_name(out, s->local_id, s->name);
+}
+
 static void parameters(FILE *out, Member *first, bool names, Type *result_out, Type *environment)
 {
     fputc('(', out);
@@ -116,7 +132,9 @@ static void callable_result(FILE *out, Type *result, const FailureSpec *errors)
 
 static void signature(FILE *out, const Function *f)
 {
-    fputs(is_external(f) ? "extern " : "static ", out);
+    if (linked_function(f)) {
+        if (f->file->imported) fputs("extern ", out);
+    } else fputs(is_external(f) ? "extern " : "static ", out);
     callable_result(out, f->result.resolved, f->errors);
     fputc(' ', out);
     function_name(out, f);
@@ -377,9 +395,8 @@ static void emit_expr(FILE *out, const Expr *expr)
             emit_narrowed(out, expr->unrefined, expr->type);
         else if (expr->capture)
             fprintf(out, "at_env.at_c%zu", expr->capture->index);
-        else
-            variable_name(out, expr->binding ? expr->binding->local_id : 0,
-                          expr->binding ? expr->binding->name : expr->token);
+        else if (expr->binding) binding_name(out, expr->binding);
+        else variable_name(out, 0, expr->token);
         break;
     case CONDITIONAL:
     case MATCH:
@@ -549,7 +566,7 @@ typedef struct {
     ReturnTarget *on_return;
     ErrorTarget *on_failure;
     size_t caught_exception;
-    bool fallible, entry, exceptions;
+    bool fallible, entry, exceptions, separate;
     size_t counter;
     unsigned indent;
 } Writer;
@@ -946,9 +963,19 @@ static void emit_raise(Writer *w, Expr *expr)
     fprintf(w->out, "struct at_exception *at_err_%zu = at_raise(%u, %d, \"",
             id, payload->type->tag, expr->token.kind == TOK_PANIC);
     name(w->out, "", payload->type->name);
-    fputs("\", __FILE__, __LINE__);\n", w->out);
+    fputs("\", __FILE__, __LINE__", w->out);
+    if (w->separate) {
+        fputs(", sizeof(", w->out);
+        emit_type(w->out, payload->type);
+        fputc(')', w->out);
+    }
+    fputs(");\n", w->out);
     indent_line(w);
-    fprintf(w->out, "at_err_%zu->data.e%u = ", id, payload->type->tag);
+    if (w->separate) {
+        fputs("*(", w->out);
+        emit_type(w->out, payload->type);
+        fprintf(w->out, " *)at_err_%zu->data = ", id);
+    } else fprintf(w->out, "at_err_%zu->data.e%u = ", id, payload->type->tag);
     emit_expr(w->out, payload);
     fputs(";\n", w->out);
     indent_line(w);
@@ -1022,7 +1049,11 @@ static void emit_fallible_call(Writer *w, Expr *expr)
                 if (a->next)
                     fprintf(out, "at_err_%zu->tag == %u ? ", caught.id, type->tag);
                 const char *end = begin_conversion(out, arm->input_type, type);
-                fprintf(out, "at_err_%zu->data.e%u%s", caught.id, type->tag, end);
+                if (w->separate) {
+                    fputs("*(", out);
+                    emit_type(out, type);
+                    fprintf(out, " *)at_err_%zu->data%s", caught.id, end);
+                } else fprintf(out, "at_err_%zu->data.e%u%s", caught.id, type->tag, end);
                 if (a->next) fputs(" : ", out);
             }
             fputs(";\n", out);
@@ -1423,7 +1454,7 @@ static void binding_declaration(FILE *out, const Statement *s)
     if (!s->writable && !s->delayed && !s->placeholder)
         fputs(" const", out);
     fputc(' ', out);
-    variable_name(out, s->local_id, s->name);
+    binding_name(out, s);
 }
 
 /* C11 aggregate definitions take brace initializers. A compound literal
@@ -1471,7 +1502,7 @@ static void static_initializer(FILE *out, const Expr *v)
 
 static void static_definition(FILE *out, const Statement *s)
 {
-    fputs("static ", out);
+    if (!s->module) fputs("static ", out);
     binding_declaration(out, s);
     fputs(" = ", out);
     static_initializer(out, s->static_value);
@@ -1536,11 +1567,11 @@ static void source_file(FILE *out, const char *path)
     fputs("\"\n", out);
 }
 
-static void emit_function(FILE *out, Function *f, bool exceptions) {
+static void emit_function(FILE *out, Function *f, bool exceptions, bool separate) {
     fprintf(out, "\n#line %zu\n", f->name.line);
     signature(out, f);
     fputs("\n{\n", out);
-    Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions};
+    Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions, .separate = separate};
     if (f->result.resolved == &void_type) {
         emit_statements(&w, &f->body, false);
         if (f->errors) fputs("    return NULL;\n", out);
@@ -1708,15 +1739,23 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "    unsigned tag;\n"
           "    _Bool panic;\n"
           "    const char *file, *name;\n"
-          "    int line;\n"
-          "    union {\n", out);
-    for (Alternative *a = program->exception_types; a; a = a->next) {
-        fputs("        ", out);
-        emit_type(out, a->type);
-        fprintf(out, " e%u;\n", a->type->tag);
+          "    int line;\n", out);
+    /* An object may see only a subset of the failure types. Keep the wire
+       layout uniform. The entry object owns both the slots and payloads. */
+    if (program->separate) fputs("    void *data;\n};\n", out);
+    if (program->library) {
+        fputs("extern struct at_exception *at_raise(unsigned, _Bool, const char *, const char *, int, size_t);\n"
+              "extern void at_release(struct at_exception *);\n", out);
+    } else {
+        fputs(program->separate ? "union at_payload {\n" : "    union {\n", out);
+        for (Alternative *a = program->exception_types; a; a = a->next) {
+            fputs("        ", out);
+            emit_type(out, a->type);
+            fprintf(out, " e%u;\n", a->type->tag);
+        }
+        fputs(program->separate ? "};\n" : "    } data;\n};\n", out);
     }
-    fputs("    } data;\n};\n"
-          "static void at_report(const struct at_exception *e, const char *kind)\n"
+    fputs("static void at_report(const struct at_exception *e, const char *kind)\n"
           "{\n    for (; e; e = e->next) {\n"
           "        fprintf(stderr, \"%s:%d: %s%s\\n\", e->file, e->line, kind, e->name);\n"
           "        if (e->cause) at_report(e->cause, e->cause->panic ? \"caused by panic \" : \"caused by \");\n"
@@ -1726,12 +1765,21 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "{\n    at_report(e, e->panic ? \"uncaught panic \" : \"uncaught \");\n    return EXIT_FAILURE;\n}\n"
           "static inline void at_attach(struct at_exception **head, struct at_exception *extra)\n"
           "{\n    while (*head) head = &(*head)->next;\n    *head = extra;\n}\n", out);
-    if (!program->raises) {
+    if (program->library) return;
+    if (!program->separate && !program->raises) {
         /* All fallible functions in this translation unit return success. */
         fputs("static inline void at_release(struct at_exception *e) { (void)e; }\n", out);
         return;
     }
     fputs("#include <stdatomic.h>\n", out);
+    if (program->separate && !program->exception_slots) {
+        fputs("void at_release(struct at_exception *e) { (void)e; }\n"
+              "struct at_exception *at_raise(unsigned tag, _Bool panic, const char *name, const char *file, int line, size_t size)\n"
+              "{ fprintf(stderr, \"%s:%d: exception storage disabled raising %s\\n\", file, line, name); exit(EXIT_FAILURE); }\n", out);
+        return;
+    }
+    if (program->separate)
+        fprintf(out, "static union at_payload at_payloads[%zu];\n", program->exception_slots);
     fprintf(out, "static struct at_exception at_slots[%zu];\n", program->exception_slots);
     fputs("static size_t at_slots_used;\n"
           "static struct at_exception *at_free_slot;\n"
@@ -1739,17 +1787,22 @@ static void emit_exception_runtime(FILE *out, const Program *program)
           "static inline void at_lock_slots(void)\n"
           "{\n    while (atomic_flag_test_and_set_explicit(&at_slot_lock, memory_order_acquire)) { }\n}\n"
           "static inline void at_unlock_slots(void)\n"
-          "{\n    atomic_flag_clear_explicit(&at_slot_lock, memory_order_release);\n}\n"
-          "static struct at_exception *at_raise(unsigned tag, _Bool panic, const char *name, const char *file, int line)\n"
-          "{\n    at_lock_slots();\n    struct at_exception *e = at_free_slot;\n"
+          "{\n    atomic_flag_clear_explicit(&at_slot_lock, memory_order_release);\n}\n", out);
+    fputs(program->separate ?
+          "struct at_exception *at_raise(unsigned tag, _Bool panic, const char *name, const char *file, int line, size_t size)\n"
+          "{\n    if (size > sizeof(union at_payload)) { fputs(\"incompatible exception payload\\n\", stderr); exit(EXIT_FAILURE); }\n" :
+          "static struct at_exception *at_raise(unsigned tag, _Bool panic, const char *name, const char *file, int line)\n{\n", out);
+    fputs("    at_lock_slots();\n    struct at_exception *e = at_free_slot;\n"
           "    if (e) at_free_slot = e->next;\n"
           "    else if (at_slots_used < sizeof at_slots / sizeof *at_slots) e = &at_slots[at_slots_used++];\n"
           "    at_unlock_slots();\n"
           "    if (!e) {\n        fprintf(stderr, \"%s:%d: exception pool exhausted raising %s\\n\", file, line, name);\n"
-          "        exit(EXIT_FAILURE);\n    }\n"
-          "    e->next = NULL;\n    e->cause = NULL;\n    e->tag = tag;\n    e->panic = panic;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
-          "    return e;\n}\n"
-          "static inline void at_release(struct at_exception *e)\n"
+          "        exit(EXIT_FAILURE);\n    }\n", out);
+    if (program->separate) fputs("    e->data = &at_payloads[e - at_slots];\n", out);
+    fputs("    e->next = NULL;\n    e->cause = NULL;\n    e->tag = tag;\n    e->panic = panic;\n    e->name = name;\n    e->file = file;\n    e->line = line;\n"
+          "    return e;\n}\n", out);
+    if (!program->separate) fputs("static inline ", out);
+    fputs("void at_release(struct at_exception *e)\n"
           "{\n    at_lock_slots();\n"
           "    while (e) {\n        struct at_exception *next = e->next;\n"
           "        if (e->cause) { at_attach(&e->cause, next); next = e->cause; }\n"
@@ -1937,7 +1990,7 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         source_file(out, file->path);
         for (Statement *s = file->bindings.first; s; s = s->next) {
-            fprintf(out, "#line %zu\nstatic ", s->name.line);
+            fprintf(out, "#line %zu\n%s ", s->name.line, s->module ? "extern" : "static");
             binding_declaration(out, s);
             fputs(";\n", out);
         }
@@ -1964,7 +2017,7 @@ void emit_program(FILE *out, Program *program) {
                 }
             }
             for (Function *f = file->functions; f; f = f->next) {
-                if (!is_external(f)) continue;
+                if (!is_external(f) || f->interface_decl) continue;
                 fprintf(out, "#line %zu\n_Static_assert(_Generic(&", f->name.line);
                 function_name(out, f);
                 fputs(", ", out);
@@ -1982,10 +2035,10 @@ void emit_program(FILE *out, Program *program) {
         }
     }
     for (SourceFile *file = program->files; file; file = file->next) {
-        if (has_header(file)) continue;
+        if (has_header(file) && !file->interface_file) continue;
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
-            if (!is_external(f)) continue;
+            if (!is_external(f) || (has_header(file) && !f->interface_decl)) continue;
             fprintf(out, "#line %zu\n", f->name.line);
             signature(out, f);
             fputs(";\n", out);
@@ -2005,6 +2058,7 @@ void emit_program(FILE *out, Program *program) {
     for (Statement *s = program->static_backings.first; s; s = s->next)
         static_definition(out, s);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
+        if (file->imported) continue;
         source_file(out, file->path);
         for (Statement *s = file->bindings.first; s; s = s->next) {
             fprintf(out, "#line %zu\n", s->name.line);
@@ -2014,12 +2068,15 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
-            if (!is_external(f) && !f->generic && !f->unevaluated_lambda) emit_function(out, f, program->exception_types != NULL);
+            if (!is_external(f) && !f->generic && !f->unevaluated_lambda &&
+                !(file->imported && linked_function(f)))
+                emit_function(out, f, program->exception_types != NULL, program->separate);
     }
 
+    if (program->library) return;
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
-    Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL};
+    Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL, .separate = program->separate};
     Expr *entry = emit_statements(&w, &program->entry, true);
     if (!entry) {
         fputs("    return 0;\n", out);
