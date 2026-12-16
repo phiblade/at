@@ -1,8 +1,12 @@
 # At programming manual
 
-`at` is a statically typed language with explicit memory management. Its compiler is written in C and translates `.at` source to C11. See the [language design](DESIGN.md).
+At is a statically typed language with explicit memory management. Its compiler is written in C and translates `.at` source to C11. See the [language design](DESIGN.md).
 
-Syntax highlighting is available for VS Code and Visual Studio. [Editor setup](editors/vscode/README.md)
+[VS Code and Visual Studio setup](editors/vscode/README.md) · [GitHub highlighting](https://github.com/phiblade/at-chrome)
+
+**Getting started** · [Build the compiler](#build-the-compiler) · [Compile a program](#compile-a-program) · [Compile and link separately](#compile-and-link-separately) · [Build a package](#build-a-local-package) · [Format source](#format-at-source-with-pat)
+
+**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
 
 ## Build the compiler
 
@@ -11,7 +15,8 @@ On a POSIX host, build with Meson, Ninja, and a C11 compiler. The integration te
 ```sh
 meson setup build
 meson compile -C build
-./build/atc --help
+export PATH="$PWD/build:$PATH"
+atc --help
 meson test -C build
 ```
 
@@ -21,7 +26,7 @@ The test suite includes a short, reproducible compiler stress run. For a longer 
 python3 tools/stress-compiler.py build/atc --seed 20261206 --seeds 128 --modules 16 64 256 512 1024
 ```
 
-The point demo is the runnable tour of implemented At syntax. When adding a language construct, demonstrate it in the demo as part of the same change. Meson compiles the example and checks its exit status. [Point demo source guide and run instructions](examples/point-demo/README.md)
+The point demo is the runnable tour of implemented At syntax. The test suite builds it both as a single program and as six separately compiled objects. [Point demo source guide and run instructions](examples/point-demo/README.md)
 
 The count-lines example counts newline bytes on standard input, like `wc -l`. It writes the count to standard output and reports read or write errors on standard error. [Example source](examples/count-lines/main.at)
 
@@ -120,7 +125,7 @@ Build dependencies first after an edit. If an ordinary body changes and its inte
 
 ## Build a local package
 
-Put `atc` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. To build and run the point demo from the repository root, use
+Install [the At package manager](https://github.com/phiblade/ap) and put `atc` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. Start in the repository root to run the point demo.
 
 ```sh
 cd examples/point-demo
@@ -138,18 +143,28 @@ dependencies:
     as: arith
 ```
 
-If `../arithmetic/src/root.at` defines `answer := () => 42`, write `import @arith` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. Use `import @arith.ops` to load a submodule and call `ops.add(2, 3)`. Direct submodule imports also work in packages that omit `root.at`.
+If `../arithmetic/src/root.at` defines `answer := () => 42`, write `import * as arith from "arith"` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. For a submodule, write `import add from "arith/ops"` and call `add(2, 3)`. Direct submodule imports also work in packages that omit `root.at`.
 
-A top-level `as: game` in the manifest also makes the package's own source root available as `@game`. From any file in that package, `import @game.components: Position` and `import components: Position` select the same declaration. The compiler spelling is `--package ID DIR --as NAME`. Each package chooses its own dependency names and internal alias.
+Use `aliases` to give a file or directory a shorter import path. For example, append this block to the calculator manifest if `src/settings.at` belongs to the calculator and `ops.at` belongs to the arithmetic package.
 
-With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available as `import @flecs`. The dependency can also be written directly in `ap.yml`.
+```yaml
+aliases:
+  operations: {from: arith, subpath: ops.at}
+  settings: ./src/settings.at
+```
+
+`import add from "operations"` now selects the same declaration as `import add from "arith/ops"`. The `subpath` starts at the named package’s source root. The local path for `import limit from "settings"` starts at the manifest directory. Neither alias adds another checkout.
+
+A top-level `as: game` in the manifest also makes the package's own source root available as `"game"`. From any file in that package, `import Position from "game/components"` selects the declaration in the components module. The compiler spelling is `--package ID DIR --as NAME`. Each package chooses its own dependency names and internal alias.
+
+With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available through `import * as flecs from "flecs"`. The dependency can also be written directly in `ap.yml`.
 
 ```yaml
 dependencies:
   flecs: phiblade/flecs-at
 ```
 
-Commit `ap.yml` and `ap.lock`. Run `ap install` on a fresh checkout to restore each pinned commit into `.ap-packages/`, then run `ap build`. Use `ap build --verbose` to print the compiler command. Set `AT` to choose a particular compiler executable. The builder reads the installed files offline. Older packages with an `at.yml` can be built by `ap`. Rename it to `ap.yml` to edit dependencies with `ap add`. The legacy `at-build` command forwards to `ap build`. Native SDKs still come from your system through pkg-config.
+Commit `ap.yml` and `ap.lock`. Run `ap install` on a fresh checkout to restore each pinned commit into `.ap-packages/`, then run `ap build`. Use `ap build --verbose` to print the compiler command. Set `AT` to choose a particular compiler executable. The builder reads the installed files offline. Older packages with an `at.yml` can be built by `ap`. Rename it to `ap.yml` to edit dependencies with `ap add`. Native SDKs still come from your system through pkg-config.
 
 A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
 
@@ -233,36 +248,43 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 ## Allocate, resize, and release storage
 
 Use an ordinary allocator and its matching release function. The bundled C
-library binding exposes `$stdlib.malloc` and `$stdlib.free`. Pass a byte count
+library binding exposes `stdlib.malloc` and `stdlib.free`. Pass a byte count
 to `malloc`, check for null before dereferencing, and release the base pointer
-once. `$stdlib.free(0)` is a no-op. For a runtime array length, check the count
+once. `stdlib.free(0)` is a no-op. For a runtime array length, check the count
 and multiplication before calling `malloc`.
 
 ```text
-heap := (T: Type) => ~T@($stdlib.malloc(CSize(sizeof(T))))
+import * as stdlib from "stdlib"
 
-p := heap(I64)
+heap := <T>() => ~T@(stdlib.malloc(CSize(sizeof(T))))
+
+p := heap<I64>()
 if p:
     @p = 42
-    $stdlib.free(p)
+    stdlib.free(p)
+0
 ```
 
-`realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
+Using the same `heap` helper, `realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
 
 ```text
-data: ~I64~@ := heap(I64)
+import * as stdlib from "stdlib"
+
+heap := <T>() => ~T@(stdlib.malloc(CSize(sizeof(T))))
+data: ~I64~@ := heap<I64>()
 if data != 0:
 	@data = 42
 	grown := realloc(data, 2)
 	if grown != 0:
 		data = grown
 		data[1] = data[0] + 1
-$stdlib.free(data)
+stdlib.free(data)
+0
 ```
 
 `nameof(Velocity)` produces the static, NUL-terminated string `"Velocity"` in every build. It accepts a named type, including a qualified name such as `motion.Velocity`. Import renames preserve the original declaration name. A type alias introduces its own name, so after `alias Speed = Velocity`, `nameof(Speed)` produces `"Speed"`. The result works anywhere a string literal does, including a `CChar@` field in a C binding.
 
-An alias can also give a named function or module binding another name. For example, after `import driver`, `alias run = driver.compile` names the same function. An alias to module storage refers to the original storage, including its mutability. Aliases do not run expressions or allocate storage.
+An alias can also give a named function or module binding another name. For example, after `import * as driver from "./driver"`, `alias run = driver.compile` names the same function. An alias to module storage refers to the original storage, including its mutability. Aliases do not run expressions or allocate storage.
 
 `alignof(T)` gives the target C11 alignment of a complete type in bytes as an `I64`.
 
@@ -272,10 +294,11 @@ An alias can also give a named function or module binding another name. For exam
 
 Write a type parameter between the function name and its value parameters. The
 type is in scope throughout the signature and body. The compiler emits an
-ordinary C function for each concrete specialization; generic type arguments
+ordinary C function for each concrete specialization. Generic type arguments
 are erased before runtime.
 
 ```text
+struct Pair: x: I64; y: I64
 identity := <T>(value: T): T => value
 bytes := <T>() => sizeof(T)
 
@@ -290,13 +313,13 @@ whose types do not determine every generic type, need explicit type arguments.
 Explicit arguments can also make a call's intended specialization visible:
 `identity<I64>(42)`.
 
-A generic function can be specialized as a value when assigning it to a
-concrete callable type:
+To use `identity` as a callback, choose the concrete type when assigning it.
 
 ```text
+identity := <T>(value: T): T => value
 alias Transform = (I64): I64
-increment := <T>(value: T): T => value
-asTransform: Transform := increment<I64>
+asTransform: Transform := identity<I64>
+asTransform(42)
 ```
 
 An unspecialized generic function is not a function pointer. Generic aliases
@@ -318,9 +341,7 @@ At checks the specialized body with the caller’s concrete type. The `Type` arg
 Use direct calls for these functions. Unlike generic functions, the `Type` value is passed explicitly in the ordinary argument list, even though it disappears from the generated C signature.
 
 An inferred return type can still depend on the type argument. For example,
-`heap := (T: Type) => ~T@(native.malloc(CSize(sizeof(T))))` specializes to a
-function returning a pointer to the chosen type. See the
-[typed allocator example](examples/typed-allocators) for libc and arena wrappers.
+`heap := (T: Type) => ~T@(stdlib.malloc(CSize(sizeof(T))))` takes a type as an ordinary argument, so the call is `heap(I64)`. The [typed allocator example](examples/typed-allocators) uses the generic spelling `heap<I64>()` for the same operation.
 
 ### Inspect values and structure fields
 
@@ -388,7 +409,7 @@ for item in items:
 
 If this loop runs once, At generates two C wrappers. Each registration stores a copy of its captures in a separate static slot, so C can invoke either wrapper after the loop or its enclosing function returns. A pointer capture still requires its pointee to live long enough for every callback that uses it.
 
-At counts registrations across direct calls and nested loops with known bounds. It assumes C may retain every registration. A runtime-sized loop, recursion or an indirectly invoked registering function can prevent a bound from being proved. In that case At diagnoses the capturing callback argument. A native API that accepts user data can already use a noncapturing function and an explicitly owned context pointer.
+At counts registrations across direct calls and nested loops with known bounds. It assumes C may retain every registration. A runtime-sized loop, recursion or an indirectly invoked registering function can prevent a bound from being proved. In that case At diagnoses the capturing callback argument. A separately compiled library function may be invoked arbitrarily often by other objects. In that case use a noncapturing callback and an explicitly owned context pointer if the native API accepts user data.
 
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 
@@ -446,7 +467,26 @@ readConfig := (path: CChar@): Config throws ConfigError =>
 
 Here `read` declares `throws ReadFailure`, equivalent to `throws MissingFile, InvalidPort`. A trailing `!` on the union declares every member as a panic. Each raised exception keeps its concrete type and payload. The same union handler can handle a call that only throws one member. A bound parameter has the declared union type.
 
-For a one-off shared outcome, an arm can list types with commas. Each label must match at least one escaping failure, and the types covered by different labels must be disjoint.
+For a one-off shared outcome, list the types in one arm. Leave a failure out of the handler to propagate it unchanged. Here `load` handles two failures and lets `ReadFailed` escape with its original payload.
+
+```at
+struct MissingFile: code: I64
+struct EmptyFile: code: I64
+struct ReadFailed: code: I64
+
+read := (n: I64): I64 throws EmptyFile, MissingFile, ReadFailed =>
+    if n == 0: throw MissingFile{n}
+    if n == 1: throw EmptyFile{n}
+    if n < 0: throw ReadFailed{n}
+    n
+
+load := (n: I64): I64 throws ReadFailed =>
+    read(n) ?: EmptyFile, MissingFile: 0
+
+load(-42) ?: ReadFailed: (err) => -err.code  # 42
+```
+
+Each label must match at least one escaping failure. Different arms must cover disjoint sets of types.
 
 Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary, its causes, and attached cleanup errors and exits with failure.
 
@@ -653,7 +693,7 @@ Each iteration binds `p` to the address of the current element. Use `T@` for rea
 A string literal normally supplies a read-only `U8@` pointing to static, NUL-terminated UTF-8 bytes. A `U8[]` declaration copies the bytes into its own array. The inferred length includes the trailing zero. An explicit length must match, so `cat: U8[4] := "猫"` fits the three UTF-8 bytes and the terminator.
 
 ```text
-import @text
+import * as text from "text"
 
 label: ~U8[] := "port"
 label[0] = b"P"
@@ -837,45 +877,33 @@ from "../geometry"
 
 Paths beginning with `./` and `../` start at the importing file. A package confines them to its source root. For a bare path such as `"stats/raw"`, the first part names a configured dependency, a bundled module or a standalone `-I` lookup. A package directory exposes `root.at`. A file and directory root matching the same extensionless path are ambiguous. Write the explicit `.at` suffix to select the file.
 
-### Legacy imports
+Use `--exclude-c-runtime` to disable the bundled aliases. A sibling `stdio.at` and the bundled C module have distinct paths, `"./stdio"` and `"stdio"`.
 
-The older whole-program syntax remains available during migration.
+### Publish selected names from a directory
 
-| Import | Where At starts |
-| --- | --- |
-| `import @flecs` | The compiler alias for Flecs in this package. Use `flecs.set(...)` in expressions. |
-| `import prefabs.dungeon` | The current package’s source root. A standalone program uses the entry file’s directory. |
-| `import .bodyShapes` | The directory containing the importing file, including when the importing file is `root.at`. |
-| `import ..types.controls` | One directory above the importing file. Each additional dot ascends one more level, up to the source root. |
+A directory can offer a short public path without forcing every caller to know its internal layout. For example, [geometry/root.at](examples/point-demo/src/geometry/root.at) selects declarations from two siblings. Here is a subset.
 
-A configured dependency can also be referenced without an import: `$math.hypot(3.0, 4.0)`. The `$` marks an alias from the current package's dependency configuration (or a bundled module). `$stats.mean` selects `mean` from the target's optional `root.at`; `$stats.samples.mean` can name a declaration from `samples.at` or `samples/root.at`. If both files match at that path, At reports an ambiguity. Write the directory path without the literal `root` component. Other names don't enter scope. References to the package itself stay within the referring file's directory and its descendants.
+```at
+import * as distance from "./distance"
+import * as point from "./point"
 
-A file with no `import` declarations can also name sibling files and descendants directly. From `main.at`, `geometry.distance.measure` can reach `geometry/distance.at`; from `geometry/distance.at`, `point.Point` can reach `geometry/point.at`. These paths start at the referring file's directory and cannot go up. A directory's public names come from its optional `root.at`, addressed by the directory name. Its names are not automatically in scope. At reports an ambiguity if a dotted path names both a local value and a module, or if both a source file and directory root match. Parenthesize a value to make a field access explicit, as in `(geometry).x`. A file that still declares an `import` follows the legacy lookup rules until migrated.
-
-The same qualification works for types and enum members: `$stats.Sample`, `$stats.Ready`, and `valueof($stats.Ready)`. The existing `import` forms remain available during the migration.
-
-Aliases include dependencies declared by `ap` and the bundled modules, such as `@stdio`. Pass `--exclude-c-runtime` to omit the bundled aliases. A local `stdio.at` can coexist with `@stdio`. For a standalone build, each `-I DIR` adds a fallback root for bare imports, searched in command-line order. A relative `-I` path starts at the compiler’s working directory.
-
-To expose selected names from a directory, list them in its `root.at`. For example, the point demo's `geometry/root.at` imports `Point` from `point.at` and `measure` from `distance.at`. Write one import per module. Use a colon to bring individual names into scope, and put `as` after the name you want to rename. A namespace alias and a selection use separate statements.
-
-```text
-import geometry as geo
-import geometry: measure
-origin: geo.Point := {}
-point := geo.Point{3, 4}
-measure(&origin, &point, geo.squaredLength)  # 25
+alias Point = point.Point
+alias distanceSquared = distance.distanceSquared
 ```
 
-For longer lists, indent the names and separate them with commas. A trailing comma is optional.
+The client can now import the type directly and use the namespace for the function.
 
-```text
-import geometry:
-    Point,
-    Offset as Step,
-    translate,
+```at
+import * as geo, Point from "./geometry"
+
+origin: Point := {}
+target := Point{3, 4}
+geo.distanceSquared(&origin, &target)  # 25
 ```
 
-Imports in an ordinary file are local to that file. Imports in `root.at` are also public under the names written there, including aliases. Direct paths such as `import geometry.point` still work. Within each search root, At tries the longest module path first. If both `geometry.at` and `geometry/root.at` exist in that root, `import geometry` selects the file and `import geometry.root` explicitly selects the directory's root file. A dotted path can also follow public namespace aliases. A name after the colon must be exported by the selected module.
+Only the aliases are visible through this directory in the example. The names `point` and `distance` belong to `root.at`. A client that needs a specific file can also use `import Point from "./geometry/point"`. Both paths resolve to the same type.
+
+### Shared storage and initialization
 
 An imported file can own shared storage such as `count: ~I64 := 0`. Its initial value must be available as static data. For example, a call to an At helper that builds a component descriptor from `nameof(T)`, `sizeof(T)`, and `alignof(T)` can supply that data. Sizes and alignments follow the target C ABI. The compiler can reduce expressions, known calls, and branches with a known outcome. A helper that needs a loop or an assignment belongs in explicit setup.
 
@@ -883,10 +911,22 @@ Put setup that opens a file, allocates memory, or registers a component in a fun
 
 For example, the point demo declares `milesPerBlock: Float := 0.5` in `geometry/distance.at` and re-exports it from `geometry/root.at`. The entry file reads it as `geo.milesPerBlock`.
 
+### Legacy imports
+
+Whole-program builds still accept older source during migration. Use quoted paths for new files and for `-c`. Migrate directory entry files with their callers. The older syntax could expose imported names through `root.at` implicitly, so add explicit `alias` declarations for names clients use.
+
+| Older spelling | Quoted path |
+| --- | --- |
+| `import @stdio` or `$stdio.puts("hi")` | `import * as stdio from "stdio"` then `stdio.puts("hi")` |
+| `import .geometry as geo` | `import * as geo from "./geometry"` |
+| `import ..types.controls: Button` | `import Button from "../types/controls"` |
+| `import geometry.point: Point` in the source root | `import Point from "./geometry/point"` |
+| Implicit `trace.encode(...)` from a sibling | `import * as trace from "./trace"` then `trace.encode(...)` |
+
 ## Call C from At
 
 ```text
-import @stdlib
+import * as stdlib from "stdlib"
 stdlib.abs(-42)  # Exits with 42.
 ```
 
@@ -900,7 +940,7 @@ A function declaration ending at the result type names a linker symbol. At check
 
 A header-backed binding may declare a function or callback with `throws` when its C implementation uses At's exception calling convention. The C return type is `struct at_exception *`. Return `NULL` on success, or transfer ownership of an exception returned by an At callback to the caller. For a successful result other than `Void`, write the value through a final output pointer. The compiler checks the C signature against the header. The binding author must preserve the declared checked and panic types and transfer each owned exception exactly once. Treat the exception and its cause chain as opaque.
 
-A C helper defined in the binding header can transfer the owned pointer back to At or discard the whole chain with `at_release(e)`. To print the default diagnostic for a non-null exception, `at_uncaught(e)` returns a failure exit code and leaves ownership with the caller. Both helpers have internal linkage in the generated translation unit. A header that uses them can forward declare them after `struct at_exception;`.
+A C helper defined in the binding header can transfer the owned pointer back to At or discard the whole chain with `at_release(e)`. To print the default diagnostic for a non-null exception, `at_uncaught(e)` returns a failure exit code and leaves ownership with the caller. In a whole-program build, both helpers have internal linkage. A header that uses them can forward declare them after `struct at_exception;` as shown below. For separate compilation, declare `void at_release(struct at_exception *);` with external linkage so callers use the entry object’s pool. `at_uncaught` remains local.
 
 ```c
 static inline void at_release(struct at_exception *);
@@ -919,7 +959,7 @@ read_packet := (device: ~Device@, packet: ~Packet@): CInt
 
 Use `alias Name = Type` to give a type another name. The `type` keyword here declares a C type rather than an alias. `type Device` exposes an opaque C typedef. `type Packet:` exposes selected fields of a C typedef while the native header owns its full size, alignment and layout. Use `{}` or labeled initializers for native records. Omitted fields receive C aggregate zero initialization. At checks exposed field and function types against the header at build time. Native array and bit-field members are outside this initial field syntax.
 
-Use the C header name as an import alias, such as `@stdio`. Project files that declare native bindings can specify the header explicitly with `header "stdio.h"`. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `ap.yml`.
+Use `import * as stdio from "stdio"` to load the bundled declarations for `<stdio.h>`. Project files that declare native bindings can specify the header explicitly with `header "stdio.h"`. The original `c`-prefixed spelling also works, so `stdio.FILE` and `cstdio.FILE` name the same type. If a local dependency is named `math`, give it a different namespace with `as` in `ap.yml`.
 
 | Import | C11 facilities available in At |
 | --- | --- |
@@ -931,8 +971,8 @@ Use the C header name as an import alias, such as `@stdio`. Project files that d
 | `math` | Float and double functions including `sqrtf`, `hypot`, `atan2`, and `modf` |
 
 ```text
-import @math
-import @string
+import * as math from "math"
+import * as string from "string"
 
 radius := math.hypot(3.0, 4.0)
 42 if radius == 5.0 and string.strlen("猫") == 3
@@ -969,7 +1009,7 @@ Repeat `--link-object` to pass additional objects or static archives in link ord
 A C function with result `Void` can be called as a statement. For example, `stdlib.qsort` sorts an array in place. C passes each element address to the comparator as a `Void@`. The comparator casts each address to `I64@` and reads the sample with a postfix `@`.
 
 ```text
-import @stdlib
+import * as stdlib from "stdlib"
 
 compare := (left: Void@, right: Void@): CInt =>
     a := I64@(left)@
@@ -987,7 +1027,7 @@ A cast from `~Void@` can recover a writable or read-only pointer. A cast from `V
 ## Open a file with libc
 
 ```text
-import @stdio
+import * as stdio from "stdio"
 
 readFirst := (path: CChar@): CInt =>
 	file := stdio.fopen(path, "rb")
@@ -1006,7 +1046,7 @@ The binding module declares `type FILE`. The target’s `<stdio.h>` supplies its
 `stdio.stdin`, `stdio.stdout`, and `stdio.stderr` give you the process's three already-open streams. Each is a read-only binding of type `~stdio.FILE@`. Shell redirection and pipes work as usual. This program copies one byte, or reports a read error if the input stream failed.
 
 ```text
-import @stdio as io
+import * as io from "stdio"
 
 byte := io.fgetc(io.stdin)
 if byte != io.EOF:

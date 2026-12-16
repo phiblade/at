@@ -1,0 +1,73 @@
+"""Keep linked point-demo excerpts and runnable guide examples in sync."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import re
+import subprocess
+import sys
+import textwrap
+
+root = Path(__file__).resolve().parents[1]
+atc = Path(sys.argv[1]).resolve()
+readme = (root / "README.md").read_text()
+manual = (root / "manual.md").read_text()
+
+
+def unquote(text):
+    return re.sub(r"^> ?", "", text, flags=re.M)
+
+
+def snippet(doc, first_line):
+    blocks = re.findall(r"^```(?:at|julia|text)\n(.*?)^```", unquote(doc), re.M | re.S)
+    matches = [code for code in blocks if code.startswith(first_line)]
+    assert len(matches) == 1, f"Expected one example starting with {first_line!r}"
+    return matches[0]
+
+
+tour = unquote(readme.split("## more at\n")[1].split("## compiler\n")[0])
+excerpts = re.findall(
+    r"\((examples/point-demo/src/[\w/]+\.at)#L(\d+)-L(\d+)\)\n\n```julia\n(.*?)\n```",
+    tour, re.S)
+assert excerpts and len(excerpts) == tour.count("```julia"), "Missing source link in 'more at'"
+for path, first, last, excerpt in excerpts:
+    lines = (root / path).read_text().expandtabs(4).splitlines()
+    assert 1 <= int(first) <= int(last) <= len(lines), path
+    source = textwrap.dedent("\n".join(lines[int(first) - 1:int(last)]))
+    assert source == excerpt, f"README excerpt differs from {path}:{first}-{last}"
+
+
+with TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    entry = work / "main.at"
+
+    def run(*args, status=0):
+        result = subprocess.run(args, cwd=work, capture_output=True, text=True)
+        assert result.returncode == status, (args, result.returncode, result.stderr)
+        return result
+
+    def example(code, status):
+        entry.write_text(code)
+        run(atc, "main.at")
+        return run(work / "main", status=status)
+
+    glance = readme.split("## at, at a glance\n")[1].split("## more at\n")[0]
+    example(snippet(glance, "identity :="), 42)
+    example(snippet(manual, "struct MissingFile: code:"), 42)
+
+    failures = readme.split("### Make a C failure visible to every caller\n")[1].split("\n### ")[0]
+    write = snippet(failures, 'import * as stdio from "stdio"')
+    assert example(write, 0).stdout == "A"
+    entry.write_text(write.replace('writeByte(b"A")?', 'writeByte(b"A")'))
+    error = run(atc, "main.at", status=1).stderr
+    assert snippet(failures, "main.at:").strip() in error, error
+
+    # Build the client from the interface alone, as described in the manual.
+    program = snippet(manual, "distanceSquared :=")
+    example(program, 25)
+    library = work / "geometry.at"
+    library.write_text(program.split("\nanswer :=")[0])
+    run(atc, "-c", "geometry.at")
+    library.unlink()
+    entry.write_text(snippet(manual, 'import distanceSquared from "./geometry"'))
+    run(atc, "-c", "main.at")
+    run(atc, "geometry.o", "main.o", "-o", "distance")
+    run(work / "distance", status=25)

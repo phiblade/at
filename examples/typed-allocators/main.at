@@ -1,3 +1,5 @@
+import * as native from "./native"
+
 struct Arena: data: ~U8@; capacity: I64; used: ~I64
 
 heap := <T>() => ~T@(native.malloc(CSize(sizeof(T))))
