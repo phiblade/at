@@ -1,6 +1,6 @@
 # At syntax highlighting
 
-The TextMate grammar highlights the syntax supported by the At compiler. Your editor theme supplies the colors.
+The TextMate grammar highlights the syntax supported by the At compiler. Your editor theme supplies the colors. The extension recognizes At source (`.at`) and generated interfaces (`.ati`), including wrapped imports, generic functions and deferred inputs. For the same grammar on GitHub, install [At syntax for GitHub](https://github.com/phiblade/at-chrome).
 
 ## VS Code
 
@@ -22,7 +22,7 @@ mkdir -p build
 (cd editors/vscode && npx --yes @vscode/vsce@3.9.2 package --no-dependencies --skip-license -o ../../build)
 ```
 
-Install the resulting package with `code --install-extension build/at-language-0.2.14.vsix`.
+Install the resulting package with `code --install-extension build/at-language-0.2.15.vsix`.
 
 ## Visual Studio on Windows
 

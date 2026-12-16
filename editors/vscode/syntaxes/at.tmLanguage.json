@@ -1,9 +1,25 @@
 {
   "name": "At",
   "scopeName": "source.at",
-  "fileTypes": ["at"],
+  "fileTypes": ["at", "ati"],
   "patterns": [
     { "include": "#comment" },
+    { "name": "keyword.control.header.at", "match": "^\\s*\\bheader(?=[ \\t]+\")" },
+    {
+      "name": "meta.function.generic.at",
+      "begin": "\\b([a-zA-Z_]\\w*)[ \\t]*(:=)[ \\t]*(<)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.function.at" },
+        "2": { "name": "keyword.operator.assignment.at" },
+        "3": { "name": "punctuation.definition.typeparameters.begin.at" }
+      },
+      "end": ">|(?=;)|^(?=[ \\t]*[a-zA-Z_]\\w*[ \\t]*:)",
+      "endCaptures": { "0": { "name": "punctuation.definition.typeparameters.end.at" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "name": "entity.name.type.parameter.at", "match": "[a-zA-Z_]\\w*" }
+      ]
+    },
     {
       "name": "meta.type.alias.at",
       "begin": "\\b(alias)[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]*(=)",
@@ -103,6 +119,13 @@
     { "include": "#range-loop" },
     { "name": "keyword.control.at", "match": "\\b(?:if|unless|else|while|do|for|match|return|throw|throws|panic)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:(?:if|unless)\\b|:(?!=)))" },
+    {
+      "match": "(\\?)([a-zA-Z_]\\w*)",
+      "captures": {
+        "1": { "name": "keyword.operator.placeholder.at" },
+        "2": { "name": "variable.other.placeholder.at" }
+      }
+    },
     { "name": "keyword.operator.exception.at", "match": "\\?|(?<=\\))[ \\t]*\\K!(?!=)|!(?=[ \\t]*(?:[:,#]|$))" },
     {"name": "entity.name.namespace.at", "match": "\\$[A-Za-z_][A-Za-z_0-9]*(?=[ \\t]*\\.)"},
     { "name": "keyword.operator.type.at", "match": "\\bis\\b" },
@@ -119,6 +142,7 @@
     { "name": "entity.name.type.struct.at", "match": "\\b[a-zA-Z_][a-zA-Z_0-9]*(?=[ \\t]*\\{)" },
     { "name": "entity.name.type.at", "match": "\\b[A-Z][a-zA-Z_0-9]*\\b" },
     { "name": "variable.other.property.at", "match": "(?<!\\.\\.)(?<=\\.)[a-zA-Z_][a-zA-Z_0-9]*" },
+    { "name": "keyword.operator.interface.at", "match": "\\.{3}(?=[ \\t]*(?:#|$|;))" },
     { "name": "keyword.operator.spread.at", "match": "\\.\\." },
     { "include": "#arrow" },
     { "name": "keyword.operator.comparison.at", "match": "==|!=|<(?!<)=?|>(?!>)=?" },
@@ -159,6 +183,30 @@
     },
     "imports": {
       "patterns": [
+        {
+          "name": "meta.import.at",
+          "begin": "\\b(import)\\b(?=[ \\t]*(?:\\*|#|$|[a-zA-Z_]\\w*(?:[ \\t]+as[ \\t]+[a-zA-Z_]\\w*)?[ \\t]*(?:,|\\bfrom[ \\t]+\")))",
+          "beginCaptures": { "1": { "name": "keyword.control.import.at" } },
+          "end": "\\b(from)[ \\t]+(\"[^\"]*(?:\"|$))|(?=;)|^(?=[ \\t]*(?:import\\b|[a-zA-Z_]\\w*[ \\t]*[:=(.]))",
+          "endCaptures": {
+            "1": { "name": "keyword.control.import.at" },
+            "2": { "name": "string.quoted.double.at" }
+          },
+          "patterns": [
+            { "include": "#comment" },
+            {
+              "match": "(\\*)[ \\t]+(as)[ \\t]+([a-zA-Z_]\\w*)",
+              "captures": {
+                "1": { "name": "keyword.control.import.at" },
+                "2": { "name": "keyword.control.import.at" },
+                "3": { "name": "entity.name.namespace.at" }
+              }
+            },
+            { "name": "keyword.control.import.at", "match": "\\*|\\bas\\b" },
+            { "name": "entity.name.type.at", "match": "\\b[A-Z]\\w*" },
+            { "name": "variable.other.import.at", "match": "[a-zA-Z_]\\w*" }
+          ]
+        },
         {
           "begin": "(?:^([ \\t]*))?\\b(import)[ \\t]+((?:@|\\.+)?[a-zA-Z_]\\w*(?:[ \\t]*\\.[ \\t]*[a-zA-Z_]\\w*)*)[ \\t]*(:)",
           "beginCaptures": {
