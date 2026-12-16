@@ -13,17 +13,36 @@ ap build
 echo $?  # 0 for success, 1 for a route mismatch, 2 for a trace mismatch
 ```
 
-The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry uses `$math`, `$stdlib`, and `$text` for bundled modules, and local paths for geometry and trace. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/atc src/main.at -o bin/main`.
+The manifest selects `src/main.at`. The package builder creates `bin/` and writes the executable there. The entry imports the bundled modules `"math"`, `"stdlib"` and `"text"` alongside `"./geometry"` and `"./trace"`. For a standalone build from the demo directory, run `mkdir -p bin && ../../build/atc src/main.at -o bin/main`.
+
+## Compile one file at a time
+
+With `atc` on your path, run these commands from the demo directory.
+
+```sh
+mkdir -p bin
+atc -c src/geometry/point.at
+atc -c src/geometry/distance.at
+atc -c src/geometry/root.at
+atc -c src/lines.at
+atc -c src/trace.at
+atc -c src/main.at
+atc src/geometry/point.o src/geometry/distance.o src/geometry/root.o \
+    src/lines.o src/trace.o src/main.o -o bin/main
+./bin/main
+```
+
+Each library build writes an object and a matching `.ati` interface. The entry file produces just `main.o`. Try editing the body of `shift` in `point.at`. If the interface stays unchanged you only need to rebuild `point.o` and repeat the link step.
 
 ## Where to look
 
 | What to try | Source |
 | --- | --- |
 | Follow the outbound and homeward legs in `Route.legs`, a two-dimensional array of point addresses. Each row holds a departure and an arrival. `route.legs[0][1]` selects the outbound arrival, and `route.legs[1]` selects the homeward pair. | [main.at](src/main.at) |
-| The geometry module publishes selected types, functions, and the scale factor `milesPerBlock`. Its defining module initializes the scale before the route runs. The entry uses `geometry.point` and `geometry.distance` to name the defining files directly. The `offset` lambda matches `Rune` map arrows and returns a `geometry.point.Offset` for each step. The second call spells ↑ as `c"\u{2191}"`. Compare the live position with its by-value snapshot. | [main.at](src/main.at), [root.at](src/geometry/root.at) |
+| The geometry module publishes selected types, functions, and the scale factor `milesPerBlock`. Its defining module initializes the scale before the route runs. The entry imports `Offset` and `Point` directly and uses the `geo` namespace for calls. The `offset` lambda matches `Rune` map arrows and returns an `Offset` for each step. The second call spells ↑ as `c"\u{2191}"`. Compare the live position with its by-value snapshot. | [main.at](src/main.at), [root.at](src/geometry/root.at) |
 | Advance with `sample += 1` and store each distance with `sample@ = measure(...)`. The difference `sample - first` counts steps between slots. `trace.replay` allocates a decoded buffer and returns an initialized heap `OwnedSamples` structure. The caller walks it backward and frees both allocations. Stepping past the first reading panics with `MissingSample`. The `!:` handler turns that into a failed comparison. Using `trace.previous(&reverse, newest)!` here would propagate the panic. | [main.at](src/main.at), [trace.at](src/trace.at) |
 | Compare readings through `I64@` references. The byte `verified` tracks the forward and reverse comparisons separately. `forwardOK << 1` selects the next flag bit. A mismatch clears its bit with `&= !mask`. Both bits must be set for the trace to pass. | [main.at](src/main.at) |
-| Retrace the route home. Use `~geo.Offset@` references to reverse each displacement in the original array, then visit the steps in reverse order. | [main.at](src/main.at) |
+| Retrace the route home. Use `~Offset@` references to reverse each displacement in the original array, then visit the steps in reverse order. | [main.at](src/main.at) |
 | Iterate over the `Checkpoint` enum table. A values-only loop packs the expected trace, and a key/value loop checks each reading at its ordinal. `valueof(LastTurn)` is the expected final distance. The final key-only loop checks failures in priority order with an exhaustive `match` and uses the first failing ordinal as the exit status. | [main.at](src/main.at) |
 | See how `trace.Samples` pairs a read-only pointer with a `U32` count. `trace.encode(..view)` spreads both fields into a call and widens the count to the encoder's `I64` parameter. `trace.sampleAt` declares `MissingSample` for an invalid index and `MissingBuffer` for absent storage. The `SampleFailure` union names both causes in the contract and in the handler where `trace.last` wraps them as `UnreadableTrace`. The caller assigns `trace.last` to a `trace.SampleReader` callback and recovers with a null pointer in its typed `?:` arm. | [trace.at](src/trace.at), [main.at](src/main.at) |
 | Follow the declared `I64 | EncodeError` result of packing the trace. The caller names it with the local path `trace.EncodeResult`. The outer `if` and inner `match` in `trace.encode` produce all three outcomes. A successful zero is an integer, and the failure ordinal `InvalidInput` also has numeric value zero. The caller uses `encoded is I64` to read the packed number. `invalidInput` checks the error type before comparing the ordinal. | [trace.at](src/trace.at), [main.at](src/main.at) |

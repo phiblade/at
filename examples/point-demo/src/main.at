@@ -1,3 +1,10 @@
+import * as math from "math"
+import * as stdlib from "stdlib"
+import * as text from "text"
+
+import * as geo, Offset, Point from "./geometry"
+import * as trace, EncodeError, InvalidReading from "./trace"
+
 enum Checkpoint:
 	Departure = 25
 	FirstTurn = 52
@@ -9,7 +16,7 @@ enum Failure from 1 to 3:
 	TraceMismatch
 
 struct Route:
-	legs: geometry.point.Point@[2][2]
+	legs: Point@[2][2]
 
 # qsort supplies the address of each sample as a read-only void pointer.
 # Each cast recovers the sample pointer before the final @ reads its value.
@@ -19,31 +26,31 @@ compareReadings := (left: Void@, right: Void@): CInt =>
 	if a < b: -1
 	else: 1 if a > b
 
-origin: geometry.point.Point := {}
+origin: Point := {}
 east: Int := 3
 north: Int := 4
-position: ~geometry.point.Point := {y = north, x = east}
+position: ~Point := {y = north, x = east}
 start := position
-offset := (mark: Rune): geometry.point.Offset =>
+offset := (mark: Rune): Offset =>
 	match mark:
 		c"↗": {+1, +2}
 		c"↑": {dy = 1}
 		_: {}
-steps: ~geometry.point.Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
+steps: ~Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 
-manhattan: geometry.distance.Metric := (dx: I64, dy: I64): I64 =>
+manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
 	x + y
 # Each leg stores its departure and arrival points.
 route := Route{[[&origin, &start], [&start, &origin]]}
 homeward := route.legs[1]
-blocksToOrigin := geometry.distance.measure(homeward[0], homeward[1], manhattan)
-expectedBlocks := $stdlib.abs(CInt(start.x)) + $stdlib.abs(CInt(start.y))
+blocksToOrigin := geo.measure(homeward[0], homeward[1], manhattan)
+expectedBlocks := stdlib.abs(CInt(start.x)) + stdlib.abs(CInt(start.y))
 # The direct route is five blocks as the crow flies.
-directBlocks := $math.hypot(Double(start.x), Double(start.y))
+directBlocks := math.hypot(Double(start.x), Double(start.y))
 # Each city block measures half a mile on this map.
-milesToOrigin := Double(blocksToOrigin) * geometry.distance.milesPerBlock
+milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 
 # Walk from (3, 4) to (4, 6) to (4, 7). Include the starting distance.
 stepCount := LastTurn - Departure
@@ -51,17 +58,17 @@ sampleCount := stepCount + 1
 samples: ~I64[sampleCount] := [0, 0, 0]
 sample: ~I64~@ := samples
 first: I64@ := sample
-metric: geometry.distance.Metric := geometry.distance.squaredLength
-sample@ = geometry.distance.measure(route.legs[0][0], route.legs[0][1], metric)
+metric: geo.Metric := geo.squaredLength
+sample@ = geo.measure(route.legs[0][0], route.legs[0][1], metric)
 for step in steps:
-	geometry.point.translate(&position, step)
+	geo.translate(&position, step)
 	sample += 1
-	sample@ = geometry.distance.measure(&origin, &position, metric)
+	sample@ = geo.measure(&origin, &position, metric)
 
 # Measure the climb before walking home.
-projection := (wx: I64, wy: I64): geometry.distance.Metric => (dx: I64, dy: I64) => wx * dx + wy * dy
+projection := (wx: I64, wy: I64): geo.Metric => (dx: I64, dy: I64) => wx * dx + wy * dy
 vertical := projection(0, 1)
-rise := geometry.distance.measure(&start, &position, vertical)
+rise := geo.measure(&start, &position, vertical)
 
 # Read the saved trace in reverse and retrace the route.
 view := trace.Samples{first, U32(sample - first + 1)}
@@ -83,8 +90,8 @@ if replay != 0:
 		for reading: I64@ in samples:
 			prior := trace.previous(&reverse, newest) !: trace.MissingSample: -1
 			if prior != @reading: verified &= !reverseOK
-	$stdlib.free(newest)
-	$stdlib.free(replay)
+	stdlib.free(newest)
+	stdlib.free(replay)
 
 readings: ~U8[] := "00/00/00"
 for k, distance in Checkpoint:
@@ -92,18 +99,18 @@ for k, distance in Checkpoint:
 	readings[3 * k] = U8(b"0" + samples[k] / 10)
 	readings[3 * k + 1] = U8(b"0" + samples[k] % 10)
 # Rank the samples after recording them in route order.
-$stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
+stdlib.qsort(samples, CSize(sampleCount), CSize(sizeof(I64)), compareReadings)
 median := samples[sampleCount / 2]
-matches := median == valueof(FirstTurn) and verified == (forwardOK | reverseOK) and $text.compare(readings, "25/52/65") == 0
+matches := median == valueof(FirstTurn) and verified == (forwardOK | reverseOK) and text.compare(readings, "25/52/65") == 0
 
 # Turn each step around in place, then take the steps in reverse order.
-for step: ~geometry.point.Offset@ in steps:
+for step: ~Offset@ in steps:
 	@step.dx = -@step.dx
 	@step.dy = -@step.dy
 for j from stepCount - 1 to -1 by -1:
-	geometry.point.translate(&position, steps[j])
+	geo.translate(&position, steps[j])
 
-home := geometry.distance.distanceSquared(&position, &start) == 0
+home := geo.distanceSquared(&position, &start) == 0
 traceOK := code == expectedCode and trace.checkDigit(code) == 5
 # The two-digit trace format can store a zero byte. A full-scale byte is too large.
 byteLimits: U8[] := [0x00, 0o377]
@@ -124,7 +131,7 @@ firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
 	status
 
 reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
-	$text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
+	text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 
 routeOK := blocksToOrigin == expectedBlocks and directBlocks == 5.0 and milesToOrigin == 3.5 and rise == 3 and home
 samplesOK := matches and traceOK and zeroPacked and largeRejected and emptyRejected and nullRejected
@@ -138,6 +145,6 @@ if not allPassed({route = routeOK, samples = samplesOK}):
 	status := firstFailure(routeOK, samplesOK)
 	RouteType := typeof(route)
 	reportFailure(RouteType, readings, status)
-	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): $text.write("saved route-failure.txt\n")
+	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
 	status
