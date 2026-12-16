@@ -6386,8 +6386,7 @@ static Type *storage_type(const Statement *s)
 static Expr *static_zero(Parser *p, Type *type)
 {
     Expr *e = &allocate(p)->expr;
-    e->kind = type->record || type->alternatives || is_table(type) ? CONSTRUCT :
-              type->element ? ARRAY_LITERAL : LITERAL;
+    e->kind = type->record || is_table(type) ? CONSTRUCT : type->element ? ARRAY_LITERAL : LITERAL;
     e->type = type;
     return e;
 }
@@ -7365,9 +7364,7 @@ static bool check_files(Parser *p) {
             if (e->kind == TYPE_TEST && !accepts_subject_pattern(e->operands.left->type, e->operands.right))
                 fail(p, e->operands.right->token, "type test cannot match the subject's type");
             if (e->kind == ASSIGN) {
-                Expr *target = e->operands.left;
-                bool direct_store = e->token.kind == '=' && target->kind == NAME_REF && target->binding;
-                if (e->type->element || (e->type->record && !direct_store))
+                if (e->type->record || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");
                 if (is_ordinal(e->type))
                     fail(p, e->token, "ordinals are read-only");
@@ -7445,8 +7442,7 @@ static bool check_files(Parser *p) {
                 if (!e->call.target) checked_callable(p, e->call.callee);
                 check_call_contract(p, e);
             }
-            if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' &&
-                (carries_pointer(e->type) || e->type->record)) {
+            if (!e->unevaluated && e->kind == ASSIGN && e->token.kind == '=' && carries_pointer(e->type)) {
                 Expr *base = storage_base(e->operands.left);
                 if (base->kind == NAME_REF && base->binding && base->binding->module_storage)
                     check_pointer_escape(p, e->operands.right, MODULE_STORE, 0);

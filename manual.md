@@ -161,7 +161,7 @@ The compiler accepts uniquely named file-scope functions with positional paramet
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
-Every variable needs an initializer, including writable variables. A mutable named structure can receive a whole value with `=` after initialization.
+Every variable needs an initializer, including writable variables. You can update writable fields individually. Assigning a whole structure with `=` is an error.
 
 In a function or the entry file, use `?name` to defer a local initializer until an input is available. Bind the input once with `name = expression`. The result can stay read-only even when different branches supply the input.
 
