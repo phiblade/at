@@ -167,7 +167,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               UNINITIALIZED, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
+               FILL, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Capture {
     struct Expr *source;
@@ -259,7 +259,12 @@ typedef struct Expr {
             struct Expr *arguments;
             struct FailureScope *failure_scope;
         } call;
-        struct { struct Expr *left, *right; Member *field; } operands;
+        struct {
+            struct Expr *left, *right;
+            Member *field;
+            struct Initialization *ready; /* Deferred initializers released by this fill. */
+            struct Expr *next_fill;
+        } operands;
     };
 } Expr;
 
@@ -307,6 +312,18 @@ typedef struct VariantConversion {
     struct VariantConversion *next;
 } VariantConversion;
 
+typedef struct Placeholder {
+    Expr *use;
+    struct Statement *slot;
+    bool declares;
+    struct Placeholder *next;
+} Placeholder;
+
+typedef struct Initialization {
+    struct Statement *target;
+    struct Initialization *next;
+} Initialization;
+
 typedef struct Statement {
     Token name; /* Present for a storage declaration. */
     Expr *expr; /* Expression or initializer. NULL for a loop. */
@@ -324,6 +341,9 @@ typedef struct Statement {
     bool writable;
     bool integer_known, wide_integer_known, float_known;
     bool module_storage, reducing;
+    Placeholder *inputs;
+    bool delayed, placeholder;
+    Expr *fills; /* All possible sources for a placeholder, including branch alternatives. */
     Expr *static_value;
     union { int64_t integer_value; uint64_t wide_integer_value; double float_value; };
     const Expr *constant_initializer; /* Read-only local with a target C integer constant. */
@@ -447,6 +467,7 @@ struct Function {
     size_t invocations;
     bool counting, counted;
     bool unevaluated_lambda;
+    bool has_placeholders;
 };
 
 static inline bool is_external(const Function *f) { return !f->body.first; }

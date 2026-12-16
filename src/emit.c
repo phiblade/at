@@ -350,7 +350,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case UNINITIALIZED: case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
+    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -405,6 +405,9 @@ static void emit_expr(FILE *out, const Expr *expr)
         fputs("(*", out);
         emit_expr(out, expr->operands.right);
         fputc(')', out);
+        break;
+    case FILL:
+        emit_expr(out, expr->operands.left);
         break;
     case ASSIGN:
     case COMPARE:
@@ -839,6 +842,17 @@ static void reserve_branch_arrays(Writer *w, Expr *expr)
     }
 }
 
+/* A fill can occur in a narrower C block than the binding which borrows
+   the computed array. Keep its backing in the declaring block. */
+static void reserve_deferred_arrays(Writer *w, Expr *expr)
+{
+    if (expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
+        Expr *item = expr->kind == CONSTRUCT ? expr->construct.items : expr->array.items;
+        for (; item; item = item->next_argument) reserve_deferred_arrays(w, item);
+    }
+    reserve_branch_arrays(w, expr);
+}
+
 /* Preserve the storage of a field or array, but snapshot an address if later
    side effects (including a write through a pointer-to-pointer) can redirect it. */
 static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
@@ -1173,6 +1187,16 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
     }
 }
 
+static void emit_initialization(Writer *w, Statement *slot, Expr *value)
+{
+    emit_inputs(w, value);
+    statement_line(w, value->token);
+    variable_name(w->out, slot->local_id, slot->name);
+    fputs(" = ", w->out);
+    emit_value(w->out, value);
+    fputs(";\n", w->out);
+}
+
 /* Evaluate nested operations once in source order before emitting the root.
    Conditional arms emit their own inputs inside their respective C blocks. */
 static void emit_inputs(Writer *w, Expr *expr) {
@@ -1219,6 +1243,10 @@ static void emit_inputs(Writer *w, Expr *expr) {
             emit_temporary(w, subject, false);
         else
             emit_inputs(w, subject);
+    } else if (expr->kind == FILL) {
+        emit_initialization(w, expr->operands.left->binding, expr->operands.right);
+        for (Initialization *i = expr->operands.ready; i; i = i->next)
+            emit_initialization(w, i->target, i->target->expr);
     } else if (expr->kind == ASSIGN) {
         emit_access_inputs(w, expr->operands.left, may_write(expr->operands.right));
         if (shift_operator(expr->token) || (expr->token.kind == TOK_COMPOUND_ASSIGN && expr->operands.right->contains_call))
@@ -1392,7 +1420,7 @@ static void binding_declaration(FILE *out, const Statement *s)
 {
     Type *type = s->type.resolved;
     emit_type(out, type && !unsized_array(type) ? type : s->expr->type);
-    if (!s->writable)
+    if (!s->writable && !s->delayed && !s->placeholder)
         fputs(" const", out);
     fputc(' ', out);
     variable_name(out, s->local_id, s->name);
@@ -1461,7 +1489,23 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             emit_loop(w, s->loop);
             continue;
         }
+        for (Placeholder *i = s->inputs; i; i = i->next) {
+            if (!i->declares) continue;
+            for (Expr *fill = i->slot->fills; fill; fill = fill->operands.next_fill)
+                reserve_deferred_arrays(w, fill->operands.right);
+            statement_line(w, i->slot->name);
+            binding_declaration(out, i->slot);
+            fputs(";\n", out);
+        }
+        if (s->delayed) {
+            reserve_deferred_arrays(w, s->expr);
+            statement_line(w, s->name);
+            binding_declaration(out, s);
+            fputs(";\n", out);
+            continue;
+        }
         emit_inputs(w, s->expr);
+        if (s->expr->kind == FILL) continue;
         if (transfers_control(s->expr) || (s->expr->kind == CALL && s->expr->discarded &&
             s->expr->call.failure_suffix)) continue;
         if ((s->expr->kind == CONDITIONAL || s->expr->kind == MATCH || s->expr->kind == RESULT_BLOCK) &&
@@ -1470,10 +1514,6 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
         statement_line(w, s->expr->token);
         if (s->name.text) {
             binding_declaration(out, s);
-            if (s->expr->kind == UNINITIALIZED) {
-                fputs(";\n", out);
-                continue;
-            }
             fputs(" = ", out);
         } else {
             fputs("(void)", out);
@@ -1967,7 +2007,6 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
         source_file(out, file->path);
         for (Statement *s = file->bindings.first; s; s = s->next) {
-            if (s->expr->kind == UNINITIALIZED) continue; /* The tentative definition suffices. */
             fprintf(out, "#line %zu\n", s->name.line);
             static_definition(out, s);
         }

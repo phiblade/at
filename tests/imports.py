@@ -251,7 +251,7 @@ with TemporaryDirectory() as temp:
     # either import order. Only main executes the registration and lookup.
     pkg = src / "startup"
     pkg.mkdir()
-    (pkg / "shared.at").write_text("entry: ~I64\n")
+    (pkg / "shared.at").write_text("entry: ~I64 := 0\n")
     (pkg / "left.at").write_text("import .shared\nseed := () => 40\n"
                                  "register := (): Void => shared.entry = seed() + 2\n")
     (pkg / "right.at").write_text("import .shared\nlookup := () => shared.entry\n")
@@ -265,11 +265,9 @@ with TemporaryDirectory() as temp:
                         saved, "-o", rebuilt], check=True)
         assert subprocess.run([rebuilt]).returncode == 42
 
-    (pkg / "shared.at").write_text("initial := entry\nentry: ~I64\n"
-                                   "alias Number = I64 | Bool\nslot: ~Number\ncopy := slot\n")
-    entry.write_text("import startup.shared\nshared.entry = 42\nshared.entry + shared.initial\n")
-    build()
-    assert subprocess.run([native]).returncode == 42
+    (pkg / "shared.at").write_text("entry: ~I64\n")
+    entry.write_text("import startup.shared\nshared.entry\n")
+    build(error="expected ':=' in binding")
 
     # Both files in an import cycle can own data. Only a value cycle is an error.
     (pkg / "shared.at").write_text("import .left\nvalue := 40\ninitial := () => value\n")
@@ -353,7 +351,7 @@ with TemporaryDirectory() as temp:
     assert subprocess.run([native]).returncode == 42
     (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64): I64 => slot = &n; 0\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
-    (pkg / "left.at").write_text("struct View: data: I64@\nslot: ~View\n"
+    (pkg / "left.at").write_text("struct View: data: I64@\nslot: ~View := {0}\n"
                                  "escape := (n: I64): Void => slot = View{&n}\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
     (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"

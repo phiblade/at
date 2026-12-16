@@ -182,25 +182,17 @@ The read-only `box` fixes the pointer stored in `box.item`.
 
 ## Initialization and deferred expressions
 
-Uninitialized writable storage is allowed:
-
-```text
-answer: ~I64
-answer = 42
-```
-
-Writable declarations without initializers follow C storage rules. Automatic storage starts indeterminate, and static module storage starts zero-initialized. At does no definite-assignment analysis.
-
-A read-only declaration requires an immediate initializer or an explicit deferred expression.
+Both writable and read-only variables require an initializer. In the entry file or a callable, a local initializer can wait for one or more named inputs.
 
 ```text
 answer: I64             # Error.
+answer: ~I64            # Error.
 answer: I64 := 42       # Valid.
 answer: I64 := ?pending # Valid deferred initializer.
 pending = 42
 ```
 
-`?name` introduces or refers to a local single-binding placeholder tracked by the compiler. Binding it can compute a runtime value.
+`?name` introduces or refers to a local single-binding placeholder. Bind it with a standalone `name = expression` statement. The expression runs once and can compute a runtime value. The compiler schedules the dependent initializers at the binding sites.
 
 Deferred initializers may contain computation and multiple placeholders:
 
@@ -216,7 +208,7 @@ right = 3  # result initializes here, to 25.
 Rules:
 
 - An initializer executes immediately after its final unresolved dependency is bound.
-- Ordinary values in that initializer are read at execution time, not captured at declaration time.
+- Ordinary names resolve where the initializer is declared. Their values are read when it runs.
 - Repeated references to one placeholder within a scope share that placeholder.
 - If a binding resolves multiple initializers, they execute in declaration order.
 - A placeholder is bound at most once on each execution path.
@@ -225,7 +217,8 @@ Rules:
 - Reading the result before resolution is an error.
 - Dependency cycles are errors.
 - A binding inside a loop is accepted only if the compiler proves it executes exactly once.
-- Placeholder types are constrained by their uses; complete inference rules remain open.
+- A concrete context such as a declared type, field or function parameter constrains the placeholder. Otherwise the compiler uses the type of its first binding. Other bindings must be compatible.
+- Branches that continue past a join must agree on which placeholders are bound. The compiler checks each explicit return, throw and panic before it leaves the scope.
 
 Branch-dependent initialization is supported:
 
@@ -621,7 +614,7 @@ In an `is` test or a `match` arm, a variant alias matches any of its alternative
 
 An exact alternative wins. A constrained ordinal can enter the general `ordinal` alternative before widening to `I64`. A pointer can drop write access when needed. Assignment between variants preserves the active tag and requires the destination to admit every source alternative. A mixed enum lookup has the same type as an explicit variant of its value types.
 
-The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer. Assign a valid alternative before using a variant declared without an initializer.
+The C11 backend stores the tag alongside a union. `I64` and ordinal tags can share integer storage. A variant containing a structure stores that structure inline. Pointer payloads retain the lifetime and access permissions of the selected pointer.
 
 A type pattern narrows the input to an arm's lambda. A group of labels with different types passes the original subject. Exhaustiveness checks every alternative, including the declared keys of a constrained ordinal.
 
