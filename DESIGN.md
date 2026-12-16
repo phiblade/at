@@ -893,7 +893,7 @@ Each dependency path identifies a directory containing its own manifest. Relativ
 
 The dependency key supplies the compiler alias unless `as` gives another name. In this example, `import * as glib from "g"` selects the dependency’s `root.at`. A path such as `"g/widgets"` selects a module in the dependency even when the dependency has no source-root `root.at`.
 
-Each alias must be an At identifier unique within the declaring package’s alias list. A sibling file may share a dependency’s name because a local import starts with `./`.
+The [manifest’s `aliases` map](manual.md#build-a-local-package) can name a local file or directory or a path within an existing dependency. Each alias must be an At identifier unique within the declaring package’s alias list. A sibling file may share a dependency’s name because a local import starts with `./`.
 
 An optional `pkg-config` sequence lists native module names, such as `pkg-config: [sdl3]`. The builder collects distinct names from the root and its transitive local packages in manifest discovery order, preserving the order within each list. For a nonempty list it queries `pkg-config --cflags` and `pkg-config --libs`, passing the complete list to each. Compiler flags precede the generated C source, and linker flags follow it in the order returned by pkg-config. Native dependencies between libraries can be described by `Requires` in their `.pc` files.
 
@@ -934,7 +934,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
 - **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.
 - Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
-- Consider a leading underscore (`_helper`) as a convention for file-scope functions intended only for use within their module. The name would communicate intent to readers. Ordinary import and visibility rules would still apply.
 - Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.

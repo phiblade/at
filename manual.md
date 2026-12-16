@@ -145,6 +145,16 @@ dependencies:
 
 If `../arithmetic/src/root.at` defines `answer := () => 42`, write `import * as arith from "arith"` and call `arith.answer()`. The optional `as` in the manifest sets the dependency alias. For a submodule, write `import add from "arith/ops"` and call `add(2, 3)`. Direct submodule imports also work in packages that omit `root.at`.
 
+Use `aliases` to give a file or directory a shorter import path. For example, append this block to the calculator manifest if `src/settings.at` belongs to the calculator and `ops.at` belongs to the arithmetic package.
+
+```yaml
+aliases:
+  operations: {from: arith, subpath: ops.at}
+  settings: ./src/settings.at
+```
+
+`import add from "operations"` now selects the same declaration as `import add from "arith/ops"`. The `subpath` starts at the named package’s source root. The local path for `import limit from "settings"` starts at the manifest directory. Neither alias adds another checkout.
+
 A top-level `as: game` in the manifest also makes the package's own source root available as `"game"`. From any file in that package, `import Position from "game/components"` selects the declaration in the components module. The compiler spelling is `--package ID DIR --as NAME`. Each package chooses its own dependency names and internal alias.
 
 With the At package manager on your path, `ap init hello` creates a runnable project. In that project, `ap add phiblade/flecs-at` adds the GitHub repository and makes its package available through `import * as flecs from "flecs"`. The dependency can also be written directly in `ap.yml`.
@@ -154,7 +164,7 @@ dependencies:
   flecs: phiblade/flecs-at
 ```
 
-Commit `ap.yml` and `ap.lock`. Run `ap install` on a fresh checkout to restore each pinned commit into `.ap-packages/`, then run `ap build`. Use `ap build --verbose` to print the compiler command. Set `AT` to choose a particular compiler executable. The builder reads the installed files offline. Older packages with an `at.yml` can be built by `ap`. Rename it to `ap.yml` to edit dependencies with `ap add`. The legacy `at-build` command forwards to `ap build`. Native SDKs still come from your system through pkg-config.
+Commit `ap.yml` and `ap.lock`. Run `ap install` on a fresh checkout to restore each pinned commit into `.ap-packages/`, then run `ap build`. Use `ap build --verbose` to print the compiler command. Set `AT` to choose a particular compiler executable. The builder reads the installed files offline. Older packages with an `at.yml` can be built by `ap`. Rename it to `ap.yml` to edit dependencies with `ap add`. Native SDKs still come from your system through pkg-config.
 
 A binding package can list the native libraries it needs under `pkg-config`. An SDL binding could use the following manifest.
 

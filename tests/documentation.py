@@ -53,11 +53,12 @@ with TemporaryDirectory() as tmp:
     example(snippet(glance, "identity :="), 42)
     example(snippet(manual, "struct MissingFile: code:"), 42)
 
-    write = snippet(readme.split("## compiler\n")[1], 'import * as stdio from "stdio"')
+    failures = readme.split("### Make a C failure visible to every caller\n")[1].split("\n### ")[0]
+    write = snippet(failures, 'import * as stdio from "stdio"')
     assert example(write, 0).stdout == "A"
     entry.write_text(write.replace('writeByte(b"A")?', 'writeByte(b"A")'))
     error = run(atc, "main.at", status=1).stderr
-    assert snippet(readme, "main.at:10:1: error:").strip() in error, error
+    assert snippet(failures, "main.at:").strip() in error, error
 
     # Build the client from the interface alone, as described in the manual.
     program = snippet(manual, "distanceSquared :=")
