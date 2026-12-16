@@ -246,6 +246,7 @@ with TemporaryDirectory() as temp:
         ("struct P: x: ~I64\nP{1}.x = 2", "assignment requires writable storage"),
         ("s: ~Size := {1, 2}; s.width += 2", "assignment requires writable storage"),
         ("struct P: x: ~I64\np := P{1}; p.x -= 2", "assignment requires writable storage"),
+        ("s: ~Size := {1, 2}; s = Size{3, 4}; 0", "assignment requires a scalar target"),
         ("s: ~Size := {1, 2}; s += 2; 0", "assignment requires a scalar target"),
         ("n: ~I64 := 1; n *= Size{1, 2}", "expected type 'I64', got 'Size'"),
     ]:

@@ -353,7 +353,7 @@ with TemporaryDirectory() as temp:
     build(error="cannot store the address of a local or parameter in a module binding")
     (pkg / "left.at").write_text("struct View: data: I64@\nslot: ~View := {0}\n"
                                  "escape := (n: I64): Void => slot = View{&n}\nvalue := 42\n")
-    build(error="cannot store the address of a local or parameter in a module binding")
+    build(error="assignment requires a scalar target")
     (pkg / "left.at").write_text("struct View: data: I64@\nvalue := if true:\n"
                                  "  local := 42\n  View{&local}\nelse:\n  View{0}\n")
     entry.write_text("import startup.left as state\nstate.value.data@\n")
