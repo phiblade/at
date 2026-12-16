@@ -66,8 +66,9 @@ static char *with_suffix(const char *path, const char *suffix)
     return result;
 }
 
-static bool run_cc(const char *source, const char *output, NativeInputs native, BuildProfile profile, bool libm)
+static bool run_cc(const char *source, const char *output, NativeInputs native, BuildOptions options, bool libm)
 {
+    BuildProfile profile = options.profile;
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
     char *base[] = {(char *)cc, "-std=c11"};
@@ -75,7 +76,7 @@ static bool run_cc(const char *source, const char *output, NativeInputs native, 
                              profile == PROFILE_RELEASE ? "-g0" : "-g"};
     size_t n = sizeof base / sizeof base[0];
     size_t flag_count = sizeof profile_flags / sizeof profile_flags[0];
-    char **args = calloc(n + flag_count + native.cflags.count + 3 + native.objects.count + native.libs.count + libm + 1,
+    char **args = calloc(n + flag_count + native.cflags.count + 4 + native.objects.count + native.libs.count + libm + 1,
                          sizeof *args);
     if (!args) {
         perror("at: allocating C compiler arguments");
@@ -94,7 +95,8 @@ static bool run_cc(const char *source, const char *output, NativeInputs native, 
     }
     args[n++] = "-o";
     args[n++] = (char *)output;
-    args[n++] = (char *)source;
+    if (options.compile_only) args[n++] = "-c";
+    if (source) args[n++] = (char *)source;
     size_t first_object = n;
     for (size_t i = 0; i < native.objects.count; ++i) {
         const char *path = native.objects.items[i];
@@ -117,7 +119,7 @@ static bool output_allowed(const char *path, const Compilation *unit, Arguments 
         perror(path);
         return false;
     }
-    if (at_is_input(unit, &target)) {
+    if (unit && at_is_input(unit, &target)) {
         fprintf(stderr, "at: output would overwrite input: %s\n", path);
         return false;
     }
@@ -187,13 +189,24 @@ OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions 
 bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
                    const char *const *import_dirs, const AtPackage *package)
 {
-    Compilation *unit = at_compile(input, import_dirs, package, options.exception_slots, options.exclude_c_runtime);
-    if (!unit)
-        return false;
+    Compilation *unit = input ? at_compile(input, import_dirs, package, options.exception_slots,
+                                           options.exclude_c_runtime, options.compile_only) : NULL;
+    if (input && !unit) return false;
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
+    char *interface = NULL, *staged = NULL;
+    if (options.compile_only) {
+        const char *base = strrchr(input, '/');
+        if (strcmp(base ? base + 1 : input, "main.at")) {
+            size_t n = strlen(output);
+            interface = with_suffix(output, ".ati");
+            if (n > 2 && !strcmp(output + n - 2, ".o")) strcpy(interface + n - 2, ".ati");
+        }
+    }
     char *saved_c = options.emit_c ? with_suffix(output, ".c") : NULL;
-    if (!output_allowed(output, unit, native.objects) || (saved_c && !output_allowed(saved_c, unit, native.objects)))
+    if (!output_allowed(output, unit, native.objects) ||
+        (interface && !output_allowed(interface, unit, native.objects)) ||
+        (saved_c && !output_allowed(saved_c, unit, native.objects)))
         goto done;
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
@@ -211,6 +224,17 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
     c_file = with_suffix(dir, "/program.c");
     binary = with_suffix(dir, "/program");
 
+    if (!input) {
+        if (run_cc(NULL, binary, native, options, true)) success = publish(binary, output);
+        goto done;
+    }
+    if (interface) {
+        staged = with_suffix(dir, "/module.ati");
+        FILE *out = fopen(staged, "w");
+        if (!out) { perror(staged); goto done; }
+        bool ok = at_write_interface(unit, out);
+        if (fclose(out) != 0 || !ok) { fprintf(stderr, "at: could not write %s\n", interface); goto done; }
+    }
     FILE *generated = fopen(c_file, "w");
     if (!generated) {
         perror(c_file);
@@ -227,14 +251,16 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
     at_free(unit);
     unit = NULL;
     AT_PHASE(timer, "release compiler memory");
-    if (!translated || !run_cc(c_file, binary, native, options.profile, libm))
+    if (!translated || !run_cc(c_file, binary, native, options, libm && !options.compile_only))
         goto done;
     AT_PHASE(timer, "native compile and link");
+    if (staged && !publish(staged, interface)) goto done;
     if (saved_c && !publish(c_file, saved_c))
         goto done;
     success = publish(binary, output);
 done:
     if (binary) {
+        if (staged) unlink(staged);
         unlink(binary);
         unlink(c_file);
         rmdir(dir);
@@ -242,7 +268,14 @@ done:
     free(binary);
     free(c_file);
     free(dir);
+    free(staged);
+    free(interface);
     free(saved_c);
     at_free(unit);
     return success;
+}
+
+bool link_objects(const char *output, BuildOptions options, NativeInputs native)
+{
+    return build_program(NULL, output, options, native, NULL, NULL);
 }

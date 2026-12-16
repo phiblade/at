@@ -2069,6 +2069,7 @@ static FailureSpec *parse_throws(Parser *p)
 static void callable_signature(Parser *p, Function *f)
 {
     parse_parameters(p, f);
+    f->result_site = p->token.text;
     f->result = optional_result(p);
     f->errors = parse_throws(p);
 }
@@ -2146,11 +2147,20 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         p->parsing_types = outer_types;
         return f;
     }
-    expect(p, TOK_ARROW, "expected '=>' before function body");
+    f->arrow = expect(p, TOK_ARROW, "expected '=>' before function body").text;
+    if (p->file->interface_file && accept(p, TOK_SPREAD)) {
+        expect(p, '.', "expected '...' in interface declaration");
+        if (!f->result.name.text || f->generic)
+            fail(p, name, "interface declaration requires a concrete result type");
+        f->interface_decl = true;
+        p->parsing_types = outer_types;
+        return f;
+    }
     Function *outer_lambdas = p->lambdas;
     TypeNameLiteral *outer_names = p->type_names;
     save_callable_source(p, f, top_indent);
     parse_callable_body(p, &f->body, f->name, top_indent, 1, "expected an indented function body", &f->result, false);
+    f->body_end = p->token.text;
     p->parsing_types = outer_types;
     if (f->generic) {
         p->lambdas = outer_lambdas;
@@ -2409,6 +2419,8 @@ static const char *configured_directory(Parser *p, SourceFile *file, Token where
    generic reparsing follow the same rules as other cross-file references. */
 static Token configured_namespace(Parser *p, Token dollar)
 {
+    if (p->file->separate)
+        fail(p, dollar, "use an explicit import from a quoted package path with -c");
     Token alias = expect(p, TOK_NAME, "expected a module alias after '$'");
     if (p->token.kind != '.')
         fail(p, alias, "expected '$alias.member'; use valueof(Member) for enum values");
@@ -2492,7 +2504,8 @@ static Token configured_namespace(Parser *p, Token dollar)
 /* Explicit-import files keep legacy lookup during the migration. */
 static Token local_namespace(Parser *p, Token first)
 {
-    if (first.kind != TOK_NAME || p->token.kind != '.' || p->file->has_explicit_imports)
+    if (first.kind != TOK_NAME || p->token.kind != '.' || p->file->has_explicit_imports ||
+        p->file->separate)
         return (Token){0};
     Token parts[MAX_DEPTH];
     parts[0] = first;
@@ -2541,6 +2554,30 @@ static void bind_import(Parser *p, const Import *module, Token name, Token selec
     import->pending = module->pending;
     import->selection = selection;
     append_import(p->file, import);
+}
+
+/* Compile-only prefers the generated interface. A first build (including
+   a declaration cycle) can still obtain the signature from the source. */
+static bool unit_exists(Parser *p, Token where, char **path)
+{
+    if (p->unit->program.separate) {
+        /* A cycle back to the file being compiled must see its new
+           declarations even when a previous build left an interface. */
+        struct stat info;
+        if (stat(*path, &info) == 0 && find_input(&p->unit->program, &info)) return true;
+        size_t n = strlen(*path);
+        char *sidecar = malloc(n + 2);
+        if (!sidecar) fail(p, where, "out of memory");
+        memcpy(sidecar, *path, n);
+        strcpy(sidecar + n, "i");
+        if (module_source_exists(p, where, sidecar)) {
+            free(*path);
+            *path = sidecar;
+            return true;
+        }
+        free(sidecar);
+    }
+    return module_source_exists(p, where, *path);
 }
 
 /* A relative spelling starts at the importer. A bare first component
@@ -2600,12 +2637,12 @@ static SourceFile *load_path_import(Parser *p, Token literal)
         char *leaf = exact ? strdup(exact) : malloc(size);
         if (!leaf) fail(p, literal, "out of memory");
         if (!exact) snprintf(leaf, size, "%s/%.*s%s", base, (int)path.length, path.text, suffix);
-        bool found = module_source_exists(p, literal, leaf);
+        bool found = unit_exists(p, literal, &leaf);
         if (!exact && path.length && !explicit_at) {
             char *dir = malloc(size);
             if (!dir) { free(leaf); fail(p, literal, "out of memory"); }
             snprintf(dir, size, "%s/%.*s/root.at", base, (int)path.length, path.text);
-            if (module_source_exists(p, literal, dir)) {
+            if (unit_exists(p, literal, &dir)) {
                 if (found) {
                     free(dir); free(leaf);
                     fail(p, literal, "ambiguous import: both a file and a directory root match");
@@ -2628,9 +2665,12 @@ static SourceFile *load_path_import(Parser *p, Token literal)
         }
         SourceFile *file = load_source(&p->unit->program, leaf, NULL, target, root);
         if (!file) fail(p, literal, "could not read imported file");
+        if (file->interface_file && file->raises && !p->unit->program.exception_slots)
+            fail(p, literal, "import requires exception storage (--exception-slots is zero)");
         const char *name = strrchr(file->path, '/');
-        if (file == p->unit->program.files || file == p->file ||
-            !strcmp(name ? name + 1 : file->path, "main.at"))
+        name = name ? name + 1 : file->path;
+        if ((file == p->unit->program.files && !p->unit->program.library) || file == p->file ||
+            !strcmp(name, "main.at") || !strcmp(name, "main.ati"))
             fail(p, literal, "cannot import the entry file or the importing file itself");
         return file;
     } while (extra && *extra);
@@ -2713,6 +2753,8 @@ static void import_files(Parser *p, ptrdiff_t top_indent)
     bool modern = starts_path_import(p->lexer);
     take(p);
     if (modern) { path_import(p, top_indent); return; }
+    if (p->file->separate)
+        fail(p, p->token, "use an explicit import from a quoted path with -c");
     bool from_alias = accept(p, '@');
     size_t dots = 0;
     while (!from_alias && (p->token.kind == '.' || p->token.kind == TOK_SPREAD))
@@ -2886,7 +2928,7 @@ static void parse_file(Parser *p)
         } else {
             if (p->token.kind == TOK_IMPORT)
                 import_files(p, top_indent);
-            else if (p->file == p->unit->program.files)
+            else if (p->file == p->unit->program.files && !p->unit->program.library)
                 parse_statement(p, &p->unit->program.entry, 1);
             else if (starts_binding(p)) {
                 if (file_name_taken(p->file, p->token) || builtin_type(p->token))
@@ -4855,6 +4897,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             if (!p->unit->program.exception_slots)
                 fail(p, expr->token, "raising a failure requires exception storage (--exception-slots is zero)");
             p->unit->program.raises = true;
+            p->file->raises = true;
         }
         break;
     case ASSOCIATED:
@@ -6238,7 +6281,7 @@ static Function *native_receiver(Expr *call)
     Function *f = call->call.target;
     if (!f && call->call.callee->type_known)
         f = known_receiver(call->call.callee);
-    return f && is_external(f) ? f : NULL;
+    return f && is_external(f) && !f->interface_decl ? f : NULL;
 }
 
 static void check_spread(Parser *p, Expr *call)
@@ -6901,7 +6944,10 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
             if (!f) f = callee->function;
             call.capture_values = callee->capture_values;
         }
+        if (f->interface_decl)
+            fail(p, e->token, "a module initializer needs a function body unavailable in the imported interface");
         if (is_external(f) || e->call.handlers) runtime_initializer(p);
+        f->used_in_initializer = true;
         Member *parameter = f->parameters;
         for (Expr *arg = e->call.arguments; arg; arg = arg->next_argument) {
             Expr *value = static_as(p, arg, parameter->type.resolved, frame, depth);
@@ -7349,6 +7395,11 @@ static void size_native_callbacks(Parser *p)
 {
     Program *program = &p->unit->program;
     if (!program->native_callbacks) return;
+    /* A library entry can be called any number of times by other units.
+       Never size its persistent C trampolines from only the local calls. */
+    if (program->library)
+        for (Function *f = program->files->functions; f; f = f->next)
+            if (f->name.kind == TOK_NAME && !f->instance_id) f->native_entry = true;
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             if (e->kind != CALL || e->unevaluated) continue;
@@ -7455,7 +7506,7 @@ static bool check_files(Parser *p) {
            At exception pointers, including through nested callback types. */
         if (!has_header(file)) {
             for (Function *f = file->functions; f; f = f->next) {
-                if (!is_external(f)) continue;
+                if (!is_external(f) || f->interface_decl) continue;
                 check_c_callbacks(p, f->result.resolved, f->result.name);
                 for (Member *m = f->parameters; m; m = m->next)
                     check_c_callbacks(p, m->type.resolved, m->type.name);
@@ -7465,7 +7516,7 @@ static bool check_files(Parser *p) {
             if (!is_external(f) && !f->generic && !f->instance_id)
                 bind_function_body(p, f);
         p->init = false;
-        if (file == program->files)
+        if (file == program->files && !program->library)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
     }
     finish_inputs(p, NULL);
@@ -7490,7 +7541,7 @@ static bool check_files(Parser *p) {
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Import *i = file->imports; i; i = i->next)
-            if (!i->used && !file->package_root)
+            if (!i->used && !file->package_root && !file->interface_file)
                 source_warning(file->path, i->name, "unused import");
         for (Expr *e = file->checks; e; e = e->next_check) {
             infer_type(p, e);
@@ -7706,12 +7757,13 @@ static bool check_files(Parser *p) {
     for (Type *t = program->arrays; t; t = t->next)
         if (!unsized_array(t))
             tail = resolve_layout(p, t, t->name, tail);
+    if (program->separate) stabilize_layouts(program);
     AT_PHASE(timer, "finalize layouts and initialization");
     return true;
 }
 
 Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package,
-                        size_t exception_slots, bool exclude_c_runtime) {
+                        size_t exception_slots, bool exclude_c_runtime, bool separate) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
@@ -7719,6 +7771,9 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
     }
     AT_TIMER(timer);
     unit->program.exception_slots = exception_slots;
+    unit->program.separate = separate;
+    const char *base = strrchr(entry_path, '/');
+    unit->program.library = separate && strcmp(base ? base + 1 : entry_path, "main.at") != 0;
     char *path = strdup(entry_path);
     size_t dir = directory_length(entry_path);
     unit->entry_dir = dir ? strndup(entry_path, dir) : strdup(".");
@@ -7741,6 +7796,11 @@ bool at_is_input(const Compilation *unit, const struct stat *info) {
 
 bool at_needs_libm(const Compilation *unit) {
     return unit->program.c_headers[C_MATH];
+}
+
+bool at_write_interface(Compilation *unit, FILE *output)
+{
+    return write_interface(output, unit->program.files);
 }
 
 bool at_write_c(Compilation *unit, FILE *output) {

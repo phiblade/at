@@ -21,11 +21,12 @@ typedef enum { PROFILE_DEFAULT, PROFILE_DEBUG, PROFILE_RELEASE } BuildProfile;
 typedef struct {
     BuildProfile profile;
     size_t exception_slots;
-    bool emit_c, exclude_c_runtime;
+    bool emit_c, exclude_c_runtime, compile_only;
 } BuildOptions;
 
 typedef enum { OPTION_UNKNOWN, OPTION_PARSED, OPTION_INVALID } OptionResult;
 OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions *options);
+bool link_objects(const char *output, BuildOptions options, NativeInputs native);
 bool build_program(const char *input, const char *output, BuildOptions options, NativeInputs native,
                    const char *const *import_dirs, const AtPackage *package);
 

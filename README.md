@@ -68,7 +68,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 | Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Use distinct names for distinct operations. A `Structure` parameter can accept multiple concrete structure types. |
 | Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |
 | Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Modules share declarations. `Type` and `Structure` specialize functions, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
-| Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. The compiler follows imports and emits one C11 translation unit for the At sources. It can link that with separately compiled C objects. |
+| Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. By default the compiler emits one C11 translation unit. Use `atc -c` to compile individual files and link the resulting objects with At or C code. |
 | Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, variadic functions, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
 
 </details>
@@ -212,7 +212,7 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 > ./build/atc --release examples/point-demo/src/main.at -o build/route-opt
 > ```
 >
-> At emits one C11 translation unit. The driver defaults to a debug build (`-O0`). In the optimized build above, GCC folds the point demo’s `shift` helper into its caller. You can give a small operation a name and let the C optimizer eliminate the call when it pays off.
+> By default At emits one C11 translation unit. The driver defaults to a debug build (`-O0`). In the optimized build above, GCC folds the point demo’s `shift` helper into its caller. You can give a small operation a name and let the C optimizer eliminate the call when it pays off.
 
 ## more at
 
@@ -683,6 +683,18 @@ Both `atc` and `ap build` default to a debug build (`-O0 -g`) so you can step th
 ```
 
 `--emit-c` works with either profile. Open `build/lines.c` to inspect the code or compile it with `cc -std=c11 -Os build/lines.c -o build/lines-small` to optimize for size. Its `#line` directives carry the original At filenames and line numbers into C compiler diagnostics. Set `CC=clang` to select Clang for the At driver, or pass `--link-object path/to/library.a` to link an existing native library. If an At build fails, the last successful executable stays in place.
+
+### Compile one file at a time
+
+For a program where `main.at` imports `"./geometry"`, compile each file once and link the objects.
+
+```sh
+atc -c geometry.at
+atc -c main.at
+atc geometry.o main.o -o draw
+```
+
+The first command writes `geometry.o` and a generated interface, `geometry.ati`. If you change a function body and the interface stays the same, rebuild just `geometry.o` and relink. The [manual](manual.md#compile-and-link-separately) covers interface lookup and when to rebuild callers.
 
 ## Explore At
 

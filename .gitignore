@@ -3,3 +3,5 @@ bin/
 .cache/
 .at-*/
 .ap-packages/
+*.o
+*.ati

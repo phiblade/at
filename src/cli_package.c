@@ -49,6 +49,7 @@ bool resolve_packages(PackageArgs *args, bool exclude_c_runtime)
 {
     for (size_t i = 0; i < args->count; ++i) {
         NamedPackage *p = &args->packages[i];
+        p->package.id = p->id;
         if (find_package(args, p->id) != &p->package) {
             fprintf(stderr, "at: duplicate package ID '%s'\n", p->id);
             return false;
