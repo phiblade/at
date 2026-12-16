@@ -1,3 +1,6 @@
+import * as distance from "./distance"
+import * as point from "./point"
+
 alias distanceSquared = distance.distanceSquared
 alias measure = distance.measure
 alias Metric = distance.Metric
