@@ -484,6 +484,7 @@ typedef struct Import {
     NamePart *pending; /* Module path through public namespace aliases. */
     Token selection; /* Optional public name after the colon. */
     struct Import *parent; /* While resolving a chain of re-exports. */
+    bool path_import;
     bool used;
     struct Import *next;
 } Import;
@@ -507,7 +508,7 @@ struct SourceFile {
     size_t id;
     CHeader c_header;
     Token native_header;
-    bool package_root, has_value_aliases, has_explicit_imports;
+    bool package_root, has_value_aliases, has_explicit_imports, path_imports;
     Function *functions; /* Named declarations first, then this file's lambda expressions. */
     Function **function_tail; /* Append instantiated bodies after source declarations. */
     Structure *structures;

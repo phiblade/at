@@ -33,7 +33,7 @@ Create a directory with a `main.at` entry point, compile it, and run it.
 
 ```sh
 mkdir hello && cd hello
-printf 'import @stdio\nstdio.puts("Hello from At!")\n0\n' > main.at
+printf 'import * as stdio from "stdio"\nstdio.puts("Hello from At!")\n0\n' > main.at
 atc
 ./main
 ```
@@ -142,17 +142,13 @@ For a project with dependencies, `ap init hello` scaffolds an `ap.yml` and `src/
 
 ### A predictable place for imports
 
-> **Open `main.at` to find the entry point and `root.at` to see what a directory exports.** The point demo’s geometry module gathers names from its files in one place. A caller can use the module name, give it a short alias, or import a single function directly.
+> **Read the dependencies at the top of each file.** A quoted path starting with `./` or `../` is relative to that file. A bare name selects a configured dependency or a bundled module. Bring in just the types you use and keep function calls qualified.
 >
 > ```julia
-> # geometry/root.at
-> import .point: Point
-> import .distance: measure
+> import * as math from "math"
+> import * as geo, Point from "./geometry"
 >
-> # main.at
-> import geometry as geo
-> import geometry: measure
-> origin: geo.Point := {}
+> origin: Point := {}
 > ```
 
 ### Enums with ordinal keys and associated values
@@ -225,22 +221,15 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details open>
 <summary>Points, modules, and functions</summary>
 
-> **Imports.** `geo` names the geometry module. `import geometry: measure` also brings the function into scope as `measure(...)`. Each module gets its own import. [main.at](examples/point-demo/src/main.at#L1-L7)
+> **Imports.** A namespace can share a line with selected names. Here the caller can use both `point.translate` and `Point`. An unaliased `*` brings every declaration from a file into scope.
 >
 > ```julia
-> import @math
-> import @text
+> import * as math from "math"
+> import * as text from "text"
 >
-> import geometry as geo
-> import geometry: measure
-> import trace
-> ```
-
-> **Module exports.** A directory’s `root.at` lists the names it exposes. These two lines let callers find points and distance functions together under `geometry`. [geometry/root.at](examples/point-demo/src/geometry/root.at#L1-L2)
->
-> ```julia
-> import .distance: distanceSquared, measure, Metric, milesPerBlock, squaredLength
-> import .point: Offset, Point, translate
+> import measure from "./geometry/distance"
+> import * as point, Point from "./geometry/point"
+> import * as trace from "./trace"
 > ```
 
 > **Structures.** `Point` has two signed 64-bit coordinates. The `~` on each field permits writes when the point itself is writable. `Offset` shows the same field syntax on one line. [geometry/point.at](examples/point-demo/src/geometry/point.at#L2-L6)
@@ -653,7 +642,7 @@ The array check applies when the compiler can work out the index. Runtime indice
 `stdio.putchar` reports failure with C’s `EOF` sentinel. Check it once in an At wrapper and every caller gets a checked exception carrying the byte that failed. The Rust-style `?` shows exactly where that failure can escape.
 
 ```julia
-import @stdio
+import * as stdio from "stdio"
 
 struct WriteFailed: byte: U8
 

@@ -13,6 +13,26 @@ bool same_name(Token a, Token b)
     return a.length == b.length && memcmp(a.text, b.text, a.length) == 0;
 }
 
+/* "from" is contextual. Keep dotted imports recognizable during migration. */
+bool starts_path_import(Lexer scan)
+{
+    Token first = next_token(&scan);
+    if (first.kind == '*' || first.kind == TOK_NEWLINE) return true;
+    while (first.kind == TOK_NAME) {
+        Token t = next_token(&scan);
+        if (t.kind == TOK_AS) {
+            if (next_token(&scan).kind != TOK_NAME) return false;
+            t = next_token(&scan);
+        }
+        if (token_is(t, "from")) return true;
+        if (t.kind != ',') break;
+        first = next_token(&scan);
+        if (first.kind == '*') return true;
+        while (first.kind == TOK_NEWLINE) first = next_token(&scan);
+    }
+    return false;
+}
+
 static bool letter(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';

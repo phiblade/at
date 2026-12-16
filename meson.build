@@ -22,6 +22,7 @@ profiles = files('tests/profiles.py')
 test('standalone build profiles', python, args: [profiles, atc, 'main'])
 test('standalone compilation', python,
      args: [files('tests/standalone.py'), atc])
+test('path imports', python, args: [files('tests/path_imports.py'), atc, pat])
 test('direct file imports', python, args: [files('tests/imports.py'), atc])
 test('structures by value', python, args: [files('tests/structs.py'), atc])
 test('conditions and comparisons', python, args: [files('tests/conditions.py'), atc])

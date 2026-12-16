@@ -42,9 +42,11 @@ pat --vertical-params 8 --vertical-exceptions 16 src
 
 Parameters, declared exceptions, selected imports, and union type aliases use the same three layouts. A declaration that fits in 100 columns stays on one line. Wrapped lists of up to 16 items use one item per line. Longer lists pack whole items into rows up to column 100. Continuation rows indent one level (four spaces) beyond the declaration.
 
-A wrapped import puts the first selected name on the line after the colon. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration. A wrapped exception list ends before a standalone `=>` aligned with the declaration; the body starts one level in.
+A wrapped path import puts the names one indent below `import` and aligns `from` with `import`. A wrapped union keeps the first alternative beside `=`, preserves declaration order, and puts `|` at the end of each continued row. When a callable signature needs to wrap, Pat breaks the longer list first if either list would suffice. The closing parameter parenthesis aligns with the declaration. A wrapped exception list ends before a standalone `=>` aligned with the declaration; the body starts one level in.
 
-Pat groups imports by origin: compiler aliases first, project-root paths second, and relative paths last. It separates the groups with a blank line and alphabetizes the module paths within each group, ignoring case and the origin prefix. It sorts selected names by their original spelling and keeps aliases with their names. For example, `import @flecs: World as W, Entity` becomes `import @flecs: Entity, World as W`. Imports of the same path retain their relative order.
+Pat groups quoted paths by origin. Bundled modules come first, followed by packages, parent paths and local paths. Pat sorts paths and selected names within each group, keeping `* as name` first.
+
+Pat groups legacy imports by origin: compiler aliases first, project-root paths second, and relative paths last. It separates the groups with a blank line and alphabetizes the module paths within each group, ignoring case and the origin prefix. It sorts selected names by their original spelling and keeps aliases with their names. For example, `import @flecs: World as W, Entity` becomes `import @flecs: Entity, World as W`. Imports of the same path retain their relative order.
 
 A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments and blank lines inside a selection or union alias preserve its grouping.
 
@@ -802,11 +804,34 @@ values[0] + values[1]  # 42
 Move the `distanceSquared` function above into `geometry.at` beside `main.at`. Use the following entry file to call it.
 
 ```text
-import geometry
+import * as geometry from "./geometry"
 geometry.distanceSquared(3, 4)
 ```
 
-The same build command produces an executable that exits with `25`. The first character of the import path selects its origin.
+The same build command produces an executable that exits with `25`. Choose the names to bring into this file.
+
+| Selection | Effect |
+| --- | --- |
+| `import * from "./geometry"` | All declarations, unqualified. |
+| `import * as geo from "./geometry"` | A namespace for calls like `geo.distanceSquared(3, 4)`. |
+| `import Point, distanceSquared as square from "./geometry"` | Only `Point` and `square`. |
+| `import * as geo, Point from "./geometry"` | Both the namespace and a direct name. |
+
+A wildcard goes first. Only an aliased wildcard may share a list with named selections. Conflicting names are errors. Imports stay local to the importing file, including in `root.at`. A leading underscore is a privacy convention. Use an explicit alias declaration to publish another name.
+
+```at
+import
+    * as geo,
+    Point,
+    distanceSquared as square
+from "../geometry"
+```
+
+Paths beginning with `./` and `../` start at the importing file. A package confines them to its source root. For a bare path such as `"stats/raw"`, the first part names a configured dependency, a bundled module or a standalone `-I` lookup. A package directory exposes `root.at`. A file and directory root matching the same extensionless path are ambiguous. Write the explicit `.at` suffix to select the file.
+
+### Legacy imports
+
+The older whole-program syntax remains available during migration.
 
 | Import | Where At starts |
 | --- | --- |

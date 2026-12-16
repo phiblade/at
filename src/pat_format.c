@@ -449,6 +449,21 @@ static bool declaration_list(const Layout *l, size_t base)
 {
     const Part *p = l->parts;
     if (p[0].token.kind == TOK_IMPORT) {
+        if (l->count >= 4 && p[l->count - 1].token.kind == TOK_TEXT &&
+            token_is(p[l->count - 2].token, "from")) {
+            size_t from = l->count - 2;
+            size_t end = from - (p[from - 1].token.kind == ',');
+            if (span(l, 0, l->count, NULL, base) <= WIDTH) {
+                span(l, 0, end, l->out, base);
+                fputc(' ', l->out);
+            } else {
+                span(l, 0, 1, l->out, base);
+                list_rows(l, 1, 1, end, end, base, ',', l->options->vertical_imports);
+                newline(l, 0);
+            }
+            span(l, from, l->count, l->out, base);
+            return true;
+        }
         size_t colon = 1;
         while (colon < l->count && p[colon].token.kind != ':') ++colon;
         if (colon + 1 >= l->count) return false;
@@ -521,6 +536,25 @@ static bool next_import_line(Lexer *scan, size_t indent, bool *grouped)
 }
 
 enum { ALIAS_IMPORT, ROOT_IMPORT, RELATIVE_IMPORT };
+
+static int path_group(Token path)
+{
+    if (path.length >= 5 && !memcmp(path.text + 1, "../", 3)) return 2;
+    if (path.length >= 4 && !memcmp(path.text + 1, "./", 2)) return 3;
+    static const char *const bundled[] = {"stdio", "stdlib", "string", "errno", "ctype", "math", "text"};
+    ++path.text;
+    path.length -= 2;
+    for (size_t i = 0; i < sizeof bundled / sizeof *bundled; ++i) {
+        if (token_is(path, bundled[i])) return 0;
+        Token short_name = path;
+        if (path.length > 1 && *path.text == 'c') {
+            ++short_name.text;
+            --short_name.length;
+            if (token_is(short_name, bundled[i])) return 0;
+        }
+    }
+    return 1;
+}
 
 static int import_group(int first)
 {
@@ -602,12 +636,19 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
                     Lexer look = lexer;
                     if (next_token(&look).kind == TOK_ARROW) continue;
                 }
-                if (l.parts[0].token.kind == TOK_IMPORT && (prev.kind == ':' || prev.kind == ',') &&
-                    next_import_line(&lexer, l.indent, &keep)) continue;
+                if (l.parts[0].token.kind == TOK_IMPORT) {
+                    Lexer look = lexer;
+                    Token next = next_token(&look);
+                    if (prev.kind == TOK_IMPORT || (token_is(next, "from") && next_token(&look).kind == TOK_TEXT))
+                        continue;
+                    if ((prev.kind == ':' || prev.kind == ',') &&
+                        next_import_line(&lexer, l.indent, &keep)) continue;
+                }
             }
             if (parent == SIZE_MAX) {
                 int group = l.count >= 2 && l.parts[0].token.kind == TOK_IMPORT
-                    ? import_group(l.parts[1].token.kind) : -1;
+                    ? (l.parts[l.count - 1].token.kind == TOK_TEXT ?
+                       path_group(l.parts[l.count - 1].token) : import_group(l.parts[1].token.kind)) : -1;
                 if (!l.count && !keep && last_group >= 0 && t.kind == TOK_NEWLINE) {
                     Lexer look = lexer;
                     Token next = next_import_candidate(&look);
@@ -808,6 +849,50 @@ static bool order_imports(Lexer *lexer, Token keyword, size_t indent, bool pinne
     Lexer scan = *lexer;
     bool ok = true;
     for (;;) {
+        if (starts_path_import(scan)) {
+            names.count = 0;
+            Token part = next_token(&scan);
+            bool grouped = false;
+            while (part.kind == TOK_NEWLINE) part = next_token(&scan);
+            while (part.kind == TOK_NAME || part.kind == '*') {
+                const char *end = scan.cursor;
+                Token next = next_token(&scan);
+                if (token_is(part, "from") && next.kind == TOK_TEXT) {
+                    part = next;
+                    break;
+                }
+                if (next.kind == TOK_AS) {
+                    if (next_token(&scan).kind != TOK_NAME) goto finish;
+                    end = scan.cursor;
+                    next = next_token(&scan);
+                }
+                if (part.kind != '*' && !append_item(&names, (SortItem){
+                    part.text, end, part.text, part.text + part.length, 0})) {
+                    ok = false;
+                    goto finish;
+                }
+                if (next.kind == ',') next = next_token(&scan);
+                if (next.kind == TOK_NEWLINE) {
+                    next = next_token(&scan);
+                    if (next.kind == TOK_NEWLINE) grouped = true;
+                    while (next.kind == TOK_NEWLINE) next = next_token(&scan);
+                }
+                part = next;
+            }
+            if (part.kind != TOK_TEXT) break;
+            Token end = next_token(&scan);
+            if (end.kind != TOK_NEWLINE && end.kind != TOK_END) break;
+            SortItem module = {keyword.line_start, end.text, part.text + 1,
+                               part.text + part.length - 1, path_group(part)};
+            if (!grouped && !memchr(module.start, '#', module.end - module.start))
+                ok = sort_items(&names, source, formatted);
+            if (!ok || !append_item(&modules, module)) { ok = false; break; }
+            *lexer = scan;
+            if (pinned || end.kind == TOK_END) break;
+            keyword = next_import_candidate(&scan);
+            if (keyword.kind != TOK_IMPORT || (size_t)(keyword.text - keyword.line_start) != indent) break;
+            continue;
+        }
         Token first = next_token(&scan);
         int group = import_group(first.kind);
         Token name = first;
