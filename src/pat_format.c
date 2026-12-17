@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "pat.h"
 #include "lexer.h"
 
@@ -699,6 +700,7 @@ static bool format_layout(const char *path, const char *source, FILE *out, const
         if (parent == SIZE_MAX && t.kind == TOK_THROWS) throws_list = true;
         if (t.kind == TOK_ARROW) throws_list = false;
         if (t.kind == ';' || (parent != SIZE_MAX && t.kind == TOK_ARROW)) keep = true;
+        if (short_handler(t)) keep = true;
         if (l.count && t.kind == ':' && (l.parts[l.count - 1].token.kind == '?' ||
                                          l.parts[l.count - 1].token.kind == '!')) keep = true;
         if (!l.count) l.indent = (size_t)(t.text - l.start);
@@ -948,6 +950,89 @@ finish:
     return ok;
 }
 
+/* An inline label is always a single arm. An indented wildcard may have a
+   cleanup sibling, so look past its body before moving it beside the call. */
+static bool handler_label(Lexer *scan, Token suffix, Token *label)
+{
+    Token t = next_token(scan);
+    if (t.kind == ':') {
+        t = next_token(scan);
+        if (t.kind == TOK_NEWLINE) t = next_token(scan);
+    } else if (!short_handler(suffix)) return false;
+    if ((t.kind != '*' && !token_is(t, "_")) || next_token(scan).kind != ':') return false;
+    *label = t;
+    if (t.line == suffix.line) return true;
+    if (memchr(suffix.text, '#', t.text - suffix.text)) return false;
+    ptrdiff_t indent = t.text - t.line_start;
+    Lexer look = *scan;
+    for (;;) {
+        while (t.kind != TOK_NEWLINE && t.kind != TOK_END) t = next_token(&look);
+        if (t.kind == TOK_END) return true;
+        do { t = next_token(&look); } while (t.kind == TOK_NEWLINE);
+        if (t.kind == TOK_END || t.text - t.line_start < indent) return true;
+        if (t.text - t.line_start == indent) return false;
+    }
+}
+
+/* Compact handlers before layout, including in lines that otherwise keep
+   their original spacing. Track the indentation removed by enclosing arms. */
+static bool compact_handlers(const char *source, char **result)
+{
+    Lexer scan = {source, source, 1};
+    Token prev = {0};
+    const char *from = source;
+    size_t length, depth = 0;
+    size_t count = 0, drop = 0;
+    enum { MAX_NESTING = 256 };
+    struct { size_t indent, delta; } arms[MAX_NESTING];
+    bool subject[MAX_NESTING] = {false};
+    FILE *out = NULL;
+    for (;;) {
+        Token t = next_token(&scan);
+        if (t.kind == TOK_END) break;
+        if (count && prev.kind == TOK_NEWLINE) {
+            size_t indent = strspn(t.line_start, " \t");
+            if (t.kind != TOK_NEWLINE)
+                while (count && indent <= arms[count - 1].indent) drop -= arms[--count].delta;
+            if (drop && indent >= drop) {
+                raw(out, from, t.line_start - from);
+                from = t.line_start + drop;
+            }
+        }
+        /* In 'match read()?:' the colon introduces match arms. The call
+           arguments can themselves contain nested match expressions. */
+        if (opening(t.kind)) ++depth;
+        if (closing(t.kind) && depth) --depth;
+        Token close = prev;
+        prev = t;
+        if (depth >= MAX_NESTING) continue;
+        if (t.kind == TOK_MATCH) subject[depth] = true;
+        if (t.kind == ':' || (t.kind == TOK_NEWLINE && !depth)) subject[depth] = false;
+        if (close.kind != ')' || (t.kind != '?' && t.kind != '!') || subject[depth])
+            continue;
+        Lexer look = scan;
+        Token label;
+        if (!handler_label(&look, t, &label)) continue;
+        if (label.line != t.line) {
+            size_t base = strspn(t.line_start, " \t");
+            size_t indent = label.text - label.line_start;
+            if (indent <= base || count == MAX_NESTING) continue;
+            arms[count].indent = indent;
+            arms[count++].delta = indent - base;
+            drop += indent - base;
+        }
+        if (!out && !(out = open_memstream(result, &length))) return false;
+        raw(out, from, close.text + close.length - from);
+        fprintf(out, " %c%c:", t.kind, *label.text);
+        scan = look;
+        from = scan.cursor + strspn(scan.cursor, " \t");
+        if (*from && *from != '\r' && *from != '\n') fputc(' ', out);
+    }
+    if (!out) return true;
+    fputs(from, out);
+    return fclose(out) == 0;
+}
+
 bool pat_format(const char *path, const char *source, FILE *out, const PatOptions *options)
 {
     char *ordered = NULL;
@@ -972,7 +1057,11 @@ bool pat_format(const char *path, const char *source, FILE *out, const PatOption
             comment_above = false;
         }
     }
-    bool ok = format_layout(path, ordered ? ordered : source, out, options);
+    const char *input = ordered ? ordered : source;
+    char *compact = NULL;
+    bool ok = (!strpbrk(input, "?!") || compact_handlers(input, &compact)) &&
+              format_layout(path, compact ? compact : input, out, options);
+    free(compact);
     free(ordered);
     return ok;
 }

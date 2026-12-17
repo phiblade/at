@@ -480,15 +480,17 @@ alias CachedReader = (I64): I64 throws ReadError, BrokenCache!
 | `read() ?:` | Handle listed checked exceptions and propagate unmatched ones. The same panic-free requirement applies. |
 | `read()!` | Propagate checked exceptions and panics. |
 | `read() !:` | Handle listed failures of either kind and propagate unmatched ones. |
+| `read() ?_:` or `read() !_:` | A single wildcard arm, equivalent to `?: _:` or `!: _:`. |
+| `read() ?*:` or `read() !*:` | A single cleanup arm, equivalent to `?: *:` or `!: *:`. |
 
 By convention, attach a propagation suffix to the call (`read()?`, `read()!`) and put a space before a handler block (`read() ?:`, `read() !:`).
 
-Put a single case on the call line, including a lone `*:` cleanup. Keep a short body on that line. For a longer body, keep the case label beside the call and indent its statements one level. With multiple cases, give each case its own indented line. A recovery case followed by cleanup counts as two cases.
+Put a single case on the call line. Pat shortens a lone wildcard or cleanup arm to a three-character suffix. The expanded spellings remain valid. Keep a short body on that line. For a longer body, keep the case label beside the call and indent its statements one level. With multiple cases, give each case its own indented line. A recovery case followed by cleanup counts as two cases.
 
 ```text
-run(&sim) !: *: flecs.close(world)?
+run(&sim) !*: flecs.close(world)?
 
-window(pair.renderer, sim, gear) !: *:
+window(pair.renderer, sim, gear) !*:
     sdl.destroyRenderer(pair.renderer)
     sdl.destroyWindow(pair.window)
 ```

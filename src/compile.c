@@ -915,8 +915,9 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             include_child(p, call, base);
             call->call.arguments = items(p, call, ')', depth);
             if (p->token.kind == '?' || p->token.kind == '!') {
-                call->call.failure_suffix = take(p).kind;
-                if (!p->header_expression && accept(p, ':')) {
+                Token suffix = take(p);
+                call->call.failure_suffix = suffix.kind;
+                if (!p->header_expression && (short_handler(suffix) || accept(p, ':'))) {
                     call->call.handlers = &allocate(p)->match;
                     parse_arms(p, call, call->call.handlers, call->token, depth + 1);
                 }
