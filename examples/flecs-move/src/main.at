@@ -25,7 +25,7 @@ register := (world: ~flecs.ecs_world_t@, T: Type): flecs.ecs_entity_t =>
         entity = flecs.ecs_entity_init(world, &name),
         type = {size = I32(sizeof(T)), alignment = I32(alignof(T))}
     }
-    flecs.ecs_component_init(world, &desc)
+    return flecs.ecs_component_init(world, &desc)
 
 world := flecs.ecs_init()
 pId := register(world, Position)

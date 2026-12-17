@@ -376,10 +376,10 @@ Bind a lambda directly to a file-scope name with `:=` to declare a function. A r
 ```text
 distanceSquared := (dx: I64, dy: I64): I64 =>
     square := (n: I64) => n * n
-    square(dx) + square(dy)
+    return square(dx) + square(dy)
 ```
 
-Let the final expression supply the value and use `return` when a path needs to exit early. A single expression often makes its result type apparent, even when the expression spans several lines.
+A body consisting of one value-producing expression can omit both `return` and the result type.
 
 ```text
 squared := (x: I64) => x * x
@@ -414,9 +414,11 @@ Lambda expressions take typed parameters and use `=>` before their body. An inli
 square := (x: I64) => x * x
 ```
 
-Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. Its final expression is checked against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
+Both forms use a parenthesized parameter list, with `()` for zero parameters. A lambda can declare its result with `: Type` before the body arrow. At checks the result against that type with the same conversions as a named function. A match-arm lambda applies its declared result conversion before the enclosing match combines the arm values.
 
-A function with a `: Void` result executes its body for side effects. Callback signatures exposed to C require an empty exception contract. A function or lambda may exit early with `return value`, or with bare `return` for `Void`. Falling through a value-returning body yields its final expression. The compiler checks each return and the fallthrough value against the declared result. Each inline arm lambda has its own return destination. Declarations and assignments, including compound assignments, cannot supply an implicit function result. This applies along the result paths of conditionals, matches, and exception handlers. Write the name on the following line to return its stored value.
+A `: Void` body discards the result of its last expression. It can fall through or use a bare `return`. Callback signatures exposed to C require an empty exception contract.
+
+When a value-returning body has multiple statements or uses `return`, every successful path must return explicitly. A final `if` with `return` in only one branch needs another return on the other path. A `throw` or `panic` already exits the function. The operand of `return` can itself be a value-producing `if`, `match` or handled call. A plain arm shares the enclosing function's return destination. Each inline arm lambda has its own. Declarations and assignments cannot supply a function result. To return a stored value, write `return name` after the assignment.
 
 Reference parameters are explicit:
 

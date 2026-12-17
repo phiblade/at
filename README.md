@@ -91,7 +91,7 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 > canReach := blocks <= movesLeft  # false
 > ```
 >
-> The last expression in each function gives its result. The `I64` in the signature tells At to use 64-bit integers. It infers the types of `blocks` and `canReach` from their values. On x86-64, GCC 14 at `-O2` compiled `manhattan` to the same eight instructions as the equivalent handwritten C.
+> Each function here consists of one expression, so it returns that value implicitly. With multiple statements, declare the result type and use `return`. The `I64` in the signature tells At to use 64-bit integers. It infers the types of `blocks` and `canReach` from their values. On x86-64, GCC 14 at `-O2` compiled `manhattan` to the same eight instructions as the equivalent handwritten C.
 
 ### Mutability you can see
 
@@ -199,11 +199,11 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 >
 > port := (n: I64): I64 throws InvalidPort =>
 >     if n < 1 or n > 65535: throw InvalidPort{n}
->     n
+>     return n
 >
 > nextPort := (n: I64): I64 throws InvalidPort =>
 >     current := port(n)?
->     port(current + 1)?
+>     return port(current + 1)?
 >
 > chosen := nextPort(65535) ?: InvalidPort: 8080
 > ```
@@ -278,7 +278,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >
 > measure := (a: Point@, b: Point@, metric: Metric): I64 =>
 >     delta := displacement(@a, @b)
->     metric(..delta)
+>     return metric(..delta)
 > ```
 
 > **Lambdas and Unicode.** The lambda takes a `Rune` and returns an `Offset`. `match` translates arrows into steps, and `_` catches any other character. `c"↑"` and `c"\u{2191}"` spell the same rune. `[]` infers the array length from its two elements. [main.at](examples/point-demo/src/main.at#L34-L39)
@@ -298,7 +298,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
 >     x := -dx if dx < 0 else dx
 >     y := -dy if dy < 0 else dy
->     x + y
+>     return x + y
 > ```
 
 </details>
@@ -362,17 +362,17 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > ```julia
 > encode := (samples: I64@, count: I64): EncodeResult =>
 >     if samples == 0 or count <= 0 or count > 9:
->         InvalidInput
->     else:
->         code: ~I64 := 0
->         i: ~I64 := 0
->         while i < count and samples[i] >= 0 and samples[i] <= 99:
->             code *= 100
->             code += samples[i]
->             i += 1
->         match count - i:
->             0: code
->             _: InvalidReading
+>         return InvalidInput
+>
+>     code: ~I64 := 0
+>     i: ~I64 := 0
+>     while i < count and samples[i] >= 0 and samples[i] <= 99:
+>         code *= 100
+>         code += samples[i]
+>         i += 1
+>     return match count - i:
+>         0: code
+>         _: InvalidReading
 > ```
 
 > **Post-test loops.** Once the guard succeeds, `do` decodes a reading before testing `while`. The `~I64` parameter gives the function a writable local copy of `code`, while `~I64@` lets it write into the caller’s array. [trace.at](examples/point-demo/src/trace.at#L64-L71)
@@ -385,7 +385,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >             newest[written] = takeNewest(&code)
 >             written += 1
 >         while written < count
->     written
+>     return written
 > ```
 
 > **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L95-L98)
@@ -394,7 +394,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > # Last digit of the sum of the decimal digits.
 > checkDigit := (code: I64): I64 =>
 >     higher := checkDigit(code / 10) unless code < 10
->     (code % 10 + higher) % 10
+>     return (code % 10 + higher) % 10
 > ```
 
 </details>
@@ -473,7 +473,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >             RouteMismatch: not routeOK
 >             TraceMismatch: not samplesOK
 >         if failed and status == 0: status = k
->     status
+>     return status
 > ```
 
 </details>
@@ -496,7 +496,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         throw MissingSample{index}
 >     unless view.data:
 >         throw MissingBuffer{view.count}
->     &view.data[index]
+>     return &view.data[index]
 >
 > last := (view: Samples) throws UnreadableTrace =>
 >     sampleAt(view, I64(view.count) - 1) ?: SampleFailure: UnreadableTrace({count = view.count})
@@ -515,7 +515,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
 >     if @cursor == first: panic MissingSample{-1}
 >     @cursor -= 1
->     cursor@@
+>     return cursor@@
 > ```
 
 > **Handling a panic.** `!:` lets the caller recover with `-1` if it asks for a sample before the first one. A mismatch clears the `reverseOK` bit with `&= !reverseOK`. [main.at](examples/point-demo/src/main.at#L91-L92)
@@ -538,15 +538,15 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     if count == 0 or I64(CSize(bytes)) != bytes:
 >         return 0
 >     data := ~I64@(stdlib.malloc(CSize(bytes)))
->     if data == 0: 0
->     else:
->         written := decodeNewestFirst(code, data, count)
->         view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
->         if view == 0: stdlib.free(data)
->         else:
->             value: OwnedSamples := {data, U32(written)}
->             string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
->         view
+>     if data == 0: return 0
+>     written := decodeNewestFirst(code, data, count)
+>     view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
+>     if view == 0:
+>         stdlib.free(data)
+>         return 0
+>     value: OwnedSamples := {data, U32(written)}
+>     string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
+>     return view
 > ```
 
 > **Growing a buffer.** `realloc` takes a count of elements and preserves the data already read. The line reader returns `ReadFailed` immediately if growth fails. It updates the pointer and capacity together after a successful allocation. [lines.at](examples/point-demo/src/lines.at#L19-L25)
@@ -595,8 +595,8 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > compareReadings := (left: Void@, right: Void@): CInt =>
 >     a := I64@(left)@
 >     b := I64@(right)@
->     if a < b: -1
->     else: 1 if a > b
+>     if a < b: return -1
+>     return 1 if a > b
 > ```
 
 > **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L102-L103)
@@ -614,7 +614,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >         written := stdio.fwrite(data, 1, count, file)
 >         closed := stdio.fclose(file)
 >         return written == count and closed == 0
->     false
+>     return false
 > ```
 
 > **Check an anonymous structure.** The caller gives `allPassed` two named Boolean fields. At specializes the function for that structure and expands the `fieldsof` loop once per field. The first failed check returns immediately. [main.at](examples/point-demo/src/main.at#L138-L142)
@@ -624,7 +624,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     for passed in fieldsof(checks):
 >         unless passed:
 >             return false
->     true
+>     return true
 > ```
 
 > **Report a failed route.** The caller supplies the compile-time `Type` argument with `typeof(route)`. The reporter uses `nameof(T)` to print the route’s type alongside its readings. [main.at](examples/point-demo/src/main.at#L133-L134)
@@ -682,7 +682,7 @@ struct WriteFailed: byte: U8
 writeByte := (byte: U8): CInt throws WriteFailed =>
     result := stdio.putchar(byte)
     if result == stdio.EOF: throw WriteFailed{byte}
-    result
+    return result
 
 writeByte(b"A")?
 0
