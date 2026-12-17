@@ -24,6 +24,15 @@ static inline bool shift_operator(Token op)
            (op.kind == TOK_COMPOUND_ASSIGN && op.length == 3);
 }
 
+/* The label and colon must touch the suffix. In particular, a following
+   multiplication operator still belongs to the surrounding expression. */
+static inline bool short_handler(Token suffix)
+{
+    const char *s = suffix.text;
+    return (suffix.kind == '?' || suffix.kind == '!') &&
+           (s[1] == '*' || s[1] == '_') && s[2] == ':' && s[3] != '=';
+}
+
 typedef struct {
     const char *cursor;
     const char *line_start;

@@ -217,6 +217,8 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 > fallback := configuredPort(0) !: InvalidPort: 8080
 > ```
 
+> **One fallback or one cleanup.** `configuredPort(0) !_: 8080` recovers from every checked exception and panic at that call. `run() !*: close()` runs cleanup on either outcome and lets failures propagate. [All four shorthands](manual.md#single-arm-shorthands)
+
 ### A small compiler and a short build
 
 > **Build the whole point demo.** The timing baseline shows how long At takes to emit C and how long GCC takes to compile that C into a debug or release object. [Compiler benchmarks](benchmarks.md)

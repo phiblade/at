@@ -55,6 +55,8 @@ Pat groups legacy imports by origin: compiler aliases first, project-root paths 
 
 A standalone comment immediately above an import keeps that import in place. An end-of-line comment travels with its import. Comments and blank lines inside a selection or union alias preserve its grouping.
 
+Pat uses [single-arm shorthands](#single-arm-shorthands) for a lone wildcard or cleanup handler. It leaves typed handlers and multiple arms in their expanded form.
+
 Pat puts panics first in a `throws` clause and alphabetizes each group by its written, qualified name, ignoring case. For example, `throws MissingFile, io.Fault!, BadState!` becomes `throws BadState!, io.Fault!, MissingFile`. A comment inside the list preserves the author's ordering so it stays with the entry it describes.
 
 Set the limits independently with `--vertical-params N`, `--vertical-exceptions N`, `--vertical-imports N`, and `--vertical-alternatives N`. A limit of zero packs every wrapped list of that kind. The same flags apply in check mode.
@@ -487,6 +489,31 @@ load(-42) ?: ReadFailed: (err) => -err.code  # 42
 Each label must match at least one escaping failure. Different arms must cover disjoint sets of types.
 
 Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary.
+
+### Single-arm shorthands
+
+For a single wildcard or cleanup arm, put the label directly between the call suffix and the colon. The three characters stay together. Leave a space between the call and its handler.
+
+| Shorthand | Expanded form | Behavior |
+| --- | --- | --- |
+| `read() ?_: 0` | `read() ?: _: 0` | Recover from any checked failure with `0`. |
+| `read() !_: 0` | `read() !: _: 0` | Also recover from panics. |
+| `read() ?*: close()` | `read() ?: *: close()` | Run cleanup on success or failure and propagate any failure. |
+| `read() !*: close()` | `read() !: *: close()` | Also allow the call to panic and propagate the panic after cleanup. |
+
+Use `!` when the callee can panic. A wildcard handles all eligible failures, including ones added to the contract later. Name the exception when only one failure should get the fallback.
+
+Keep a longer body one level below the call. For example, the first call below always releases both resources. The second recovers from a missing configuration but still propagates other failures after closing the file.
+
+```at
+render(window, image) !*:
+    destroyImage(image)
+    closeWindow(window)
+
+config := readConfig(file) ?:
+    MissingConfig: defaults()
+    *: close(file)
+```
 
 ### Uncaught failures
 

@@ -278,6 +278,73 @@ if value == 3:
     assert layout(annotated) == annotated
     handlers = "read() !:\n    Zoo, Missing: 1\n    Broken: 2\n"
     assert layout(handlers) == handlers
+    for suffix in "?!":
+        for label in "_*":
+            compact = f"read() {suffix}{label}: fallback()\n"
+            assert layout(f"read() {suffix}: {label}: fallback()\n") == compact
+            assert layout(f"read(){suffix}:\n    {label}: fallback()\n") == compact
+            assert layout(f"read(){suffix}{label}:fallback()\n") == compact
+    nested = """read() !:
+    *:
+        close() ?:
+            _:
+                fallback()
+                0
+        finish()
+next()
+"""
+    assert layout(nested) == """read() !*:
+    close() ?_:
+        fallback()
+        0
+    finish()
+next()
+"""
+    unchanged = """read() ?:
+    _:
+        fallback()
+        0
+    *: close()
+read() !:
+    Broken: 0
+    *: release()
+match read()?:
+    _: 1
+match read()!: _: 2
+read() ?: # keep this comment
+    _: 42
+value := ?_later
+text := "read() !: *: cleanup()" # read() ?: _: 0
+"""
+    assert layout(unchanged) == unchanged
+    assert layout("x := read()?*2\n") == "x := read()? * 2\n"
+    assert layout("x := read() ?: _: other() !: _: 0 # fallback\n") == (
+        "x := read() ?_: other() !_: 0 # fallback\n")
+
+    # In a match header the colon belongs to match, even after propagation.
+    main.write_text("""struct Fault: number: I64
+load := (v: I64): I64 throws Fault =>
+    if v < 0:
+        throw Fault{v}
+    v
+wrapped := (n: ~I64@): I64 throws Fault =>
+    load(-1) ?:
+        *:
+            @n += 1
+            @n += 1
+n: ~I64 := 0
+a := wrapped(&n) ?:
+    _: 20
+b := match load(match 1: _: 2)?:
+    _: 20
+a + b + n
+""")
+    before = emit()
+    run(pat, "main.at")
+    run(pat, "--check", "main.at")
+    assert "wrapped(&n) ?_: 20" in main.read_text()
+    assert "load(-1) ?*:\n        @n" in main.read_text()
+    assert emit() == before
     literal = 'label := "throws Zoo, Broken!"  # throws Zoo, Broken!\n'
     assert layout(literal) == literal
 
@@ -344,7 +411,7 @@ if value == 3:
     preserved = '''invoke(
     a,  # first group
     b)
-run() !: *:
+run() !*:
     release()
     cleanup()
 if ready: act(); finish()

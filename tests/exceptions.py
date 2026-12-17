@@ -89,6 +89,43 @@ with TemporaryDirectory() as temp:
     build(mixed + "relay(0)!")
     run(1, "main.at:5: uncaught Issue")
 
+    # The four single-arm spellings share the existing handler semantics.
+    short = mixed + dedent("""
+        checked := (x: I64): I64 throws Issue =>
+            if x == 0: throw Issue{0}
+            x
+        clean := (count: ~I64@, x: I64): I64 throws Issue =>
+            checked(x) ?*: @count += 1
+        finish := (count: ~I64@, x: I64): I64 throws Broken!, Issue =>
+            relay(x) !*:
+                @count += 1
+                @count += 2
+        n: ~I64 := 0
+        a := clean(&n, 0) ?_: 10
+        b := finish(&n, -1) !_:
+            10
+        c := finish(&n, 0) !_: 10
+        d := clean(&n, 4) ?_: 0
+        a + b + c + d + n
+    """)
+    build(short)
+    assert run().stderr == ""
+    generated = (root / "main.c").read_bytes()
+    expanded = short
+    for suffix in "?!":
+        for label in "_*":
+            expanded = expanded.replace(suffix + label + ":", suffix + ": " + label + ":")
+    build(expanded)
+    assert (root / "main.c").read_bytes() == generated
+
+    for label in "_*":
+        build(mixed + f"relay(-1) ?{label}: 42", error="call that can panic requires '!'")
+    build(mixed + "relay(-1) !*:\n", error="expected a cleanup body")
+    build(mixed + "relay(-1) !_:\n", error="expected a match arm body")
+    build(mixed + "relay(-1) !_: 42\n    *: 0", error="indent")
+    build(mixed + "relay(21)!*2")
+    run()
+
     # Each node reports only its own message. The unterminated buffer must
     # stop before the next field, and the pointer text is not a format string.
     messages = dedent("""

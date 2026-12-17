@@ -6,6 +6,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-17 | `127dfd3` | point-demo · `127dfd3`, before single-arm shorthands | 2,433 | 5.26 (4.94–7.81) | 84.93 (78.71–121.16) | 155.16 (135.58–203.34) |
+| 2026-12-17 | `2016cd0` | point-demo · `127dfd3`, with single-arm shorthands | 2,433 | 5.34 (4.58–15.85) | 86.86 (74.68–157.80) | 170.86 (136.87–253.97) |
 | 2026-12-17 | `8421688` | point-demo · `8421688`, before exception messages | 2,433 | 6.63 (4.60–15.66) | 82.20 (67.70–104.70) | 161.06 (150.13–212.74) |
 | 2026-12-17 | `d513305` | point-demo · `8421688`, with exception messages | 2,433 | 5.57 (4.14–13.27) | 81.23 (69.87–95.71) | 149.74 (135.09–188.61) |
 | 2026-12-11 | `acaf6cf` | point-demo · `acaf6cf`, before `root.at` rename⁴ | 2,360 | 3.99 (3.66–5.97) | 71.55 (64.16–88.22) | 144.24 (132.96–188.67) |
@@ -143,6 +145,8 @@ For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler r
 For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. Warlock was not used as a performance data point; it remains an in-flight compile regression workload.
 
 For optional exception messages (`d513305`), both release compilers emitted identical C (85,471 bytes) for the point demo on x86-64 Linux with GCC 14.2.0. This workload has no exception with a supported `message` field, so it checks the cost of compiling unaffected programs. The timing ranges overlap.
+
+For single-arm shorthands (`2016cd0`), the release compilers produced byte-identical C (85,565 bytes) for the unchanged point demo on x86-64 Linux with GCC 14.2.0. The separate exception tests also compare the C emitted for the expanded and compact spellings of all four handlers.
 
 ## Repeat the measurements
 
