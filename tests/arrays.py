@@ -53,7 +53,7 @@ with TemporaryDirectory() as temp:
         grid[index(&calls)][index(&calls)] += 40
         row: ~I64@ := grid[1]
         row[2] = 9
-        42 if calls == 1 and grid[0][1] == 42 and grid[1][2] == 9
+        42 if calls == 1 and grid[0][1] == 42 and grid[1][2] == 9 else 0
     """)
     check("""
         struct Board: cells: ~U8[2][3]
@@ -61,7 +61,7 @@ with TemporaryDirectory() as temp:
         copy := board
         board.cells[1][2] = 255
         blank := Board{}
-        42 if copy.cells[1][2] == 6 and board.cells[1][2] == 255 and blank.cells[1][2] == 0
+        42 if copy.cells[1][2] == 6 and board.cells[1][2] == 255 and blank.cells[1][2] == 0 else 0
     """)
     check("""
         total := (): I64 =>
@@ -85,7 +85,7 @@ with TemporaryDirectory() as temp:
         40 + numbers[(i += 1)] + i + numbers[0]
     """)
     check("""
-        answer := (): I64 => flags: Bool[] := [false, true]; return 42 if flags[1]
+        answer := (): I64 => flags: Bool[] := [false, true]; return 42 if flags[1] else 0
         answer()
     """)
     check("""
@@ -98,7 +98,7 @@ with TemporaryDirectory() as temp:
         buffer[0] = 42
         packet := Packet{65}
         written := store(&buffer[1], 255)
-        42 if buffer[0] == 42 and packet.marker == 65 and buffer[1] == written and buffer[2] == highest()
+        42 if buffer[0] == 42 and packet.marker == 65 and buffer[1] == written and buffer[2] == highest() else 0
     """)
     check("""
         pick := (): I64 => arr := [forward(), forward()]; return arr[1]
@@ -133,7 +133,7 @@ with TemporaryDirectory() as temp:
     check("""
         flags: ~Bool[] := [false, true]
         for flags: ~Bool@ in flags: flags@ = not @flags
-        42 if flags[0] and not flags[1]
+        42 if flags[0] and not flags[1] else 0
     """)
     check("""
         import lib
@@ -141,7 +141,7 @@ with TemporaryDirectory() as temp:
         total: ~I64 := 0
         for box: lib.Box@ in [{n += 1}, make(n += 1)]:
             total += @box.n
-        42 if total == 3 and n == 2
+        42 if total == 3 and n == 2 else 0
         make := (n: I64) => lib.Box{n}
     """)
     for source, error in [
@@ -166,9 +166,9 @@ with TemporaryDirectory() as temp:
         boxes[1].n += 2
         boxes[1].n + get()
     """)
-    check("42 if [true, false][0]")
+    check("42 if [true, false][0] else 0")
     check("a: ~I64[] := [20]; a[0] + (a[0] += 2)")
-    check("a := [42] if false; 42 - a[0]")
+    check("a := [42] if false else [0]; 42 - a[0]")
     check("runtimeLength := (n: I64) => n\na: I64[1 or runtimeLength(0)] := [42]; a[0]")
     check("""
         values: ~I64[] := [10, 20]
@@ -190,7 +190,7 @@ with TemporaryDirectory() as temp:
         sum()
     """)
     check("""
-        weight := (flag: Bool) => 21 if flag
+        weight := (flag: Bool) => 21 if flag else 0
         to := [true, false]
         total: ~I64 := 0
         for to in to:
@@ -219,6 +219,7 @@ with TemporaryDirectory() as temp:
         result := n + if true:
             for unused in [n = 1, n += 1]: 0
             n
+        else: 0
         result
     """)
     check("""
@@ -239,7 +240,7 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         forward := (p: Bool@): I64 => saved := p; return score(saved)
-        score := (flags: Bool@) => 42 if @flags
+        score := (flags: Bool@) => 42 if @flags else 0
         flags := [true]
         forward(flags)
     """)
@@ -283,7 +284,7 @@ with TemporaryDirectory() as temp:
     check("""
         set := (flag: ~Bool@): Bool => flag@ = true; return flag@
         flags: ~Bool[] := [false]
-        42 if set(flags) and flags[0]
+        42 if set(flags) and flags[0] else 0
     """)
     # The target index runs once, before the RHS overwrites that same element.
     check("""
@@ -353,7 +354,7 @@ with TemporaryDirectory() as temp:
         p = 0
         nulls := 0 == p and 0 != view and view != 0
         reads := readOr(p, 1) == 1 and readOr(view, 1) == 0
-        42 if same and moved and p != view and nulls and reads
+        42 if same and moved and p != view and nulls and reads else 0
     """)
     check("""
         import lib
@@ -363,7 +364,7 @@ with TemporaryDirectory() as temp:
         distinct := &boxes[index(&calls)] != &boxes[index(&calls)]
         p: lib.Box@ := boxes
         selected := (&boxes[0] if distinct else 0) == (p if distinct else &boxes[1])
-        42 if selected and calls == 1
+        42 if selected and calls == 1 else 0
     """)
     check("""
         struct Pair: x: I64; y: ~I64
@@ -379,7 +380,7 @@ with TemporaryDirectory() as temp:
         back := p -= step(&calls)
         forward := @(end - 1).y
         ok := delta == -3 and end - start == 3 and back == start and p == start and calls == 2
-        42 if ok and pairs[1].y == 21 and forward == 12
+        42 if ok and pairs[1].y == 21 and forward == 12 else 0
     """)
     # A later operand can redirect p after the left operand captured its address.
     check("""
@@ -387,7 +388,7 @@ with TemporaryDirectory() as temp:
         values := [10, 21, 42]
         p: I64~@ := values
         chosen := p + offset((p = &values[1]))
-        42 if chosen == p and @chosen == 21 and (p + -1)@ == 10
+        42 if chosen == p and @chosen == 21 and (p + -1)@ == 10 else 0
     """)
     check("""
         span := (p: I64@, q: I64@): I64 => advanced := p + stride(); return advanced - q
@@ -395,7 +396,7 @@ with TemporaryDirectory() as temp:
         values := [10, 20, 42]
         p: I64@ := values
         fromEnd := (0 if false else p) + (true if false else 2)
-        42 if @fromEnd == 42 and span(p, &values[1]) == 1
+        42 if @fromEnd == 42 and span(p, &values[1]) == 1 else 0
     """)
     check("""
         set := (p: ~Bool@): Void => p@ = true
@@ -403,7 +404,7 @@ with TemporaryDirectory() as temp:
         read := (p: Bool@) => @p
         original := (flag: Bool) => read(&flag)
         flag := false
-        42 if change(flag) and not original(flag)
+        42 if change(flag) and not original(flag) else 0
     """)
     check("""
         import lib
@@ -436,7 +437,7 @@ with TemporaryDirectory() as temp:
         c := [n, set(&n)]
         n = 41
         d := Pair{n, set(&n)}
-        42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42
+        42 if a == 42 and b == 42 and c[0] + c[1] == 42 and sum(..d) == 42 else 0
     """)
 
     # An inferred forward call preserves write access. An annotated result can drop it.
@@ -448,7 +449,7 @@ with TemporaryDirectory() as temp:
         values: ~I64[] := [7, 40]
         second(values)[0] += 2
         found := choose(readOnly(second(values)), true)
-        42 if found == &values[1] and @found == 42 and choose(found, false) == 0
+        42 if found == &values[1] and @found == 42 and choose(found, false) == 0 else 0
     """)
     assert "static const int64_t * at_fn_readOnly(" in (root / "main.c").read_text()
     check("""
@@ -464,7 +465,7 @@ with TemporaryDirectory() as temp:
         relay := (p: Bool@): Bool@ => alias: Bool@ := p; return &@alias
         absent := (): Bool@ => 0
         flag := true
-        42 if relay(&flag)@ and absent() == 0
+        42 if relay(&flag)@ and absent() == 0 else 0
     """)
     check("""
         select := (p: I64@): I64@ =>
@@ -482,7 +483,7 @@ with TemporaryDirectory() as temp:
         i := Second
         p := &slots
         word := @p[i]
-        42 if word@ == 42 and slots[i]@ == 42
+        42 if word@ == 42 and slots[i]@ == 42 else 0
     """)
     # Both spellings name writable storage. A computed target runs once and
     # a compound update captures its old value before the RHS writes to it.
@@ -494,7 +495,7 @@ with TemporaryDirectory() as temp:
         p := &x
         @p = 40
         result := select(p, &calls)@ += replace(p)
-        42 if x == 42 and result == 42 and calls == 1
+        42 if x == 42 and result == 42 and calls == 1 else 0
     """)
     check("""
         relay := (slot: I64@@): I64@ => slot@
@@ -505,7 +506,7 @@ with TemporaryDirectory() as temp:
         cursor: ~Cursor := {&a}
         slot: I64~@@ := &cursor.p
         redirect(slot, &b)
-        42 if relay(slot) == &b and slot[0][0] == 42
+        42 if relay(slot) == &b and slot[0][0] == 42 else 0
     """)
     check("""
         borrow := (p: ~I64@): ~I64@ => slot := &p; return @slot
@@ -544,7 +545,7 @@ with TemporaryDirectory() as temp:
         total: ~I64 := 0
         for p in aliases: total += p@
         for slot: I64~@@ in slots: slot@ = &a
-        42 if total == 42 and slots[1] == &a
+        42 if total == 42 and slots[1] == &a else 0
     """)
     check("""
         a: ~I64 := 20
@@ -577,7 +578,7 @@ with TemporaryDirectory() as temp:
         set(b.data, 21)
         picked: U8@ | Bool := b.data if true else false
         b.data[0] = 21
-        n := get(picked) if picked is U8@
+        n: U8 := get(picked) if picked is U8@ else 0
         n + b.data[1]
     """)
     # Borrow the selected field before the next argument redirects the base.
@@ -707,7 +708,7 @@ with TemporaryDirectory() as temp:
         ("a := [1, 2]; b: Bool[] := a", "array element types do not match"),
         ("a := [1, 2]; b: I64[1] := a", "array length does not match"),
         ("n: ~I64 := 2; a: I64[n] := [1, 2]", "array length must be a compile-time integer"),
-        ("f := () => 1\na: I64[if true: f(); 1] := [42]", "array length must be a compile-time integer"),
+        ("f := () => 1\na: I64[if true: f(); 1\nelse: 0] := [42]", "array length must be a compile-time integer"),
         ("a: I64[0] := []", "array length must be positive"),
         ("a := []", "zero-length arrays"),
         ("a := [[1], [2, 3]]", "array rows must have the same length"),

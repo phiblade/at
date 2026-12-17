@@ -37,7 +37,7 @@ with TemporaryDirectory() as tmp:
         local := (x: ~I64): I64 => x += 2; return x
         first: AlsoStep := pick(false)
         second := pick(true)
-        42 if ops.twice(first, 40) == 42 and second(40) == 42
+        42 if ops.twice(first, 40) == 42 and second(40) == 42 else 0
     """)
 
     # The declared result supplies context for braces and is part of the
@@ -72,7 +72,7 @@ with TemporaryDirectory() as tmp:
                     false
         a := choose(true)
         b := choose(false)
-        42 if a is I64 and a == 1 and b is Bool and not b
+        42 if a is I64 and a == 1 and b is Bool and not b else 0
     """)
 
     # Return a lambda from another module and pass a second one inline.
@@ -89,7 +89,7 @@ with TemporaryDirectory() as tmp:
         factory := () => () => (x: I64) => x + 1
         inc := factory()()
         a := (() => 20); b := (() => 21)
-        inc(a() + b()) if inc == factory()() and a != b
+        inc(a() + b()) if inc == factory()() and a != b else 0
     """)
 
     # Creating the callback does not run its assignment. Its parameter can
@@ -99,7 +99,7 @@ with TemporaryDirectory() as tmp:
         bump := (n: ~I64@): I64 =>
             n[0] += 2
             return n[0]
-        42 if n == 40 and bump(&n) == 42 and n == 42
+        42 if n == 40 and bump(&n) == 42 and n == 42 else 0
     """)
 
     # Grouped expressions and immediately invoked lambdas share parentheses.
@@ -117,7 +117,7 @@ with TemporaryDirectory() as tmp:
             return if p[0] == 42:
                 p[0]
             else: 0
-        42 if n == 40 and bump(&n) == 42 and n == 42
+        42 if n == 40 and bump(&n) == 42 and n == 42 else 0
     """)
 
     # A dedented comma resumes the argument list. A closing parenthesis can
@@ -144,6 +144,7 @@ with TemporaryDirectory() as tmp:
             step := if x > 0:
                 x := 2
                 x
+            else: 0
             x += step
             return x
         make()(40)
@@ -160,7 +161,7 @@ with TemporaryDirectory() as tmp:
         choose := () => read
         read := (p: Point) => p.x + 2
         make: Factory := choose
-        42 if use() == 42 and make()({8}) == 10
+        42 if use() == 42 and make()({8}) == 10 else 0
     """)
 
     # Save the target before evaluating arguments that mutate it.
@@ -173,7 +174,7 @@ with TemporaryDirectory() as tmp:
             return 41
         f: ~Step := add
         first := f(replace(&f))
-        42 if first == 42 and f(21) == 42
+        42 if first == 42 and f(21) == 42 else 0
     """)
 
     check("""
@@ -181,7 +182,7 @@ with TemporaryDirectory() as tmp:
         step := (x: I64) => x + 1
         f: Step := step
         p := &f
-        42 if @p(41) == 42 and p@(41) == 42
+        42 if @p(41) == 42 and p@(41) == 42 else 0
     """)
 
     # A computed callee runs once, before either argument. Its forwarded
@@ -196,7 +197,7 @@ with TemporaryDirectory() as tmp:
         evaluate := (p: ~I64@) => select(p)({bump(p)}, bump(p))
         combine := (box: Box, n: I64) => box.n * 10 + n
         log: ~I64 := 0
-        42 if evaluate(&log) == 23 and log == 3
+        42 if evaluate(&log) == 23 and log == 3 else 0
     """)
 
     # The indirect exception ABI adds the result pointer after all spread
@@ -243,7 +244,7 @@ with TemporaryDirectory() as tmp:
         inc := (x: I64) => x + 1
         run := (v: Step | I64) => v(41) if v is Step else v
         off: Step := 0
-        42 if off == 0 and inc != off and run(inc) == 42 and run(42) == 42
+        42 if off == 0 and inc != off and run(inc) == 42 and run(42) == 42 else 0
     """)
 
     # A file-level name, an inline argument, and a local callback use one signature.
@@ -269,7 +270,7 @@ with TemporaryDirectory() as tmp:
         makeAdder := (n: I64): ops.Step => (x: I64) => x + n
         slots := [makeAdder(5), makeAdder(10)]
         first: ops.Step := slots[0]
-        42 if ops.twice(first, 3) == 13 and ops.twice(slots[1], 3) == 23
+        42 if ops.twice(first, 3) == 13 and ops.twice(slots[1], 3) == 23 else 0
     """)
 
     check("""
@@ -387,7 +388,7 @@ with TemporaryDirectory() as tmp:
         plusSeven := make(7)
         answer := plusSeven(35)
     """))
-    check("import config\n42 if config.answer == 42 and config.plusSeven(1) == 8")
+    check("import config\n42 if config.answer == 42 and config.plusSeven(1) == 8 else 0")
 
     (root / 'foreign.at').write_text(dedent("""
         header "callbacks.h"
@@ -451,7 +452,7 @@ with TemporaryDirectory() as tmp:
             return 0
         bind(10)
         bind(20)
-        42 if foreign.invoke(5, 1) == 23 and foreign.invoke(0, 4) == 14 and foreign.invoke(2, 0) == 12
+        42 if foreign.invoke(5, 1) == 23 and foreign.invoke(0, 4) == 14 and foreign.invoke(2, 0) == 12 else 0
     """)
 
     check("""
@@ -461,7 +462,7 @@ with TemporaryDirectory() as tmp:
             for i from 1 to 4 by 2:
                 args := {make(i * j)}
                 foreign.install(..args)
-        42 if foreign.invoke(1, 0) == 12 and foreign.invoke(3, 0) == 6
+        42 if foreign.invoke(1, 0) == 12 and foreign.invoke(3, 0) == 6 else 0
     """)
 
     check("""

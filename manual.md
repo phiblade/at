@@ -611,11 +611,19 @@ else:
     drawEmptySlot()
 ```
 
-Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. Without an `else`, a false condition yields the result type's zero value. A result type that excludes zero requires an explicit `else`.
+Only the selected branch runs. Each branch has its own locals, and its final expression supplies its value. The compact form is `8080 if port < 1 else port`. An `if` or `unless` needs an `else` wherever its result is used. This includes the final expression that sets the exit status of `main.at`. A statement used only for its effects can omit `else`.
 
-`unless` runs its first branch when the whole condition is false. Both `unless hidden or paused: draw()` and `draw() unless hidden or paused` mean `if not (hidden or paused): draw()`. An optional `else` runs when the condition is true. For example, `port unless port < 1 else 8080` returns the configured port or its fallback.
+`unless` runs its first branch when the whole condition is false. Both `unless hidden or paused: draw()` and `draw() unless hidden or paused` mean `if not (hidden or paused): draw()`. The `else` branch runs when the condition is true. For example, `port unless port < 1 else 8080` returns the configured port or its fallback.
 
-The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions use the C scalar rule. Zero (including floating-point `-0.0`) and null pointers are false. Nonzero numbers, `true`, and non-null object or function pointers are true. For example, `if p := findPlayer(name):` tests the pointer and keeps its original type for use inside the branch. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch.
+A guard can return early and let execution continue when the condition is false. A conditional inside `return` must supply a value either way.
+
+```text
+compare := (a: I64, b: I64): I64 =>
+    if a < b: return -1
+    return 1 if a > b else 0
+```
+
+The comparisons `==`, `!=`, `<`, `<=`, `>`, and `>=` produce a `Bool`. Conditions use the C scalar rule. Zero (including floating-point `-0.0`) and null pointers are false. Nonzero numbers, `true`, and non-null object or function pointers are true. For example, `if p := findPlayer(name):` tests the pointer and keeps its original type for use inside the branch. A `Bool` can widen to `I64` as zero or one. Without a destination type, branches with different result types infer a variant. An explicit result type can widen compatible values in each branch. For example, if `byte` is a `U8`, `n := byte if ok else 0` infers `U8 | I64`. Write `n: U8 := byte if ok else 0` to keep the result a byte.
 
 ```text
 divides := (n: I64, d: I64): Bool =>
@@ -1113,7 +1121,7 @@ compare := (left: Void@, right: Void@): CInt =>
     a := I64@(left)@
     b := I64@(right)@
     if a < b: return -1
-    return 1 if a > b
+    return 1 if a > b else 0
 
 numbers: ~I64[] := [42, 99, 1]
 stdlib.qsort(numbers, 3, CSize(sizeof(I64)), compare)

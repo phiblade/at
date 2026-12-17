@@ -24,7 +24,7 @@ compareReadings := (left: Void@, right: Void@): CInt =>
 	a := I64@(left)@
 	b := I64@(right)@
 	if a < b: return -1
-	return 1 if a > b
+	return 1 if a > b else 0
 
 origin: Point := {}
 east: Int := 3
@@ -148,3 +148,4 @@ if not allPassed({route = routeOK, samples = samplesOK}):
 	if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 	else: trace.showSavedReadings("route-failure.txt")
 	status
+else: 0

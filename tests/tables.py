@@ -47,7 +47,7 @@ with TemporaryDirectory() as temp:
                 valueof(Bar): 1
                 valueof(Baz): 5
                 _: 9
-        42 if order == 12 and pairs == 17 and values == 15 and Foo[Baz] == 5 and Foo[0] == valueof(Bar)
+        42 if order == 12 and pairs == 17 and values == 15 and Foo[Baz] == 5 and Foo[0] == valueof(Bar) else 0
     """)
     run()
     subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-O2", "-pedantic-errors",
@@ -71,7 +71,7 @@ with TemporaryDirectory() as temp:
                 I64: (n) => n
                 Bool: (b) => 1 if b else 2
                 U8@: (s) => s[1] - 110
-        42 if calls == 1 and keys == 630 and values == 626 and valueof(First) == 6 and valueof(Last)[0] == 65
+        42 if calls == 1 and keys == 630 and values == 626 and valueof(First) == 6 and valueof(Last)[0] == 65 else 0
     """)
     run()
 
@@ -85,7 +85,7 @@ with TemporaryDirectory() as temp:
         hits: ~I64 := 0
         for k, _ in High: hits += k == Big
         for k, v in Cross: hits += fetch(k) == v
-        42 if hits == 3 and Lowest[0] == 42 and fetch(-1) == 8 and Big + 0 == 9223372036854775806
+        42 if hits == 3 and Lowest[0] == 42 and fetch(-1) == 8 and Big + 0 == 9223372036854775806 else 0
     """)
     run()
 
@@ -98,7 +98,7 @@ with TemporaryDirectory() as temp:
                 Two: (k) => Two[k] + 1
                 _: 0
         record: Record := {}
-        42 if classify(A) == 0 and classify(B) == 2 and record.key == A and valueof(B) == 1
+        42 if classify(A) == 0 and classify(B) == 2 and record.key == A and valueof(B) == 1 else 0
     """)
     run()
 
@@ -111,7 +111,7 @@ with TemporaryDirectory() as temp:
                 1: 3
                 I64: 4
                 U8@: (s) => s[1] - 100
-        42 if read(Yes) == 1 and read(One) == 3 and read(No) == 2 and read(Word) == 5
+        42 if read(Yes) == 1 and read(One) == 3 and read(No) == 2 and read(Word) == 5 else 0
     """)
     run()
 
@@ -120,7 +120,7 @@ with TemporaryDirectory() as temp:
         struct Record: key: Named; count: I64
         report := (ok: Bool): Named => A if ok else B
         r := Record{key = report(false)}
-        42 if r.key == B and r.count == 0
+        42 if r.key == B and r.count == 0 else 0
     """)
     run()
 

@@ -678,10 +678,12 @@ The compiler accepts signed integer literals in the header and integer, Boolean,
 
 ```text
 active := 5 if enabled else 0
-fallback := 10 unless enabled
+fallback := 10 unless enabled else 0
 ```
 
-An omitted else produces the result type's zero value only if that is valid. Types without a valid zero require else. Zero initialization of structures follows their field types' validity requirements. Variants require a selected alternative, so a value-producing conditional of variant type needs an explicit else.
+Whenever a caller uses the result of a conditional, both block and postfix forms require an explicit `else`. This applies to initializers, assignments, operands, arguments, conditions, returns, single-expression results and the exit status of `main.at`. The same rule applies to a branch whose final expression supplies a result to an enclosing expression. It holds even when the condition is constant.
+
+When the result is discarded, `else` is optional. For example, `if ready: return 1` falls through when `ready` is false. In `return 1 if ready else 0` the return runs on either path. Match guards and short-circuit operators keep their own rules.
 
 `match` evaluates its subject once. Arms are tested in source order, and the first matching arm supplies the result. An arm can give a value directly, execute an indented body, or invoke a lambda. A zero-parameter lambda takes no input. A one-parameter lambda receives the original subject. The compiler accepts integer, byte, rune, Boolean, ordinal, and associated-value patterns. On a `U8 | I64` subject, `b"A":` matches the byte tag and `65:` matches the integer tag. A type pattern on a mixed enum value narrows the input to a one-parameter lambda.
 

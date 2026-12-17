@@ -151,7 +151,7 @@ with TemporaryDirectory() as temp:
                      "inspect := (p: t.shapes.Point | Bool) =>\n"
                      "  match p:\n    t.P: (v) => v.x\n    _: 0\n"
                      "p := t.shapes.Point{40}\nf := t.solve\n"
-                     "42 if inspect(p) == 40 and f(p) == 41 and answer(t.P{41}) == 42 and Byte(257) == 1\n")
+                     "42 if inspect(p) == 40 and f(p) == 41 and answer(t.P{41}) == 42 and Byte(257) == 1 else 0\n")
     assert "unused import" not in build("--emit-c")
     assert subprocess.run([native]).returncode == 42
     assert '"src/tools/root.at"' in saved.read_text()
@@ -198,7 +198,7 @@ with TemporaryDirectory() as temp:
     (src / "cstdio" / "projectOnly.at").write_text("decoy := () => 1\n")
     entry.write_text('import @cstdio as io\nimport @cstdio: fopen as openFile\n'
                      'stream := openFile("src/main.at", "r")\n'
-                     '42 if stream != 0 and io.fclose(stream) == 0\n')
+                     '42 if stream != 0 and io.fclose(stream) == 0 else 0\n')
     build()
     assert subprocess.run([native], cwd=root).returncode == 42
     entry.write_text("import @cstdio: projectOnly\n")
@@ -213,7 +213,7 @@ with TemporaryDirectory() as temp:
                      "handle: ~streams.Stream@ := streams.openFile()\n"
                      "ok := handle != 0 and fclose(handle) == 0 and errno.ERANGE != 0\n"
                      'wordOK := string.strlen("abc") == 3 and ctype.isalpha(b"A") != 0\n'
-                     "42 if ok and wordOK and stdlib.abs(-3) == 3 and m.hypot(3.0, 4.0) == 5.0\n")
+                     "42 if ok and wordOK and stdlib.abs(-3) == 3 and m.hypot(3.0, 4.0) == 5.0 else 0\n")
     build()
     assert subprocess.run([native]).returncode == 42
 
@@ -259,7 +259,7 @@ with TemporaryDirectory() as temp:
     for imports in (["startup", "startup.right"], ["startup.right", "startup"]):
         entry.write_text("".join(f"import {mod}\n" for mod in imports) +
                          "first := right.lookup()\nstartup.register()\n"
-                         "42 if first == 0 and startup.base == 40 and right.lookup() == 42\n")
+                         "42 if first == 0 and startup.base == 40 and right.lookup() == 42 else 0\n")
         build("--emit-c")
         subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors",
                         saved, "-o", rebuilt], check=True)
@@ -277,7 +277,7 @@ with TemporaryDirectory() as temp:
                                  "increment := (n: I64): Void => count += n\n")
     entry.write_text("import startup.left as l\nimport startup.left: count as count\n"
                      "l.increment(1)\ncount += 1\n"
-                     "42 if l.p@ == 42 and l.address()[0] == 40\n")
+                     "42 if l.p@ == 42 and l.address()[0] == 40 else 0\n")
     build()
     assert subprocess.run([native]).returncode == 42
     (pkg / "shared.at").write_text("import .left\nvalue: I64 := left.count\ninitial := () => value\n")
@@ -319,7 +319,7 @@ with TemporaryDirectory() as temp:
         "enum Code from 4 to 8 by 2:\n  Answer = 42\n  Unknown = 0\n"
         "table := Code\nlayout := info(I64)\nvalue := table[Answer]\n")
     entry.write_text("import startup.left as state\n"
-                     "state.value if state.layout.bytes == 8 and state.layout.alignment == alignof(I64)\n")
+                     "state.value if state.layout.bytes == 8 and state.layout.alignment == alignof(I64) else 0\n")
     build("--emit-c")
     generated = saved.read_text()
     assert "_Alignof(" in generated.split("int main(void)\n{")[0]

@@ -39,7 +39,7 @@ with TemporaryDirectory() as tmp:
         v: ~I64 | ordinal := Baz
         first := isBaz(v)
         v = Baz + 0
-        42 if first and not isBaz(v) and classify(Baz) == 20 and classify(2) == 2 and not isBaz(2)
+        42 if first and not isBaz(v) and classify(Baz) == 20 and classify(2) == 2 and not isBaz(2) else 0
     """)
 
     check("""
@@ -51,7 +51,7 @@ with TemporaryDirectory() as tmp:
                 ordinal: 7
                 I64: (n) => n
         get := (v: Allowed | I64): ordinal | I64 => v
-        42 if inspect(get(First)) == 12 and inspect(Zero) == 7 and inspect(First + 0) == 2
+        42 if inspect(get(First)) == 12 and inspect(Zero) == 7 and inspect(First + 0) == 2 else 0
     """)
 
     # Range-generated variants and differently ordered explicit signatures interoperate.
@@ -69,7 +69,7 @@ with TemporaryDirectory() as tmp:
                 true: valueof(Name)
                 false: valueof(Count)
         widen := (b: Bool): U8@ | I64 => b
-        42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1
+        42 if number(read(Name)) == 65 and number(choose(false)) == 2 and number(true) == 5 and number(widen(true)) == 1 else 0
     """)
 
     (root / "geometry.at").write_text("struct Point: x: I64\n")
@@ -92,7 +92,7 @@ with TemporaryDirectory() as tmp:
         sample := Sample{geo.Point{41}}
         packet := Packet{sample}
         args := Arguments{sample, true}
-        42 if read(pass(packet)) == 41 and add(..args) == 42 and positive(sample)
+        42 if read(pass(packet)) == 41 and add(..args) == 42 and positive(sample) else 0
     """)
 
     check("""
@@ -113,7 +113,7 @@ with TemporaryDirectory() as tmp:
         update(&s, true)
         b := score(s.v)
         update(&s, false)
-        42 if a == 40 and b == 65 and score(s.v) == 2
+        42 if a == 40 and b == 65 and score(s.v) == 2 else 0
     """)
 
     check("""
@@ -121,14 +121,14 @@ with TemporaryDirectory() as tmp:
         choose := (p: ~I64@): Bool | I64 => count(p) or 2
         inspect := (v: Bool | I64): I64 =>
             match v:
-                Bool: (b) => 40 if b
+                Bool: (b) => 40 if b else 0
                 I64: (n) => n
         n: ~I64 := 0
         values: ~Bool | I64[] := [choose(&n), choose(&n), 0]
         values[2] = true
         p := &values[2]
         p@ = false
-        42 if inspect(values[0]) == 40 and inspect(values[1]) == 2 and inspect(values[2]) == 0 and n == 2
+        42 if inspect(values[0]) == 40 and inspect(values[1]) == 2 and inspect(values[2]) == 0 and n == 2 else 0
     """)
 
     check("""
@@ -142,7 +142,7 @@ with TemporaryDirectory() as tmp:
                 Bool: (b) => b
         feed := (x: I64 | Bool): Num | Bool | I64 => x
         forward := (x: Num | I64): Bool | I64 | Num => x
-        42 if read(feed(5)) == 6 and read(forward(Num{42})) == 42
+        42 if read(feed(5)) == 6 and read(forward(Num{42})) == 42 else 0
     """)
 
     check("""
@@ -157,7 +157,7 @@ with TemporaryDirectory() as tmp:
             match x:
                 U8: (b) => b
                 I64: 0
-        42 if encode(forward(Two)) == 1 and encode(Two) == 7 and byte("*"[0]) == 42
+        42 if encode(forward(Two)) == 1 and encode(Two) == 7 and byte("*"[0]) == 42 else 0
     """)
     check("""
         pick := (flag: Bool): U8 | Bool => 255 if flag else false
@@ -168,7 +168,7 @@ with TemporaryDirectory() as tmp:
         nullOrByte := (v: I64@ | U8): Bool => v is I64@
         b: U8 := 42
         v := pick(true)
-        42 if tag(42) == 2 and tag(b) == 1 and v is U8 and v == 255 and nullOrByte(0)
+        42 if tag(42) == 2 and tag(b) == 1 and v is U8 and v == 255 and nullOrByte(0) else 0
     """)
 
     check("""
@@ -192,7 +192,7 @@ with TemporaryDirectory() as tmp:
         v: I64@ | Bool := match pair:
             true: [42] if buffer[0] == 42 else false
             false: [0]
-        42 if pair and load(v) == 42 and buffer[0] == 42 and classify(0) == 4 and empty(0)
+        42 if pair and load(v) == 42 and buffer[0] == 42 and classify(0) == 4 and empty(0) else 0
     """)
     check("""
         struct Box: value: I64
@@ -205,7 +205,7 @@ with TemporaryDirectory() as tmp:
             match x:
                 I64: (i) => i
                 Bool: 2
-        42 if get({42}) == 42 and n(f(true)) + n(f(false)) == 42
+        42 if get({42}) == 42 and n(f(true)) + n(f(false)) == 42 else 0
     """)
 
     (root / "other.at").write_text("struct Point: x: I64\n")
@@ -222,7 +222,7 @@ with TemporaryDirectory() as tmp:
                 Node@: 10
                 Bool: 20
         node := Node{false}
-        42 if sum(a.Point{42}) == 42 and sum(b.Point{42}) == -42 and unpack(&node) == 10 and unpack(node.next) == 20
+        42 if sum(a.Point{42}) == 42 and sum(b.Point{42}) == -42 and unpack(&node) == 10 and unpack(node.next) == 20 else 0
     """)
     check("""
         enum First from 2 to 8 by 2: A; B
@@ -248,7 +248,7 @@ with TemporaryDirectory() as tmp:
                 InvalidInput: 20
                 InvalidReading: 30
         widened := (valid: Bool): I64 => 0 if valid else InvalidInput
-        42 if classify(encode(true, true)) == 10 and classify(encode(false, true)) == 20 and classify(encode(true, false)) == 30 and classify(widened(false)) == 10
+        42 if classify(encode(true, true)) == 10 and classify(encode(false, true)) == 20 and classify(encode(true, false)) == 30 and classify(widened(false)) == 10 else 0
     """)
     # All ordinary arms contribute, including guarded arms. Cleanup runs once.
     check("""
@@ -270,7 +270,7 @@ with TemporaryDirectory() as tmp:
         calls: ~I64 := 0
         a := score(choose(0, &calls)) == 1 and score(choose(1, &calls)) == 104
         b := score(choose(2, &calls)) == 42 and score(choose(3, &calls)) == 3
-        42 if a and b and calls == 4
+        42 if a and b and calls == 4 else 0
     """)
     # Already-tagged inputs can have different C layouts and overlapping sets.
     check("""
@@ -286,7 +286,7 @@ with TemporaryDirectory() as tmp:
             match choose(i):
                 Box: (b) => b.n
                 I64: (n) => n
-                Bool: (flag) => 10 if flag
+                Bool: (flag) => 10 if flag else 0
         score(0) + score(1) + score(2)
     """)
     check("""
@@ -303,13 +303,13 @@ with TemporaryDirectory() as tmp:
                 Bool: 1
                 U8@: 2
                 I64: 3
-        42 if classify(first(0)) == 1 and classify(first(1)) == 2 and classify(first(2)) == 3 and classify(second(4)) == 2
+        42 if classify(first(0)) == 1 and classify(first(1)) == 2 and classify(first(2)) == 3 and classify(second(4)) == 2 else 0
     """)
     check("""
         self := (n: I64) =>
             if n > 0: self(n - 1)
             else: false
-        narrow := (b: Bool) => 42 if not b
+        narrow := (b: Bool) => 42 if not b else 0
         narrow(self(3))
     """)
     check("""
@@ -322,19 +322,19 @@ with TemporaryDirectory() as tmp:
                 I64: (n) => n
                 U8@: (s) => s[0]
                 Bool: 0
-        42 if number(true) == 1 and number(false) == 66
+        42 if number(true) == 1 and number(false) == 66 else 0
     """)
     check("""
         side := (p: ~I64@): Bool => (p[0] += 1) > 0
         fallback := (b: Bool, p: ~I64@): I64 | Bool => value := b or (p[0] += 10); return value
         score := (v: Bool | I64): I64 =>
             match v:
-                Bool: (b) => 1 if b
+                Bool: (b) => 1 if b else 0
                 I64: (n) => n
         n: ~I64 := 0
         first := score(fallback(side(&n), &n))
         second := score(fallback(false, &n))
-        42 if first == 1 and second == 11 and n == 11
+        42 if first == 1 and second == 11 and n == 11 else 0
     """)
 
     check("""
@@ -360,7 +360,7 @@ with TemporaryDirectory() as tmp:
             match v:
                 Bool: 1
                 U8@: 2
-        42 if tag(f(0)) == 1 and tag(g(0)) == 2
+        42 if tag(f(0)) == 1 and tag(g(0)) == 2 else 0
     """)
 
     # Zero is both a valid reading and an error key. Short-circuiting and
@@ -374,7 +374,7 @@ with TemporaryDirectory() as tmp:
         invalid := (v: I64 | Error): Bool => v is Error and v == Invalid
         sample := choose(true)
         packed := sample + 42 if sample is I64 else 0
-        42 if pack(sample) + pack(choose(false)) == packed and invalid(Invalid) and not invalid(0)
+        42 if pack(sample) + pack(choose(false)) == packed and invalid(Invalid) and not invalid(0) else 0
     """)
 
     check("""
@@ -392,7 +392,7 @@ with TemporaryDirectory() as tmp:
             x := later()
             return x.x if x is geo.Point else x
         later := () => 1 if false else geo.Point{40}
-        42 if get(geo.Point{42}) == 42 and get(7) == 7 and guard(geo.Point{41}) == 42 and forward() == 40
+        42 if get(geo.Point{42}) == 42 and get(7) == 7 and guard(geo.Point{41}) == 42 and forward() == 40 else 0
     """)
 
     # A range tests membership even when ordinals share a tag. A call,
@@ -412,7 +412,7 @@ with TemporaryDirectory() as tmp:
         no := read(One, &calls) is Even
         other := read(0, &calls) is Even
         yesAgain := scalar(&calls) is Bool
-        42 if yes and not no and not other and accepts(One) and not accepts(0) and yesAgain and calls == 4
+        42 if yes and not no and not other and accepts(One) and not accepts(0) and yesAgain and calls == 4 else 0
     """)
 
     # A narrowed name designates the real payload storage, including the
@@ -428,7 +428,7 @@ with TemporaryDirectory() as tmp:
                 p[0]
             else: 0
         n: ~I64 := 41
-        42 if small(true, "*"[0]) == 42 and write(&n) == 42 and n == 42
+        42 if small(true, "*"[0]) == 42 and write(&n) == 42 and n == 42 else 0
     """)
 
     check("""
@@ -443,7 +443,7 @@ with TemporaryDirectory() as tmp:
             n: ~I64 := 0
             while v is Box and n == 0: n = v.n
             return n
-        42 if matches(Box{1}) and fallback(0) and loop(Box{42}) == 42
+        42 if matches(Box{1}) and fallback(0) and loop(Box{42}) == 42 else 0
     """)
 
     check("""
@@ -514,7 +514,7 @@ with TemporaryDirectory() as tmp:
             return Box{1}
         n: ~I64 := 0
         once := side(&n) is Result
-        42 if once and n == 1 and inspect(Box{40}) + grouped(2) == 42 and inspect(false) == 0 and grouped(true) == 1 and snapshot(Box{42}) == 42
+        42 if once and n == 1 and inspect(Box{40}) + grouped(2) == 42 and inspect(false) == 0 and grouped(true) == 1 and snapshot(Box{42}) == 42 else 0
     """)
     check("""
         enum Even from 0 to 6 by 2: Zero; Two
@@ -532,7 +532,7 @@ with TemporaryDirectory() as tmp:
         covered := (k: Odd | Even): I64 =>
             match k: Keys: 1
         lengths: I64[1 + (One is Keys)] := [2, 40]
-        42 if classify(Zero) == 10 and classify(0) == 20 and classify(One) == 30 and one(Two) == 1 and covered(One) == 1 and lengths[1] == 40
+        42 if classify(Zero) == 10 and classify(0) == 20 and classify(One) == 30 and one(Two) == 1 and covered(One) == 1 and lengths[1] == 40 else 0
     """)
     check("""
         alias CellPtr = ~Cell@
@@ -577,7 +577,7 @@ with TemporaryDirectory() as tmp:
                 Bool: 0
         n := 42; p := &n; slot := &p
         f: Load := read
-        inspect(slot) if f(slot) == p
+        inspect(slot) if f(slot) == p else 0
     """)
 
     (root / "a.at").write_text("import b\nalias First = b.Second\n")
@@ -606,7 +606,7 @@ with TemporaryDirectory() as tmp:
         ("alias Loop = Box | I64\nstruct Box: v: Loop", "recursive structure has no finite"),
         ("alias AB = I64 | Bool\nf := (v: AB | U8) => match v: AB: 0", "missing coverage"),
         ("alias AB = I64 | Bool\nf := (v: U8@) => v is AB", "cannot match the subject"),
-        ("alias AB = I64 | Bool\nf := (v: AB | U8) => if v is AB: &v", "bind the narrowed variant"),
+        ("alias AB = I64 | Bool\nf := (v: AB | U8) => if v is AB: &v\nelse: 0", "bind the narrowed variant"),
         ("f := (v: I64 | Bool) => v is U8@", "cannot match the subject"),
         ("f := (v: I64 | Bool) => v is MissingType", "unknown type"),
         ("f := (v: Bool) => v is", "expected a type name"),
@@ -615,9 +615,9 @@ with TemporaryDirectory() as tmp:
         ("f := (v: Bool | I64): I64 => b := v is I64; return v if b else 0", "expected type 'I64'"),
         ("f := (v: Bool | I64): I64 => x := v if v is I64 else 0; return v", "expected type 'I64'"),
         ("f := (v: Bool | I64): I64@ => &v if v is I64 else 0", "address of a value parameter"),
-        ("f := (v: Bool | I64) => if v is I64: v = 2", "requires writable storage"),
+        ("f := (v: Bool | I64) => if v is I64: v = 2\nelse: 0", "requires writable storage"),
         ("bad := (b: Bool): I64@ | Bool =>\n  n := 1\n  return &n if b else false", "cannot return the address of a local"),
-        ("grow := (b: Bool) => if v := grow(false): &v if b else 0", "recursive storage type"),
+        ("grow := (b: Bool) => if v := grow(false): &v if b else 0\nelse: 0", "recursive storage type"),
         ("f := (b: Bool): I64 => x := [1] if b else 0; return 42", "mixed array result types"),
         ('v: I64@ | Bool := [3, "no"]', "same type"),
         ("f := (): I64@ | Bool => [1]", "local array storage"),

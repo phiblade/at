@@ -100,7 +100,7 @@ another := (): I64 throws InvalidPort => throw InvalidPort{5}
 recovered := (x: I64) =>
     service.readAgain(x) ?:
         BadPort: (e) => e.value
-identity(42) if recovered(70000) == 70000 and recovered(80000) == 80000 and recovered(41) == 41
+identity(42) if recovered(70000) == 70000 and recovered(80000) == 80000 and recovered(41) == 41 else 0
 """)
     for name in ("ports", "service"):
         build("-c", name + ".at")
@@ -175,7 +175,7 @@ make := (n: I64) => Box{n}
     (root / "main.at").write_text("""import * as ops, increment from "./ops"
 func := ops.maker(1)
 result := ops.make(ops.twice(func, 38))
-42 if result.n == ops.twice(increment, 38) and func(1) == 2
+42 if result.n == ops.twice(increment, 38) and func(1) == 2 else 0
 """)
     build("-c", "ops.at")
     (root / "ops.at").unlink()

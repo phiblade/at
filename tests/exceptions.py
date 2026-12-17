@@ -40,7 +40,7 @@ with TemporaryDirectory() as temp:
         recovered := (x: I64) =>
             readAgain(x) ?:
                 ports.InvalidPort: (e) => e.value
-        42 if recovered(70000) == 70000 and recovered(80000) == 80000 and recovered(41) == 41
+        42 if recovered(70000) == 70000 and recovered(80000) == 80000 and recovered(41) == 41 else 0
     """)
     run()
 
@@ -354,7 +354,7 @@ with TemporaryDirectory() as temp:
                 *: @calls += 1
         b := tryAgain(&calls) !:
             Fault: 2
-        a + b if calls == 4
+        a + b if calls == 4 else 0
     """)
     run()
 
@@ -394,7 +394,7 @@ with TemporaryDirectory() as temp:
         checked := (): Checked => read
         v := run(true) ?:
             Fault: (e: Fault) => e.n
-        v if (read if true else checked()) == read
+        v if (read if true else checked()) == read else 0
     """)
     run()
 
@@ -490,7 +490,7 @@ with TemporaryDirectory() as temp:
             ports.InvalidPort: (e) => e.value
             Missing: 0
             *: calls += 10
-        42 if calls == 10 and value == 70000
+        42 if calls == 10 and value == 70000 else 0
     """)
     run()
 
@@ -509,7 +509,7 @@ with TemporaryDirectory() as temp:
             both() ?:
                 Primary: (err) => err.n + 1
                 Secondary: 0
-        42 if recover() == 42 and recover() == 42
+        42 if recover() == 42 and recover() == 42 else 0
     """), slots=2)
     run()
     build(joined + "\nboth()?\n", slots=2)
@@ -575,7 +575,7 @@ with TemporaryDirectory() as temp:
         even := (n: I64): Bool => true if n == 0 else odd(n - 1)
         odd := (n: I64): Bool => false if n == 0 else even(n - 1)
     """)
-    build(pure + "f := even\n42 if f(4)", slots=0)
+    build(pure + "f := even\n42 if f(4) else 0", slots=0)
     run()
     assert "struct at_exception" not in (root / "main.c").read_text()
     build(pure + "even(4)?", error="requires a fallible function")
@@ -628,7 +628,7 @@ with TemporaryDirectory() as temp:
             _: 0
         failed := work(-3, &count) ?:
             Issue: (e) => e.n
-        ok + count if failed == -3
+        ok + count if failed == -3 else 0
     """)
     run()
 
@@ -706,7 +706,7 @@ with TemporaryDirectory() as temp:
         three := () => blank() ?: LoadFault: (error) => error.code
         early := (): I64 =>
             return start() ?: LoadFault: return 42
-        42 if one() == 42 and early() == 42 and two() == 40 and three() == 0 and one() == 42
+        42 if one() == 42 and early() == 42 and two() == 40 and three() == 0 and one() == 42 else 0
     """), slots=3)
     run()
     build(wrappers + "start()?", slots=2)

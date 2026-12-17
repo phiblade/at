@@ -94,7 +94,7 @@ takeNewest := (code: ~I64@): I64 =>
 
 # Last digit of the sum of the decimal digits.
 checkDigit := (code: I64): I64 =>
-	higher := checkDigit(code / 10) unless code < 10
+	higher := checkDigit(code / 10) unless code < 10 else 0
 	return (code % 10 + higher) % 10
 
 # Preserve the first failing trace for inspection.

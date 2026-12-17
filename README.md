@@ -388,12 +388,12 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     return written
 > ```
 
-> **Recursion and an omitted `else`.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `higher` takes the integer default of zero. [trace.at](examples/point-demo/src/trace.at#L95-L98)
+> **Recursion and an explicit base case.** `checkDigit` sums decimal digits recursively. For a single digit, `unless` skips the recursive call and `else 0` supplies the sum of the remaining digits. [trace.at](examples/point-demo/src/trace.at#L95-L98)
 >
 > ```julia
 > # Last digit of the sum of the decimal digits.
 > checkDigit := (code: I64): I64 =>
->     higher := checkDigit(code / 10) unless code < 10
+>     higher := checkDigit(code / 10) unless code < 10 else 0
 >     return (code % 10 + higher) % 10
 > ```
 
@@ -589,14 +589,14 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 > milesToOrigin := Double(blocksToOrigin) * geo.milesPerBlock
 > ```
 
-> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. Equal values yield zero through the omitted `else`. [main.at](examples/point-demo/src/main.at#L23-L27)
+> **C callbacks.** C’s sort routine passes two `Void@` addresses. `I64@(left)` casts the first address to a read-only sample pointer, and the final `@` reads the integer. The comparator returns zero for equal values. [main.at](examples/point-demo/src/main.at#L23-L27)
 >
 > ```julia
 > compareReadings := (left: Void@, right: Void@): CInt =>
 >     a := I64@(left)@
 >     b := I64@(right)@
 >     if a < b: return -1
->     return 1 if a > b
+>     return 1 if a > b else 0
 > ```
 
 > **Element sizes.** `sizeof(I64)` supplies `qsort` with the width of each element in bytes. The C library reorders the samples in place using the At comparator, so the middle element is the median. [main.at](examples/point-demo/src/main.at#L102-L103)
@@ -634,7 +634,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
 > ```
 
-> **Exit status.** On failure the demo reports the first problem and tries to save the readings. The last expression supplies the program’s exit code. [main.at](examples/point-demo/src/main.at#L144-L150)
+> **Exit status.** On failure the demo reports the first problem and tries to save the readings. The final `if` supplies the exit code, so the success path needs an explicit `else: 0`. [main.at](examples/point-demo/src/main.at#L144-L151)
 >
 > ```julia
 > if not allPassed({route = routeOK, samples = samplesOK}):
@@ -644,6 +644,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 >     if trace.saveReadings("route-failure.txt", readings, CSize(sizeof(readings) - 1)): text.write("saved route-failure.txt\n")
 >     else: trace.showSavedReadings("route-failure.txt")
 >     status
+> else: 0
 > ```
 
 </details>
