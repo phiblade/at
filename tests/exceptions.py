@@ -89,6 +89,47 @@ with TemporaryDirectory() as temp:
     build(mixed + "relay(0)!")
     run(1, "main.at:5: uncaught Issue")
 
+    # Each node reports only its own message. The unterminated buffer must
+    # stop before the next field, and the pointer text is not a format string.
+    messages = dedent("""
+        struct Cause: message: CChar@
+        struct Wrapper: seed: I64
+        struct Cleanup: message: CChar[3]; secret: CChar[4]
+        fail := (): I64 throws Cause! => panic Cause{"could not read 50% of %s"}
+        wrap := (): I64 throws Wrapper => fail() !: Cause: Wrapper({42})
+        close := (): Void throws Cleanup => throw Cleanup{[65, 66, 67], "xyz"}
+    """)
+    build(messages + "wrap() ?: *: close()?", slots=3)
+    assert run(1).stderr.splitlines() == [
+        "main.at:5: uncaught Wrapper",
+        "main.at:4: caused by panic Cause: could not read 50% of %s",
+        "main.at:6: cleanup also raised Cleanup: ABC",
+    ]
+    build(messages + "fail() !: Cause: 42")
+    assert run().stderr == ""
+
+    build(messages + dedent("""
+        reset := (): Void throws Cleanup! => panic Cleanup{[88, 0, 89], "xyz"}
+        fail() !: *: reset()!
+    """), slots=2)
+    assert run(1).stderr.splitlines() == [
+        "main.at:4: uncaught panic Cause: could not read 50% of %s",
+        "main.at:8: cleanup also panicked with Cleanup: X",
+    ]
+
+    # Reuse a single slot, including when the second failure has no message.
+    for field, value in [("CChar@", "0"), ("CChar@", '""'), ("~CChar[4]", "[0, 65, 66, 67]"),
+                         ("I64", "42"), ("U8@", '"private"')]:
+        build(f"""
+            struct First: message: CChar@
+            first := (): I64 throws First => throw First{{"already handled"}}
+            struct Fault: message: {field}
+            stop := (): I64 throws Fault! => panic Fault{{{value}}}
+            first() ?: First: 0
+            stop()!
+        """)
+        assert run(1).stderr == "main.at:4: uncaught panic Fault\n"
+
     # Grouped labels share recovery or wrapping, while each cause keeps its tag and kind.
     grouped = mixed + dedent("""
         import ports

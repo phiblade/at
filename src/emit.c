@@ -1731,6 +1731,51 @@ static void emit_shift_count_check(FILE *out, const Expr *e)
     fputs(") * CHAR_BIT, \"shift count must be nonnegative and less than the left operand's width\");\n", out);
 }
 
+/* Inspect the stored payload only when reporting an uncaught failure. No
+   extra data travels with a throw or occupies space in the exception pool. */
+static void emit_exception_line(FILE *out, const Program *program)
+{
+    bool messages = false;
+    for (Alternative *a = program->exception_types; a; a = a->next) {
+        const Type *type = a->type;
+        const Member *m = type->record->fields;
+        while (m && !token_is(m->name, "message")) m = m->next;
+        if (!m) continue;
+        const Type *field = m->type.resolved;
+        if (field->pointee != &native_types[N_CHAR].type &&
+            field->element != &native_types[N_CHAR].type) continue;
+
+        if (!messages) {
+            fputs("        const char *at_message = NULL;\n"
+                  "        size_t at_limit = SIZE_MAX;\n"
+                  "        switch (e->tag) {\n", out);
+            messages = true;
+        }
+        fprintf(out, "        case %u: at_message = ", type->tag);
+        if (program->separate) {
+            fputs("((const ", out);
+            emit_type(out, type);
+            fputs(" *)e->data)->", out);
+        } else fprintf(out, "e->data.e%u.", type->tag);
+        name(out, type->record->native ? "" : "at_field_", m->name);
+        if (field->element) fprintf(out, ".items; at_limit = %" PRId64, field->length);
+        fputs("; break;\n", out);
+    }
+    if (!messages) {
+        fputs("        fprintf(stderr, \"%s:%d: %s%s\\n\", e->file, e->line, kind, e->name);\n", out);
+        return;
+    }
+    fputs("        }\n"
+          "        fprintf(stderr, \"%s:%d: %s%s\", e->file, e->line, kind, e->name);\n"
+          "        if (at_message && *at_message) {\n"
+          "            size_t n = 0;\n"
+          "            while (n < at_limit && at_message[n]) ++n;\n"
+          "            fputs(\": \", stderr);\n"
+          "            fwrite(at_message, 1, n, stderr);\n"
+          "        }\n"
+          "        fputc('\\n', stderr);\n", out);
+}
+
 static void emit_exception_runtime(FILE *out, const Program *program)
 {
     if (!program->exception_types) return;
@@ -1756,9 +1801,9 @@ static void emit_exception_runtime(FILE *out, const Program *program)
         fputs(program->separate ? "};\n" : "    } data;\n};\n", out);
     }
     fputs("static void at_report(const struct at_exception *e, const char *kind)\n"
-          "{\n    for (; e; e = e->next) {\n"
-          "        fprintf(stderr, \"%s:%d: %s%s\\n\", e->file, e->line, kind, e->name);\n"
-          "        if (e->cause) at_report(e->cause, e->cause->panic ? \"caused by panic \" : \"caused by \");\n"
+          "{\n    for (; e; e = e->next) {\n", out);
+    emit_exception_line(out, program);
+    fputs("        if (e->cause) at_report(e->cause, e->cause->panic ? \"caused by panic \" : \"caused by \");\n"
           "        if (e->next) kind = e->next->panic ? \"cleanup also panicked with \" : \"cleanup also raised \";\n"
           "    }\n}\n"
           "static inline int at_uncaught(const struct at_exception *e)\n"
