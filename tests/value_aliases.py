@@ -42,7 +42,7 @@ with TemporaryDirectory() as temp:
         "a: LocalNumber := callback(1)\n"
         "b := advance(1)\n"
         "c := local(1)\n"
-        "c if a == 40 and b == 41 and api.count == 42\n"
+        "c if a == 40 and b == 41 and api.count == 42 else 0\n"
     )
     check("alias run = f\nf := (): I64 => 42\nrun()\n")
     check("alias a = b\nalias b = a\n", error="cyclic type alias")

@@ -1853,23 +1853,6 @@ static TypeRef optional_result(Parser *p)
     return result;
 }
 
-/* A final if with no else produces its result type's zero on the false path.
-   If its true arm only transfers control, take that type from the other exits. */
-static void mark_result_context(Expr *value, Expr *wrapper)
-{
-    if (!value) return;
-    if (value->kind == CONDITIONAL) {
-        Conditional *branch = value->branch;
-        if (!retains_condition(value) && !branch->no.first)
-            branch->zero_context = wrapper;
-        mark_result_context(body_result(&branch->yes), wrapper);
-        mark_result_context(body_result(&branch->no), wrapper);
-    } else if (value->kind == MATCH) {
-        for (MatchArm *arm = value->match->arms; arm; arm = arm->next)
-            if (!arm->lambda) mark_result_context(body_result(&arm->body), wrapper);
-    }
-}
-
 static Match *result_arms(const Expr *expr)
 {
     if (expr->kind == MATCH) return expr->match;
@@ -1922,10 +1905,8 @@ static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t ind
     block.body = *body;
     wrapper->result_block = &allocate(p)->return_block;
     *wrapper->result_block = block;
-    for (Expr *site = block.sites; site; site = site->returned.next) {
+    for (Expr *site = block.sites; site; site = site->returned.next)
         site->returned.target = wrapper->result_block;
-        mark_result_context(site->returned.value, wrapper);
-    }
     include_body(p, wrapper, body);
     *body = (Body){0};
     append_statement(p, body)->expr = wrapper;
@@ -4015,15 +3996,6 @@ static TypeSources type_sources(Expr *expr)
     return (TypeSources){.first = expr->type_source, .second = expr->second_type_source};
 }
 
-static TypeSources type_dependencies(Expr *expr)
-{
-    TypeSources sources = type_sources(expr);
-    if (expr->kind == CONDITIONAL && infers_branch_type(expr) && expr->branch->zero_context &&
-        (!sources.first->type_known || sources.first->type == &never_type))
-        sources.second = expr->branch->zero_context;
-    return sources;
-}
-
 static Expr *next_source(TypeSources *sources)
 {
     while (sources->returns) {
@@ -4318,8 +4290,6 @@ static Type *concrete_result(Parser *p, Expr *value, Type *contract)
         common = t;
     }
     if (common && common->closure) {
-        if (value->kind == CONDITIONAL && !alternative_value(value))
-            fail(p, value->token, "a capturing function result requires an else value");
         value->expected = value->type = common;
         value->type_known = true;
         if (value->kind == RESULT_BLOCK) value->result_block->expected = common;
@@ -5230,6 +5200,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         if (branch->no.first) {
             nested.condition_true = false;
             resolve_body(p, &branch->no, nested, arm_context, !expr->discarded);
+        } else if (!expr->discarded && !retains_condition(expr)) {
+            fail(p, expr->token, expr->token.kind == TOK_UNLESS ?
+                 "a value-producing 'unless' requires an explicit else" :
+                 "a value-producing 'if' requires an explicit else");
         }
         if (!expr->discarded) {
             /* A computed array retains its value until the pointer conversion. */
@@ -5406,7 +5380,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 break;
     bool ready = true;
     if (expr->type_source) {
-        TypeSources sources = type_dependencies(expr);
+        TypeSources sources = type_sources(expr);
         for (Expr *source; (source = next_source(&sources)); )
             if (!source->type_known) {
                 ready = false;
@@ -5519,14 +5493,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
     if (expr->kind == RESULT_BLOCK || infers_branch_type(expr)) {
         BranchTypes types = {0};
         collect_sources(p, &types, expr);
-        Type *type = joined_type(p, &types);
-        if (type == &never_type && expr->kind == CONDITIONAL && !expr->branch->no.first &&
-            !retains_condition(expr)) {
-            Expr *context = expr->branch->zero_context;
-            if (context) return context->type ? context->type : &never_type;
-            if (expr->contains_return) return &i64_type;
-        }
-        return type;
+        return joined_type(p, &types);
     }
     Type *type = expr->type_source->type;
     if (!type || (expr->second_type_source && !expr->second_type_source->type))
@@ -5675,21 +5642,9 @@ static void solve_component(Parser *p, Inference *first, Inference *after)
             }
         }
         if (changed) continue;
-        /* Preserve the I64 default for recursion with no concrete base type.
-           An implicit zero on a recursive return path also needs this seed. */
-        if (untyped_call) {
-            untyped_call->type = &i64_type;
-            continue;
-        }
-        for (Inference *f = first; f != after; f = f->next) {
-            Expr *e = f->expr;
-            if (e->kind == CONDITIONAL && e->contains_return && e->type == &never_type &&
-                e->branch->zero_context && e->branch->zero_context->type == &never_type) {
-                e->branch->zero_context = NULL;
-                changed = true;
-            }
-        }
-        if (!changed) break;
+        /* Preserve the I64 default for recursion with no concrete base type. */
+        if (!untyped_call) break;
+        untyped_call->type = &i64_type;
     }
 }
 
@@ -5753,7 +5708,7 @@ static void infer_type(Parser *p, Expr *expr)
                 fail(p, expr->token, "reflection needs a known type; annotate the function result");
             Inference *f = &allocate(p)->inference;
             ++index;
-            *f = (Inference){.expr = expr, .sources = type_dependencies(expr), .index = index,
+            *f = (Inference){.expr = expr, .sources = type_sources(expr), .index = index,
                              .low = index, .parent = frame, .next = stack};
             expr->inference = f;
             frame = stack = f;
@@ -7677,9 +7632,6 @@ static bool check_files(Parser *p) {
                 }
             }
             if (e->kind == CONDITIONAL) {
-                if (!e->discarded && !e->branch->no.first && !retains_condition(e) &&
-                    needs_initializer(e->type))
-                    fail(p, e->token, "this result type requires an explicit else");
                 if (retains_condition(e)) {
                     Expr *condition = e->branch->condition;
                     if (!condition->truth_test) check_condition(p, condition);

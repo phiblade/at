@@ -33,7 +33,7 @@ with TemporaryDirectory() as temp:
             total: ~I64 := 0
             for by from in.from to in.to by in.by: total += by
             return total
-        42 if sum({2, 14, 2}) == 42 and sum({12, 0, -2}) == 42
+        42 if sum({2, 14, 2}) == 42 and sum({12, 0, -2}) == 42 else 0
     """)
     run()
 
@@ -55,7 +55,7 @@ with TemporaryDirectory() as temp:
         for n from n to (n = n + 12) by (by = by + n / 7):
             total = total + n
             by = 0
-        42 if total == 42 and n == 14 and by == 0
+        42 if total == 42 and n == 14 and by == 0 else 0
     """)
     run()
     build("""
@@ -64,6 +64,7 @@ with TemporaryDirectory() as temp:
             for i from (n = 1) to 3:
                 for i from i to 2: n = n + i
             n
+        else: 0
         result
     """)
     run()
@@ -77,7 +78,7 @@ with TemporaryDirectory() as temp:
         up := count(hi - 1, hi, 2) == 1 and count(lo, hi, hi) == 3
         down := count(lo + 1, lo, -2) == 1 and count(hi, lo, lo) == 2
         empty := count(1, 1, 1) == 0 and count(1, 2, -1) == 0 and count(2, 1, 1) == 0
-        42 if up and down and empty
+        42 if up and down and empty else 0
     """)
     run()
     subprocess.run([os.environ.get("CC") or "cc", "-std=c11", "-pedantic-errors", "-O2",
@@ -91,7 +92,7 @@ with TemporaryDirectory() as temp:
     build("import lib\nlib.count(0)")
     run(1, "lib.at:2: range step must be nonzero")
 
-    for step in ["0", "-0", "(6 % 3)", "not 1", "3 <= 2", "1 if false", "0 and (1 / 0)",
+    for step in ["0", "-0", "(6 % 3)", "not 1", "3 <= 2", "1 if false else 0", "0 and (1 / 0)",
                  "to - by", "(-9223372036854775808 / 2) + 4611686018427387904"]:
         build(f"to := 3 * -2\nby := to\nfor i from 0 to 10 by {step}: i", "range step must be nonzero")
 

@@ -47,7 +47,7 @@ with TemporaryDirectory() as tmp:
         "f := $dep.math.calc.get\n"
         "42 if f(read(entry)) == 42 and $loose.tools.check() == 1 and "
         "readKey($dep.Answer) == 42 and $dep.Codes[$dep.First] == 7 and "
-        "$stdlib.abs(-1) == 1 and nameof(Item)[0] == 73\n"
+        "$stdlib.abs(-1) == 1 and nameof(Item)[0] == 73 else 0\n"
     )
     check("$dep.get($dep.counter) + $loose.tools.check()\n")
     check("$dep.get($dep.counter) + $loose.tools.check()\n",

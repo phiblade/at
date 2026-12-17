@@ -47,7 +47,7 @@ with TemporaryDirectory() as tmp:
         "plain: P := p\n"
         "geometry.count = geometry.count + 1\n"
         "f(plain) if geometry.count == 42 and nested.worker.answer() == 1 and "
-        "read(geometry.Normal) == 41 and geometry.Reading[geometry.Special] == 7\n"
+        "read(geometry.Normal) == 41 and geometry.Reading[geometry.Special] == 7 else 0\n"
     )
     check("nested.worker.answer() + helpers.number\n")
     check("import geometry\ngeometry.answer(geometry.Point{41})\n")

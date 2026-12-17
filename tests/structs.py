@@ -70,7 +70,7 @@ with TemporaryDirectory() as temp:
         n := 42
         rows: Row[] := [{&n}]
         p := &rows[0]
-        rows[0].value@ if @p.value == &n
+        rows[0].value@ if @p.value == &n else 0
     """)
     build(point + "struct Box: point: ~Point\n"
           "set := (p: ~I64@): I64 => p@ = 42; return p@\n"
@@ -84,7 +84,7 @@ with TemporaryDirectory() as temp:
           "\tstored := @(p if choose(calls) else q).x += 1\n\treturn stored\n"
           "a: ~Point := {40}; b: ~Point := {10}; calls: ~I64 := 0\n"
           "first := bump(&a, &b, &calls); second := bump(&a, &b, &calls)\n"
-          "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11")
+          "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11 else 0")
 
     for source, error in [
         ("f := (p: Point@) => p@.x", "use prefix dereference before field access"),
@@ -117,7 +117,7 @@ with TemporaryDirectory() as temp:
         head.next = &tail
         copy := head
         head.next = 0
-        sum(&copy) if head.next == 0
+        sum(&copy) if head.next == 0 else 0
     """)
     build("""
         struct Buffer: data: ~I64@; count: I64
@@ -177,7 +177,7 @@ with TemporaryDirectory() as temp:
         other: ~I64 := 1
         c: ~Cursor := {&old}
         c.data[0] += redirect(&c, &other)
-        42 if old == 42 and other == 1 and c.data == &other
+        42 if old == 42 and other == 1 and c.data == &other else 0
     """)
     for source, error in [
         ("struct S: p: Missing@", "unknown type"),

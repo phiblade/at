@@ -62,7 +62,7 @@ with TemporaryDirectory() as tmp:
             device.dispatch(increment, &packet)
             device.dispatch((p: ~device.Packet@): Void => @p.reading += 1, &packet)
             ok := device.packet_alignment() == CSize(alignof(device.Packet)) and device.packet_size() == CSize(sizeof(device.Packet))
-            packet.reading if ok and device.cleared(&packet)
+            packet.reading if ok and device.cleared(&packet) else 0
         """)
         run()
         build('import device\np: device.Packet := {3}\n0', error='use field labels')
@@ -76,7 +76,7 @@ with TemporaryDirectory() as tmp:
             (root / 'meta.at').write_text(f'import macros\nignore := (bytes: CSize) => 42\n'
                                           f'answer := ignore(macros.{macro})\n')
             build('import meta\nmeta.answer', error='constant' if macro == 'DYNAMIC_BYTES' else None)
-        build('import macros\n42 if macros.DYNAMIC_BYTES == macros.PACKET_BYTES')
+        build('import macros\n42 if macros.DYNAMIC_BYTES == macros.PACKET_BYTES else 0')
         run()
         (root / 'wrong.at').write_text('header "sdk/device.h"\ntype Packet: reading: CFloat\n')
         build('import wrong\n0', error='incompatible native field reading')
@@ -106,7 +106,7 @@ with TemporaryDirectory() as tmp:
         echo(first)
         echo(b"!")
         last := io.getchar()
-        42 if first == 255 and last < 0
+        42 if first == 255 and last < 0 else 0
     """)
     run(stdin=b'\xff', stdout=b'\xff!')
 
@@ -120,7 +120,7 @@ with TemporaryDirectory() as tmp:
         byte := io.fgetc(source)
         written := io.fputc(byte, out)
         reported := io.fputs("diagnostic\n", errors())
-        42 if written == 255 and reported >= 0 and io.fflush(out) == 0
+        42 if written == 255 and reported >= 0 and io.fflush(out) == 0 else 0
     """, '--emit-c')
     run(stdin=b'\xff', stdout=b'\xff', stderr=b'diagnostic\n')
 
@@ -136,7 +136,7 @@ with TemporaryDirectory() as tmp:
         import @cstdlib
         pick := (v: CInt | I64): I64 => v if v is CInt else 0
         flag: Bool | CInt := 2
-        42 if pick(cstdlib.abs(-42)) == 42 and pick(42) == 0 and flag is CInt
+        42 if pick(cstdlib.abs(-42)) == 42 and pick(42) == 0 and flag is CInt else 0
     """)
     run()
     build("import @cstdlib\nn: I64 := 42\ncstdlib.abs(n)", error="expected type 'CInt'")
@@ -177,7 +177,7 @@ with TemporaryDirectory() as tmp:
             read := load(again)
             closed := io.fclose(again)
             read and closed == 0
-        42 if saved and ok and contents and io.fopen("missing", "rb") == 0
+        42 if saved and ok and contents and io.fopen("missing", "rb") == 0 else 0
     """, '--emit-c')
     run()
     assert (root / '猫.bin').read_bytes() == b'A\0\xff'
@@ -192,7 +192,7 @@ with TemporaryDirectory() as tmp:
         else:
             count := io.fwrite(matrix, 3, 2, stream)
             closed := io.fclose(stream)
-            42 if count == 2 and closed == 0
+            42 if count == 2 and closed == 0 else 0
     """)
     run()
     assert (root / 'matrix.bin').read_bytes() == bytes(range(1, 7))
@@ -204,7 +204,7 @@ with TemporaryDirectory() as tmp:
         stream := cstdio.tmpfile()
         x := 42
         tagOK := erased(&x) and specific(&x) and erased([1, 2]) and specific([1, 2])
-        42 if stream != 0 and cstdio.fclose(stream) == 0 and tagOK
+        42 if stream != 0 and cstdio.fclose(stream) == 0 and tagOK else 0
     """)
     run()
 
@@ -223,7 +223,7 @@ with TemporaryDirectory() as tmp:
         slot: ~I64~@ := &value
         nested := ~I64~@@(~Void@(&slot))
         indirect := bridge.Read@(Void@(&ptr))
-        42 if recover(I64, raw) == 42 and nested@@ == 42 and indirect@@ == 42 and I64@(0) == 0
+        42 if recover(I64, raw) == 42 and nested@@ == 42 and indirect@@ == 42 and I64@(0) == 0 else 0
     """)
     run()
 
@@ -258,7 +258,7 @@ with TemporaryDirectory() as tmp:
             clear(stream)
             byte := stdio.fgetc(stream)
             closed := stdio.fclose(stream)
-            42 if repeat and bytes[0] == 1 and bytes[1] == stored and read@ == 42 and ptr == &bytes[0] and bridge.Bytes(0) == 0 and byte == 42 and closed == 0
+            42 if repeat and bytes[0] == 1 and bytes[1] == stored and read@ == 42 and ptr == &bytes[0] and bridge.Bytes(0) == 0 and byte == 42 and closed == 0 else 0
     """, '--emit-c')
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-o', 'main'],
@@ -293,7 +293,7 @@ with TemporaryDirectory() as tmp:
         seedWith(stdlib.srand, 11)
         first := stdlib.rand()
         seedWith(stdlib.srand, 11)
-        42 if byte == 42 and calls == 1 and first == stdlib.rand()
+        42 if byte == 42 and calls == 1 and first == stdlib.rand() else 0
     """, '--link-object', 'callbacks.o')
     run()
 
@@ -359,7 +359,7 @@ with TemporaryDirectory() as tmp:
         first := seen(0) ?: errors.E: (e: errors.E) => e.input
         ok := errors.adapter(twice, 21)
         errors.take_failure()?
-        ok if first == -1
+        ok if first == -1 else 0
     ''', '--cc-arg', '-I.', '--exception-slots', '1')
     run()
     (root / 'bad.at').write_text('header "sdk/device.h"\n' + fallible +
@@ -407,7 +407,7 @@ with TemporaryDirectory() as tmp:
         s.strcat(buf, "3")
         expected: U8[] := [65, 0, 66, 255]
         ok := s.strlen("猫") == 3 and s.strncmp(buf, "1234", 3) == 0 and cstdlib.atoi(buf) == 123
-        42 if ok and digit(b"3") != 0 and digit(EOF) == 0 and c.toupper(b"a") == b"A" and copy[0] == 33 and s.memcmp(&copy[1], expected, 4) == 0
+        42 if ok and digit(b"3") != 0 and digit(EOF) == 0 and c.toupper(b"a") == b"A" and copy[0] == 33 and s.memcmp(&copy[1], expected, 4) == 0 else 0
     """)
     run()
 
@@ -429,7 +429,7 @@ with TemporaryDirectory() as tmp:
             closed := io.fclose(file)
             moved := io.rename("seek.tmp", "seek.done")
             removed := io.remove("seek.done")
-            42 if missing == 0 and initial != afterOpen and written >= 0 and size == 8 and seek == 0 and read and closed == 0 and moved == 0 and removed == 0
+            42 if missing == 0 and initial != afterOpen and written >= 0 and size == 8 and seek == 0 and read and closed == 0 and moved == 0 and removed == 0 else 0
     """)
     run()
 
@@ -442,7 +442,7 @@ with TemporaryDirectory() as tmp:
         split := geometry.modf
         whole: ~CDouble := 0.0
         part := split(42.5, &whole)
-        42 if geometry.length(3.0, 4.0) == 5.0 and whole == 42.0 and part == 0.5
+        42 if geometry.length(3.0, 4.0) == 5.0 and whole == 42.0 and part == 0.5 else 0
     """, '--emit-c')
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-lm', '-o', 'main'],
@@ -484,7 +484,7 @@ with TemporaryDirectory() as tmp:
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
         cells: I64[U8(258)] := [41, 42]
-        42 if byte == 44 and n == 300 and cells[1] == 42 and choose(U8(Start)) and Count(byte) == 44
+        42 if byte == 44 and n == 300 and cells[1] == 42 and choose(U8(Start)) and Count(byte) == 44 else 0
     """)
     run()
     build("""
@@ -494,7 +494,7 @@ with TemporaryDirectory() as tmp:
         use := (U8: Unary) => U8(300)
         identity := (x: I64) => x
         wide: CULongLong := 18446744073709551615
-        42 if use(identity) == 300 and narrow() == 255 and U8(wide) == U8(18446744073709551615)
+        42 if use(identity) == 300 and narrow() == 255 and U8(wide) == U8(18446744073709551615) else 0
     """)
     run()
     for source in ('U8()', 'U8(1, 2)', 'U8(..[1])'):
@@ -516,10 +516,10 @@ with TemporaryDirectory() as tmp:
         cells: I64[I64(2.9)] := [40, 2]
         precise := F64(F32(16777217))
         explicitLoss := F64(0xffffffffffffffff)
-        result := cells[0] + cells[1] if calls == 1 and scale == 1.0
+        result := cells[0] + cells[1] if calls == 1 and scale == 1.0 else 0
         truncates := whole(-42.75) == -42 and U8(-0.9) == 0 and I8(-128.75) == -128 and U8(255.9) == 255
         rounds := precise == 16777216.0 and explicitLoss == 18446744073709551616.0
-        42 if result == 42 and truncates and rounds and F64(Third) == 3.0
+        42 if result == 42 and truncates and rounds and F64(Third) == 3.0 else 0
     """, '--emit-c')
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-O2', 'main.c', '-o', 'strict'], cwd=root, check=True)
@@ -529,14 +529,14 @@ with TemporaryDirectory() as tmp:
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-c', 'main.c'], cwd=root, check=True)
     build('x: F64 := 1.5\ny: I64 := x\ny', error="expected type 'I64'")
-    build('side := () => 1\na: I64[I64(F64(if true: side(); 2))] := [1, 2]\n42',
+    build('side := () => 1\na: I64[I64(F64(if true: side(); 2\nelse: 0))] := [1, 2]\n42',
           error='array length must be a compile-time integer')
     for kind, value in [('I8', '128.0'), ('U8', '-1.0'), ('I64', '9223372036854775808.0'),
                         ('U64', '18446744073709551615.0'), ('CUInt', '-3.5'),
                         ('I64', '0.0 / 0.0'), ('CSize', '1.0 / 0.0'),
                         ('I8', 'F32(127.9999999)'), ('I8', '128.0 if true else 0.0')]:
         build(f'x := {value}\ny := {kind}(x)\n42', error='float-to-integer cast outside')
-    build('lo := I64(-9223372036854775808.0)\nhi := U64(18446744073709549568.0)\n42 if lo == -9223372036854775808 and hi == 18446744073709549568')
+    build('lo := I64(-9223372036854775808.0)\nhi := U64(18446744073709549568.0)\n42 if lo == -9223372036854775808 and hi == 18446744073709549568 else 0')
     run()
 
     # The compiler running the generated program determines native int width.
@@ -545,11 +545,11 @@ with TemporaryDirectory() as tmp:
     build(f"n: ~CInt := -1; n <<= {int_bits}; 42", error="shift count must be")
     build(f"CUInt(1) >> {int_bits}", error="shift count must be")
     build("n := CUInt(-1); x: ~U8 := 1; x <<= n", error="shift count must be")
-    build("42 if (CInt(-3) << 1) == -6 and (CUInt(3) >> 1) == 1")
+    build("42 if (CInt(-3) << 1) == -6 and (CUInt(3) >> 1) == 1 else 0")
     run()
     if int_bits < 64:
         limit = (1 << (int_bits - 1)) - 1
-        build(f"import @cstdlib\nn := cstdlib.abs({limit})\n42 if n + 1 == {limit + 1}")
+        build(f"import @cstdlib\nn := cstdlib.abs({limit})\n42 if n + 1 == {limit + 1} else 0")
         run()
         for kind in ('CInt', 'CInt | Bool'):
             build(f'n: {kind} := {limit + 1}\n42', error='literal outside target CInt range')
@@ -565,7 +565,7 @@ with TemporaryDirectory() as tmp:
         r := &x; w := &y
         dst: CInt~@ := 0; out: ~CInt~@ := 0
         got := redirect(&r, &w, &dst, &out)
-        got + y if dst == &x and out == &y
+        got + y if dst == &x and out == &y else 0
     """, '--link-object', 'slots.o', '--emit-c')
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-include', 'slots.h',
                     'main.c', 'slots.o', '-o', 'main'], cwd=root, check=True)
@@ -646,7 +646,7 @@ with TemporaryDirectory() as tmp:
     (root / 'scalars.h').write_text('\n'.join(header))
     (root / 'scalars.c').write_text('\n'.join(definitions))
     subprocess.run([cc, '-std=c11', '-c', 'scalars.c', '-o', 'scalars.o'], cwd=root, check=True)
-    build('\n'.join(declarations + checks + ['42 if ' + result]), '--emit-c', '--link-object', 'scalars.o')
+    build('\n'.join(declarations + checks + ['42 if ' + result + ' else 0']), '--emit-c', '--link-object', 'scalars.o')
     run()
     subprocess.run([cc, '-std=c11', '-pedantic-errors', '-include', 'scalars.h', 'main.c',
                     'scalars.o', '-o', 'main'], cwd=root, check=True)
@@ -675,7 +675,7 @@ with TemporaryDirectory() as tmp:
         total: U64 := 18446744073709551615 + 1
         tags := tag(frame.sequence) == 1 and tag(CUInt(0)) == 2
         fields := seq == 0 and frame.delta == -2 and widen(p[0]) == 65535
-        42 if tags and fields and consume(I16(41)) == 42 and data[1] == 32767 and total == 0 and matchMax()
+        42 if tags and fields and consume(I16(41)) == 42 and data[1] == 32767 and total == 0 and matchMax() else 0
     """)
     run()
     for bits in (8, 16, 32):
@@ -705,7 +705,7 @@ with TemporaryDirectory() as tmp:
         n: Short := -5
         f: Float := 1.5
         total := add(41.75, half(f))
-        42 if sum(20, 22) == 42 and big + 1 == 0 and take(n) and take(total)
+        42 if sum(20, 22) == 42 and big + 1 == 0 and take(n) and take(total) else 0
     """)
     run()
     build("""
@@ -713,7 +713,7 @@ with TemporaryDirectory() as tmp:
         isMax := (v: Bool | ULongLong) => v == 18446744073709551615 if v is CULongLong else false
         n: F32 := 1.25
         d := 2.5
-        42 if d is F64 and n * 2 == d and asLong(-5) == -5 and isMax(18446744073709551615)
+        42 if d is F64 and n * 2 == d and asLong(-5) == -5 and isMax(18446744073709551615) else 0
     """)
     run()
     build('x: LongLong := -1\ny: ULongLong := x\n42', error='does not fit CULongLong')

@@ -45,7 +45,7 @@ with TemporaryDirectory() as temp:
             data[1].value = 25
             result := I64(data[0].marker) + data[1].value
             stdlib.free(data)
-            return result if calls == 2
+            return result if calls == 2 else 0
         run()
     """)
     check("""
@@ -85,7 +85,7 @@ with TemporaryDirectory() as temp:
         smaller := realloc(five, 2)
         total := smaller[0].marker + smaller[0].value + smaller[1].marker + smaller[1].value
         $stdlib.free(smaller)
-        total if ok
+        total if ok else 0
     """)
     check("""
         redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@): I64 =>
@@ -104,13 +104,13 @@ with TemporaryDirectory() as temp:
         answer := @again + @first
         $stdlib.free(again)
         $stdlib.free(other)
-        answer if ok
+        answer if ok else 0
     """)
     check("""
         missing := (): ~I64@
         n: ~I64 := 0
         bytes := sizeof(realloc(missing(), n += 1))
-        42 if bytes == sizeof(I64@) and n == 0
+        42 if bytes == sizeof(I64@) and n == 0 else 0
     """)
 
     class Padded(ctypes.Structure):
@@ -128,11 +128,11 @@ with TemporaryDirectory() as temp:
         small := sizeof(missing()) + sizeof(x += 1) + sizeof(@p)
         same := sizeof(Callback) == sizeof((i: I64) => missing())
         ok := sizeof(data) == sizeof(I64[2][3]) and sizeof(data[0]) == 24 and sizeof(bytes) == 8
-        42 if same and ok and x == 0 and small == 17 and sizeof(~I64@@) == POINTER and sizeof(Padded) == PADDED
+        42 if same and ok and x == 0 and small == 17 and sizeof(~I64@@) == POINTER and sizeof(Padded) == PADDED else 0
     """.replace("POINTER", str(ctypes.sizeof(ctypes.c_void_p))).replace("PADDED", str(ctypes.sizeof(Padded))))
 
     (root / "startup.at").write_text("bytes := sizeof(read())\nread := () => later\nlater := 42\n")
-    check("import startup\n42 if startup.bytes == 8")
+    check("import startup\n42 if startup.bytes == 8 else 0")
     check("""
         alias Number = I64
         sizeOfLocal := (Number: U8) => sizeof(Number)
@@ -155,7 +155,7 @@ with TemporaryDirectory() as temp:
         else:
             answer = @resized
             $stdlib.free(resized)
-        answer if zero and negative and overflow and wide
+        answer if zero and negative and overflow and wide else 0
     """)
     (root / "failure.c").write_text(dedent("""
         #include <stdint.h>

@@ -33,7 +33,7 @@ with TemporaryDirectory() as temp:
             p@ += 1
         n: ~I64 := 0
         bump(&n)
-        42 if n == 0 and scan(3) == 3 and scan(11) == -1
+        42 if n == 0 and scan(3) == 3 and scan(11) == -1 else 0
     """)
     check("""
         identity := (T: Type): I64 => return sizeof(T)
@@ -45,7 +45,7 @@ with TemporaryDirectory() as temp:
             return false
         v := value(true)
         match v:
-            I64: (i: I64): I64 => return i if identity(U8) == 1
+            I64: (i: I64): I64 => return i if identity(U8) == 1 else 0
             _: 0
     """)
     check("""

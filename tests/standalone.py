@@ -50,7 +50,7 @@ low := -0x8000000000000000
 limitsOK := mask == 18446744073709551615 and low == -9223372036854775808
 flagsOK := Flags[2] == 255 and Flags[0b100] == -2
 match I64(bytes[0x0]):
-    0b11111111: I64(bytes[0o1]) if limitsOK and flagsOK
+    0b11111111: I64(bytes[0o1]) if limitsOK and flagsOK else 0
     _: 0
 """)
     run(root, at, "--emit-c")

@@ -49,7 +49,7 @@ with TemporaryDirectory() as temp:
             while status == LineReady
             stdlib.free(line.data)
             closed := stdio.fclose(file)
-            1 if failed or closed != 0
+            1 if failed or closed != 0 else 0
     """))
     subprocess.run([compiler, source, "-o", program], check=True)
     for data in [b"", b"\n\n", b"unterminated", b"123\n\nx", b"a" * 64 + b"\n",
