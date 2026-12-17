@@ -20,3 +20,11 @@ system := (command: CChar@): CInt
 
 malloc := (size: CSize): ~Void@
 free := (base: ~Void@): Void
+
+# Allocate count uninitialized elements. Preserve malloc's null-on-failure convention.
+alloc := <T>(count: I64): ~T@ =>
+    n := CSize(count)
+    size := CSize(sizeof(T))
+    if count <= 0 or I64(n) != count or size == 0 or n > (CSize(0) - CSize(1)) / size:
+        return 0
+    ~T@(malloc(n * size))

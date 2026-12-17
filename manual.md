@@ -247,31 +247,29 @@ In `main.at`, the final statement supplies the exit status if it produces a valu
 
 ## Allocate, resize, and release storage
 
-Use an ordinary allocator and its matching release function. The bundled C
-library binding exposes `stdlib.malloc` and `stdlib.free`. Pass a byte count
-to `malloc`, check for null before dereferencing, and release the base pointer
-once. `stdlib.free(0)` is a no-op. For a runtime array length, check the count
-and multiplication before calling `malloc`.
+Use `stdlib.alloc<T>(count)` to allocate uninitialized storage for an `I64`
+count of elements. It returns a writable `~T@`, or null for a nonpositive count,
+a byte count that cannot fit in `CSize`, or allocation failure. Check the result
+before writing. Release the base pointer once with `stdlib.free`.
+For a byte count, use `stdlib.malloc(bytes)` directly. Both forms use the C
+allocator, and `stdlib.free(0)` is a no-op.
 
 ```text
 import * as stdlib from "stdlib"
 
-heap := <T>() => ~T@(stdlib.malloc(CSize(sizeof(T))))
-
-p := heap<I64>()
+p := stdlib.alloc<I64>(1)
 if p:
     @p = 42
     stdlib.free(p)
 0
 ```
 
-Using the same `heap` helper, `realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
+`realloc(p, count)` resizes a heap allocation to hold `count` elements of the pointee type. A typed null pointer starts a new allocation. Growth preserves existing elements and leaves the extra storage uninitialized. Shrinking keeps the first `count` elements. On success, use the returned pointer and discard all aliases into the old allocation. A nonpositive count, size overflow, or allocator failure returns `0` and leaves the original allocation live.
 
 ```text
 import * as stdlib from "stdlib"
 
-heap := <T>() => ~T@(stdlib.malloc(CSize(sizeof(T))))
-data: ~I64~@ := heap<I64>()
+data: ~I64~@ := stdlib.alloc<I64>(1)
 if data != 0:
 	@data = 42
 	grown := realloc(data, 2)
