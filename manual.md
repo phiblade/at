@@ -71,7 +71,7 @@ Save this program as `main.at`.
 distanceSquared := (x: I64, y: I64): I64 =>
 	xx := x * x
 	yy := y * y
-	xx + yy
+	return xx + yy
 
 answer := distanceSquared(3, 4)
 answer
@@ -182,9 +182,28 @@ The generated Flecs package uses the same mechanism. Its headless example regist
 
 ## Function and expression basics
 
-An explicit `: Void` result runs the body for its effects and accepts a bare `return`. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to a native function that expects an ordinary C callback must handle its failures before returning. A value-returning function can use `return value` on an early path and leave its ordinary result on the last line.
+A single expression supplies its value directly. You can omit both `return` and the result type, even when the expression spans several lines. A `match` with one expression per arm qualifies.
 
-The compiler accepts uniquely named file-scope functions with positional parameters. Bind a lambda with `name := (parameters) => body`. Omit the result type for one value-producing expression, including a multiline `match` with one expression per arm. Write `: Type` when the body has multiple statements or an explicit `return`. Write `: Void` when it returns no value. Parameters, locals, fields, and results can hold numeric types, `Bool`, or a named structure by value. Calls can appear before function declarations.
+```at
+square := (n: I64) => n * n
+
+distanceSquared := (x: I64, y: I64): I64 =>
+    xx := square(x)
+    yy := square(y)
+    return xx + yy
+```
+
+With multiple statements, declare the result type and use `return` on every successful path. An early `return` also rules out an implicit result on the remaining paths. You can return a whole expression with `return match …` or `return if …`, or write `return` in each branch. These rules apply to named functions, lambdas and inline arm lambdas.
+
+Always write `: Void` for a function that runs for its effects, even with a single expression. It discards any value the expression produces. A `Void` body can fall through or exit early with a bare `return`.
+
+```at
+import * as stdio from "stdio"
+
+log := (message: CChar@): Void => stdio.puts(message)
+```
+
+Bind a lambda with `name := (parameters) => body`. File-scope functions have unique names and positional parameters. Calls can appear before function declarations. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to a native function that expects an ordinary C callback must handle its failures before returning.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -241,7 +260,7 @@ for byte in input:
 lines  # 2
 ```
 
-Falling through a value-returning function gives the caller its final expression. An explicit `return` exits the nearest function or lambda, including a lambda written as a match or exception handler arm. A plain arm shares the enclosing function. Top-level code in `main.at` supplies its exit status through its final statement. To update and return `n`, write `n += 1` followed by `n` on its own line. The same rule applies to a branch supplying the function result. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
+A `return` exits the nearest function or lambda. A plain `match` or exception handler arm shares the enclosing function. An arm written as a lambda has its own return destination. Assignments cannot supply a function result. To update and return `n`, write `n += 1` followed by `return n`. A writable `I64` also supports `+=`, `-=`, `*=`, `/=`, and `%=`. Each compound assignment evaluates its target once.
 
 At evaluates the return value before running any enclosing `*:` clauses, from the innermost out. A cleanup failure propagates. A return inside cleanup can replace a pending successful result. An exception already propagating stays primary.
 
@@ -386,7 +405,7 @@ fieldBytes := (values: Structure): I64 =>
     total: ~I64 := 0
     for value in fieldsof(values):
         total += sizeof(typeof(value))
-    total
+    return total
 
 sample := {distance = I64(12), tag = U8(3)}
 fieldBytes(sample)  # 9, excluding structure padding
@@ -410,14 +429,14 @@ step := increment
 twice(step, 40)  # 42
 ```
 
-A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. A single expression can supply the result type. A body with several statements or an explicit `return` requires a declared result. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter captures its value when the lambda is evaluated. Captures are read-only. Capturing a pointer copies its address and preserves the pointee permissions. The owner of the pointee determines how long that address is valid.
+A lambda takes typed parameters. Write a single expression after `=>`, or start an indented body on the next line. A single expression can supply the result type. With several statements, declare the result type and return the value explicitly. To declare it, place `: Type` before the arrow, as in `(dx: I64, dy: I64): geo.Offset => {dx, dy}`. Each call has its own locals. The body can use file-level declarations and imports. Referencing an enclosing local or parameter captures its value when the lambda is evaluated. Captures are read-only. Capturing a pointer copies its address and preserves the pointee permissions. The owner of the pointee determines how long that address is valid.
 
 ```text
 twice((x: I64) => x + 1, 40)  # 42
 
 advance: Transform := (x: I64): I64 =>
 	doubled := x * 2
-	doubled + 1
+	return doubled + 1
 advance(20)  # 41
 ```
 
@@ -456,7 +475,7 @@ struct InvalidPort: value: I64
 
 port := (n: I64): I64 throws InvalidPort =>
 	if n < 1 or n > 65535: throw InvalidPort{n}
-	n
+	return n
 
 readPort := (n: I64) throws InvalidPort => port(n)?
 
@@ -512,7 +531,7 @@ read := (n: I64): I64 throws EmptyFile, MissingFile, ReadFailed =>
     if n == 0: throw MissingFile{n}
     if n == 1: throw EmptyFile{n}
     if n < 0: throw ReadFailed{n}
-    n
+    return n
 
 load := (n: I64): I64 throws ReadFailed =>
     read(n) ?: EmptyFile, MissingFile: 0
@@ -657,7 +676,7 @@ gcd := (a: ~I64, b: ~I64): I64 =>
 		remainder := a % b
 		a = b
 		b = remainder
-	a
+	return a
 
 gcd(126, 84)
 ```
@@ -674,7 +693,7 @@ digits := (n: ~I64): I64 =>
 		n = n / 10
 		more := n != 0
 	while more
-	count
+	return count
 ```
 
 `digits(0)` returns `1` and `digits(420)` returns `3`. The binding `more` goes out of scope after each test.
@@ -791,7 +810,7 @@ sum := (values: I64@, count: I64): I64 =>
 	total: ~I64 := 0
 	for i from 0 to count:
 		total += values[i]
-	total
+	return total
 
 numbers: ~I64[3] := [10, 20, 12]
 sum(numbers, 3)
@@ -1093,8 +1112,8 @@ import * as stdlib from "stdlib"
 compare := (left: Void@, right: Void@): CInt =>
     a := I64@(left)@
     b := I64@(right)@
-    if a < b: -1
-    else: 1 if a > b
+    if a < b: return -1
+    return 1 if a > b
 
 numbers: ~I64[] := [42, 99, 1]
 stdlib.qsort(numbers, 3, CSize(sizeof(I64)), compare)
@@ -1110,11 +1129,11 @@ import * as stdio from "stdio"
 
 readFirst := (path: CChar@): CInt =>
 	file := stdio.fopen(path, "rb")
-	if file == 0: -1
-	else:
-		byte := stdio.fgetc(file)
-		closed := stdio.fclose(file)
-		byte if closed == 0 else -1
+	if file == 0:
+		return -1
+	byte := stdio.fgetc(file)
+	closed := stdio.fclose(file)
+	return byte if closed == 0 else -1
 
 first := readFirst("input.bin")
 0 if first >= 0 else 1

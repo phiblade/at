@@ -10,7 +10,7 @@ with TemporaryDirectory() as temp:
     entry = root / "main.at"
     (root / "engine.at").write_text(
         "counter: ~I64 := 1\n"
-        "increment := (amount: I64): I64 => counter = counter + amount; counter\n"
+        "increment := (amount: I64): I64 => counter = counter + amount; return counter\n"
     )
     (root / "api.at").write_text(
         "import engine\n"

@@ -29,7 +29,7 @@ with TemporaryDirectory() as tmp:
 twice := (x: I64) => x * 2
 measure := (p: Point): I64 =>
     n := twice(p.x)
-    n
+    return n
 count: ~I64 := 0
 bump := (): Void => count += 1
 """
@@ -86,7 +86,7 @@ with TemporaryDirectory() as tmp:
     (root / "ports.at").write_text("""struct InvalidPort: value: I64
 read := (x: I64): I64 throws InvalidPort =>
     if x > 65535: throw InvalidPort{x}
-    x
+    return x
 relay := (x: I64) throws InvalidPort => read(x)?
 identity := <T>(x: T): T => x
 """)

@@ -48,7 +48,7 @@ with TemporaryDirectory() as temp:
         picked := (first: Bool): Bool =>
             word: ~U8[] := "cat" if first else "dog"
             word[2] = b"b"
-            text.compare(word, "cab" if first else "dob") == 0
+            return text.compare(word, "cab" if first else "dob") == 0
         code: U8[2] := match 1:
             1: "A"
             _: "B"

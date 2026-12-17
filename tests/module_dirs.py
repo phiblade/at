@@ -33,9 +33,9 @@ with TemporaryDirectory() as tmp:
     # Facade and direct file share one storage location and owning package.
     check("answer := (): I64 =>\n"
           "    $systems.ops.value = $systems.ops.value + $other.one\n"
-          "    $systems.value\n")
+          "    return $systems.value\n")
     (root / "app/main.at").write_text("setup.world.answer()\nread.value()\n")
-    check("answer := (): I64 =>\n    $systems.ops.value = 42\n    0\n")
+    check("answer := (): I64 =>\n    $systems.ops.value = 42\n    return 0\n")
     (root / "app/main.at").write_text("setup.world.answer()\n")
     check("answer := (): I64 => $self.systems.ops.value\n", error="cannot reach above")
     check("answer := (): I64 => $systems.escape.value\n", error="cannot escape")
@@ -60,7 +60,7 @@ with TemporaryDirectory() as tmp:
                 "--dep-dir", "app", "short", "lib", "library/sub")
     check("answer := (): I64 =>\n"
           "    $short.ops.value = 42\n"
-          "    $lib.sub.value\n", extra=external)
+          "    return $lib.sub.value\n", extra=external)
     check("answer := (): I64 => 42\n", error="inside its package source root",
           extra=(*external, "--dep-dir", "app", "bad", "lib", "app/systems"))
 
@@ -70,7 +70,7 @@ with TemporaryDirectory() as tmp:
     check("answer := (): I64 =>\n"
           "    $Counter.value = 20\n"
           "    $Remote.value = 22\n"
-          "    $systems.ops.value + $short.ops.value\n", extra=files)
+          "    return $systems.ops.value + $short.ops.value\n", extra=files)
     check("import @Counter\nanswer := (): I64 => 42\n", error="unknown import alias", extra=files)
     check("answer := (): I64 => 42\n", error="non-entry .at file",
           extra=("--module-file", "app", "Entry", "app/main.at"))

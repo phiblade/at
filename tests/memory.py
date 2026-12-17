@@ -45,7 +45,7 @@ with TemporaryDirectory() as temp:
             data[1].value = 25
             result := I64(data[0].marker) + data[1].value
             stdlib.free(data)
-            result if calls == 2
+            return result if calls == 2
         run()
     """)
     check("""
@@ -66,7 +66,7 @@ with TemporaryDirectory() as temp:
                 return 3
             value := q[0]
             cstdlib.free(q)
-            value
+            return value
         run()
     """)
 
@@ -91,8 +91,8 @@ with TemporaryDirectory() as temp:
         redirect := (slot: ~I64~@@, other: ~I64@, calls: ~I64@): I64 =>
             @slot = other
             @calls += 1
-            2
-        counted := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; p
+            return 2
+        counted := (p: ~I64@, calls: ~I64@): ~I64@ => @calls += 1; return p
         calls: ~I64 := 0
         first: ~I64~@ := ~I64@($stdlib.malloc(CSize(sizeof(I64))))
         other := ~I64@($stdlib.malloc(CSize(sizeof(I64))))

@@ -27,4 +27,4 @@ alloc := <T>(count: I64): ~T@ =>
     size := CSize(sizeof(T))
     if count <= 0 or I64(n) != count or size == 0 or n > (CSize(0) - CSize(1)) / size:
         return 0
-    ~T@(malloc(n * size))
+    return ~T@(malloc(n * size))

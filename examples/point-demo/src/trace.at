@@ -31,7 +31,7 @@ sampleAt := (view: Samples, index: I64): I64@ throws SampleFailure =>
 		throw MissingSample{index}
 	unless view.data:
 		throw MissingBuffer{view.count}
-	&view.data[index]
+	return &view.data[index]
 
 last := (view: Samples) throws UnreadableTrace =>
 	sampleAt(view, I64(view.count) - 1) ?: SampleFailure: UnreadableTrace({count = view.count})
@@ -40,22 +40,22 @@ last := (view: Samples) throws UnreadableTrace =>
 previous := (cursor: I64~@@, first: I64@): I64 throws MissingSample! =>
 	if @cursor == first: panic MissingSample{-1}
 	@cursor -= 1
-	cursor@@
+	return cursor@@
 
 # Pack up to nine squared distances into an I64, two decimal digits per sample.
 encode := (samples: I64@, count: I64): EncodeResult =>
 	if samples == 0 or count <= 0 or count > 9:
-		InvalidInput
-	else:
-		code: ~I64 := 0
-		i: ~I64 := 0
-		while i < count and samples[i] >= 0 and samples[i] <= 99:
-			code *= 100
-			code += samples[i]
-			i += 1
-		match count - i:
-			0: code
-			_: InvalidReading
+		return InvalidInput
+
+	code: ~I64 := 0
+	i: ~I64 := 0
+	while i < count and samples[i] >= 0 and samples[i] <= 99:
+		code *= 100
+		code += samples[i]
+		i += 1
+	return match count - i:
+		0: code
+		_: InvalidReading
 
 invalidInput := (result: EncodeResult): Bool =>
 	result is EncodeError and result == InvalidInput
@@ -68,7 +68,7 @@ decodeNewestFirst := (code: ~I64, newest: ~I64@, count: I64): I64 =>
 			newest[written] = takeNewest(&code)
 			written += 1
 		while written < count
-	written
+	return written
 
 # Return the decoded buffer and its length together. The caller owns both allocations.
 replay := (code: I64, count: U32): ~OwnedSamples@ =>
@@ -76,15 +76,15 @@ replay := (code: I64, count: U32): ~OwnedSamples@ =>
 	if count == 0 or I64(CSize(bytes)) != bytes:
 		return 0
 	data := ~I64@(stdlib.malloc(CSize(bytes)))
-	if data == 0: 0
-	else:
-		written := decodeNewestFirst(code, data, count)
-		view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
-		if view == 0: stdlib.free(data)
-		else:
-			value: OwnedSamples := {data, U32(written)}
-			string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
-		view
+	if data == 0: return 0
+	written := decodeNewestFirst(code, data, count)
+	view := ~OwnedSamples@(stdlib.malloc(CSize(sizeof(OwnedSamples))))
+	if view == 0:
+		stdlib.free(data)
+		return 0
+	value: OwnedSamples := {data, U32(written)}
+	string.memcpy(view, &value, CSize(sizeof(OwnedSamples)))
+	return view
 
 takeNewest := (code: ~I64@): I64 =>
 	match @code:
@@ -95,7 +95,7 @@ takeNewest := (code: ~I64@): I64 =>
 # Last digit of the sum of the decimal digits.
 checkDigit := (code: I64): I64 =>
 	higher := checkDigit(code / 10) unless code < 10
-	(code % 10 + higher) % 10
+	return (code % 10 + higher) % 10
 
 # Preserve the first failing trace for inspection.
 saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
@@ -103,17 +103,17 @@ saveReadings := (path: CChar@, data: U8@, count: CSize): Bool =>
 		written := stdio.fwrite(data, 1, count, file)
 		closed := stdio.fclose(file)
 		return written == count and closed == 0
-	false
+	return false
 
 # When exclusive creation fails, show the first trace if it can be read.
 showSavedReadings := (path: CChar@): Bool =>
 	file := stdio.fopen(path, "rb")
-	if file == 0: false
-	else:
-		line: ~lines.Line := {}
-		ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
-		for i from 0 to line.length:
-			if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
-		stdlib.free(line.data)
-		closed := stdio.fclose(file)
-		ok and closed == 0 and stdio.fputc(b"\n", stdio.stdout) >= 0
+	if file == 0:
+		return false
+	line: ~lines.Line := {}
+	ok: ~Bool := lines.readLine(file, &line) == LineReady and text.write("first saved route: ")
+	for i from 0 to line.length:
+		if ok: ok = stdio.fputc(line.data[i], stdio.stdout) >= 0
+	stdlib.free(line.data)
+	closed := stdio.fclose(file)
+	return ok and closed == 0 and stdio.fputc(b"\n", stdio.stdout) >= 0

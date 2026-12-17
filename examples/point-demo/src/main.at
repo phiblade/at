@@ -23,8 +23,8 @@ struct Route:
 compareReadings := (left: Void@, right: Void@): CInt =>
 	a := I64@(left)@
 	b := I64@(right)@
-	if a < b: -1
-	else: 1 if a > b
+	if a < b: return -1
+	return 1 if a > b
 
 origin: Point := {}
 east: Int := 3
@@ -41,7 +41,7 @@ steps: ~Offset[] := [offset(c"↗"), offset(c"\u{2191}")]
 manhattan: geo.Metric := (dx: I64, dy: I64): I64 =>
 	x := -dx if dx < 0 else dx
 	y := -dy if dy < 0 else dy
-	x + y
+	return x + y
 # Each leg stores its departure and arrival points.
 route := Route{[[&origin, &start], [&start, &origin]]}
 homeward := route.legs[1]
@@ -128,7 +128,7 @@ firstFailure := (routeOK: Bool, samplesOK: Bool): I64 =>
 			RouteMismatch: not routeOK
 			TraceMismatch: not samplesOK
 		if failed and status == 0: status = k
-	status
+	return status
 
 reportFailure := (T: Type, readings: U8@, status: I64): Bool =>
 	text.print("%s readings %s, failure %d\n", [nameof(T), readings, status], 3)
@@ -139,7 +139,7 @@ allPassed := (checks: Structure): Bool =>
 	for passed in fieldsof(checks):
 		unless passed:
 			return false
-	true
+	return true
 
 if not allPassed({route = routeOK, samples = samplesOK}):
 	status := firstFailure(routeOK, samplesOK)

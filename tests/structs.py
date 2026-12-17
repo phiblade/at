@@ -36,10 +36,10 @@ with TemporaryDirectory() as temp:
 
     # Forward types, nested layouts, qualified annotations, and inferred returns.
     (root / "shapes.at").write_text(
-        "box := (w: I64, h: I64): Box => dims := Size{w, h}; {dims}\n"
+        "box := (w: I64, h: I64): Box => dims := Size{w, h}; return {dims}\n"
         "struct Box: size: Size\n" + size)
     build("import shapes as s\nforward := (b: s.Box) => b\n"
-          "make := (): s.Box => saved: s.Box := s.box(6, 7); forward(saved)\n"
+          "make := (): s.Box => saved: s.Box := s.box(6, 7); return forward(saved)\n"
           "make().size.width * make().size.height\n")
     build("import shapes as s\narea := (b: s.Box) => b.size.width * b.size.height\n"
           "area({{height = 7, width = 6}})\n")
@@ -55,13 +55,13 @@ with TemporaryDirectory() as temp:
     main_c = (root / "main.c").read_text().split("int main(void)", 1)[1]
     assert main_c.count(".at_field_field") == 1, main_c
     build(size + "a := Size{width = 42}; b: Size := {}; a.width + a.height + b.width")
-    build(size + "choose := (p: Size): Size => first := p; first\n"
+    build(size + "choose := (p: Size): Size => first := p; return first\n"
           "forward := (p: Size) => choose(p)\nforward({42, 0}).width")
-    build(size + "make := (): Size => n := 42; {n, 0}\nmake().width")
-    build("make := (): Size => n := 42; {n, 0}\nmake().width\n" + size)
-    build(size + "make := (): Size => v: Size := {42, 0}; v\nmake().width")
+    build(size + "make := (): Size => n := 42; return {n, 0}\nmake().width")
+    build("make := (): Size => n := 42; return {n, 0}\nmake().width\n" + size)
+    build(size + "make := (): Size => v: Size := {42, 0}; return v\nmake().width")
 
-    build("struct P: x: ~I64\nbump := (p: ~P): I64 => p.x = p.x + 2; p.x\n"
+    build("struct P: x: ~I64\nbump := (p: ~P): I64 => p.x = p.x + 2; return p.x\n"
           "p: ~P := {20}; bump(p) + p.x")
 
     point = "struct Point: x: ~I64\n"
@@ -73,7 +73,7 @@ with TemporaryDirectory() as temp:
         rows[0].value@ if @p.value == &n
     """)
     build(point + "struct Box: point: ~Point\n"
-          "set := (p: ~I64@): I64 => p@ = 42; p@\n"
+          "set := (p: ~I64@): I64 => p@ = 42; return p@\n"
           "write := (b: ~Box@) => set(&@b.point.x)\n"
           "read := (b: Box@) => @b.point.x\n"
           "b: ~Box := {{0}}; write(&b); read(&b)")
@@ -81,7 +81,7 @@ with TemporaryDirectory() as temp:
     # Each compound update selects its destination exactly once.
     build(point + "choose := (calls: ~I64@) => (calls[0] += 1) == 1\n"
           "bump := (p: ~Point@, q: ~Point@, calls: ~I64@): I64 =>\n"
-          "\tstored := @(p if choose(calls) else q).x += 1\n\tstored\n"
+          "\tstored := @(p if choose(calls) else q).x += 1\n\treturn stored\n"
           "a: ~Point := {40}; b: ~Point := {10}; calls: ~I64 := 0\n"
           "first := bump(&a, &b, &calls); second := bump(&a, &b, &calls)\n"
           "42 if calls == 2 and first == 41 and second == 11 and a.x == 41 and b.x == 11")
@@ -91,7 +91,7 @@ with TemporaryDirectory() as temp:
         ("f := (p: ~Point@) => p@ .x = 1", "use prefix dereference before field access"),
         ("f := (p: Point@) => @p.x = 1", "assignment requires writable storage"),
         ("f := (p: ~Size@) => @p.width += 1", "assignment requires writable storage"),
-        ("f := (p: Point@): I64 => q := &@p.x; q@ = 1", "requires writable storage"),
+        ("f := (p: Point@): I64 => q := &@p.x; return q@ = 1", "requires writable storage"),
         ("f := (p: Point@) => @p.missing", "unknown structure field"),
         ("f := (p: Point) => @p.x", "dereference requires a pointer"),
         ("f := (p: I64@) => @p.x", "field access requires a structure"),
@@ -111,7 +111,7 @@ with TemporaryDirectory() as temp:
             while p != 0:
                 total += @p.value
                 p = @p.next
-            total
+            return total
         tail := Node{value = 22}
         head: ~Node := {20, 0}
         head.next = &tail
@@ -121,7 +121,7 @@ with TemporaryDirectory() as temp:
     """)
     build("""
         struct Buffer: data: ~I64@; count: I64
-        update := (data: ~I64@, count: I64): I64 => data[count - 1] += data[0]; data[count - 1]
+        update := (data: ~I64@, count: I64): I64 => data[count - 1] += data[0]; return data[count - 1]
         view := (data: ~I64@) => Buffer{data, 2}
         values: ~I64[] := [20, 2]
         fixed := Buffer{count = 2, data = values}
@@ -148,7 +148,7 @@ with TemporaryDirectory() as temp:
         struct Ref: slot: ~Slot@
         read := (slot: ~Slot@, n: I64): I64 =>
             ref := wrap(slot)
-            if true:
+            return if true:
                 x := n + 2
                 @(ref.slot).data = [{x}]
                 point := @(ref.slot).data
@@ -172,7 +172,7 @@ with TemporaryDirectory() as temp:
     """)
     build("""
         struct Cursor: data: ~I64~@
-        redirect := (c: ~Cursor@, dest: ~I64@): I64 => @c.data = dest; 2
+        redirect := (c: ~Cursor@, dest: ~I64@): I64 => @c.data = dest; return 2
         old: ~I64 := 40
         other: ~I64 := 1
         c: ~Cursor := {&old}

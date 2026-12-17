@@ -51,6 +51,9 @@ with TemporaryDirectory() as tmp:
 
     glance = readme.split("## at, at a glance\n")[1].split("## more at\n")[0]
     example(snippet(glance, "identity :="), 42)
+    example(snippet(manual, "square :=") + "\ndistanceSquared(3, 4)\n", 25)
+    log = snippet(manual, 'import * as stdio from "stdio"\n\nlog :=')
+    assert example(log + '\nlog("logged")\n0\n', 0).stdout == "logged\n"
     example(snippet(manual, "struct MissingFile: code:"), 42)
     report = example(snippet(manual, "struct Error:"), 1).stderr.strip()
     assert report and f"`{report}`" in manual, report

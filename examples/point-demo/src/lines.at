@@ -28,4 +28,4 @@ readLine := (file: ~stdio.FILE@, line: ~Line@): ReadStatus =>
 		byte = stdio.fgetc(file)
 	if stdio.ferror(file) != 0:
 		return ReadFailed
-	LineReady if byte >= 0 or @line.length > 0 else EndOfFile
+	return LineReady if byte >= 0 or @line.length > 0 else EndOfFile

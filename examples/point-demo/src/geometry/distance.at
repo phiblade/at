@@ -9,7 +9,7 @@ distanceSquared := (a: Point@, b: Point@): I64 =>
 
 measure := (a: Point@, b: Point@, metric: Metric): I64 =>
 	delta := displacement(@a, @b)
-	metric(..delta)
+	return metric(..delta)
 
 displacement := (a: Point, b: Point): Offset =>
 	{b.x - a.x, b.y - a.y}

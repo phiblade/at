@@ -26,11 +26,11 @@ with TemporaryDirectory() as directory:
         struct Err: bytes: I64
         checked := (T: Type, n: I64): I64 throws Err =>
             if n < 0: throw Err{sizeof(T)}
-            n
+            return n
         propagated := (T: Type) throws Err => checked(T, -1)?
         scratch := (T: Type): I64 =>
             data: U8[sizeof(T)] := "x"
-            sizeof(data)
+            return sizeof(data)
     """).strip() + "\n")
     (root / "motion.at").write_text(dedent("""
         import layout
@@ -43,7 +43,7 @@ with TemporaryDirectory() as directory:
         import motion: Velocity as V
         import layout as l
         import @stdio
-        bump := (p: ~I64@): I64 => @p += 1; @p
+        bump := (p: ~I64@): I64 => @p += 1; return @p
         first := l.forward(V)
         alias := l.layout(m.Speed)
         stdio.puts(first.name)

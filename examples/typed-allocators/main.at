@@ -12,7 +12,7 @@ take := (arena: ~Arena@, size: I64, alignment: I64): ~Void@ =>
         return 0
     offset := @arena.used + pad
     @arena.used = offset + size
-    ~Void@(&@arena.data[offset])
+    return ~Void@(&@arena.data[offset])
 
 fromArena := <T>(arena: ~Arena@) =>
     ~T@(take(arena, sizeof(T), alignof(T)))
@@ -37,7 +37,7 @@ checkArena := (backing: ~Void@, capacity: I64): I64 =>
         return 3
     if arena.used != alignment() + sizeof(Pair) or exhausted != 0:
         return 4
-    0
+    return 0
 
 run := (): I64 =>
     stored := heap<Pair>()
@@ -56,6 +56,6 @@ run := (): I64 =>
         return 2
     resultCode := checkArena(backing, capacity)
     native.free(backing)
-    resultCode
+    return resultCode
 
 run()

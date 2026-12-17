@@ -31,7 +31,7 @@ with TemporaryDirectory() as temp:
         struct InvalidPort: value: I64
         read := (x: I64): I64 throws InvalidPort =>
             if x > 65535: throw InvalidPort{x}
-            x
+            return x
         relay := (x: I64) throws InvalidPort => read(x)?
     """))
     build("""
@@ -48,11 +48,11 @@ with TemporaryDirectory() as temp:
     build("""
         import ports
         recover := (n: I64): I64 =>
-            ports.read(
+            return ports.read(
                 n
             ) ?: ports.InvalidPort: (err: ports.InvalidPort): I64 =>
                 value := err.value
-                value - 69964
+                return value - 69964
         count: ~I64 := 0
         ports.read(1) !: *:
             count += 1
@@ -73,7 +73,7 @@ with TemporaryDirectory() as temp:
         read := (n: I64): I64 throws Issue, Broken! =>
             if n < 0: panic Broken{n}
             if n == 0: throw Issue{n}
-            n
+            return n
         relay := (n: I64): I64 throws Broken!, Issue => read(n)!
     """)
     build(mixed + dedent("""
@@ -93,11 +93,11 @@ with TemporaryDirectory() as temp:
     short = mixed + dedent("""
         checked := (x: I64): I64 throws Issue =>
             if x == 0: throw Issue{0}
-            x
+            return x
         clean := (count: ~I64@, x: I64): I64 throws Issue =>
             checked(x) ?*: @count += 1
         finish := (count: ~I64@, x: I64): I64 throws Broken!, Issue =>
-            relay(x) !*:
+            return relay(x) !*:
                 @count += 1
                 @count += 2
         n: ~I64 := 0
@@ -225,7 +225,7 @@ with TemporaryDirectory() as temp:
         struct SaveError: code: I64
         read := (n: I64): I64 throws ReadFailure =>
             if n == 0: throw Empty{3}
-            ports.read(n)?
+            return ports.read(n)?
         explicit := (n: I64) throws Empty, ports.InvalidPort => read(n)?
         alias InlineReader = (I64): I64 throws ports.InvalidPort | Empty
         report := (reader: Reader, n: I64): I64 throws SaveError =>
@@ -236,7 +236,7 @@ with TemporaryDirectory() as temp:
                 ports.InvalidPort: (x) => x.value - 69961
         result := (n: I64): I64 =>
             callback: InlineReader := explicit
-            report(callback, n) ?: SaveError: (e) => e.code
+            return report(callback, n) ?: SaveError: (e) => e.code
     """)
     build(union_contract + "result(0) + result(70000)", slots=2)
     run()
@@ -320,7 +320,7 @@ with TemporaryDirectory() as temp:
             relay(task, &n, false)?
             relay(step, &n, true) ?:
                 Fault: n += 39
-            n
+            return n
         perform()?
     """)
     run()
@@ -337,13 +337,13 @@ with TemporaryDirectory() as temp:
         alias Reader = (I64): I64 throws Fault
         repeat := (n: I64): I64 throws Fault =>
             again := repeat
-            if n > 0: again(n - 1)?
+            return if n > 0: again(n - 1)?
             else: throw Fault{40}
         factory := () => (n: I64) throws Fault => repeat(n)?
         choose := (calls: ~I64@): Reader throws Fault! =>
             @calls += 1
             if @calls > 1: panic Fault{1}
-            factory()
+            return factory()
         calls: ~I64 := 0
         a := choose(&calls)!(2) ?:
             Fault: (e: Fault) => e.n
@@ -367,7 +367,7 @@ with TemporaryDirectory() as temp:
         choose := (flag: Bool) => ports.relay if flag else clean
         apply := (flag: Bool): I64 =>
             f := choose(flag)
-            if f is Reader:
+            return if f is Reader:
                 f(70000) ?:
                     _: 40
             else: f(2)
@@ -382,14 +382,14 @@ with TemporaryDirectory() as temp:
         alias Panics = (I64): I64 throws Fault!
         read := (n: I64): I64 throws Fault =>
             if n == 0: throw Fault{42}
-            n
+            return n
         risky := (n: I64): I64 throws Fault! =>
             if n == 0: panic Fault{1}
-            n
+            return n
         pick := (flag: Bool) => read if flag else risky
         run := (flag: Bool): I64 throws Fault =>
             f := pick(flag)
-            if f is Panics: 0
+            return if f is Panics: 0
             else: f(0)?
         checked := (): Checked => read
         v := run(true) ?:
@@ -405,14 +405,14 @@ with TemporaryDirectory() as temp:
         alias Reader = (I64): I64 throws Fault
         read := (n: I64): I64 throws Fault =>
             if n < 0: throw Fault{n}
-            n
+            return n
         switchOn := (flag: Bool): I64 throws Broken! =>
             if flag: panic Broken{0}
-            42
+            return 42
         choose := (flag: Bool) => read if flag else switchOn
         apply := (flag: Bool): I64 throws Fault, Broken! =>
             f := choose(flag)
-            if f is Reader: f(42)?
+            return if f is Reader: f(42)?
             else: f(false)!
         apply(false)!
     """)
@@ -425,7 +425,7 @@ with TemporaryDirectory() as temp:
         fixed := (n: I64): I64 throws Fault! => panic Fault{n}
         probe := (n: I64): I64{contract} =>
             f := probe if n > 1 else fixed
-            if f is Panics: 42
+            return if f is Panics: 42
             else: f(0)!
         probe(1)?
     """)
@@ -451,7 +451,7 @@ with TemporaryDirectory() as temp:
         build(mixed + dedent("""
             checked := (n: I64, count: ~I64@): I64 throws Issue =>
                 @count += 100
-                n
+                return n
             protected := (count: ~I64@): I64 throws Broken! =>
                 checked(read(-1)!, count) ?:
                     LABEL: 0
@@ -469,7 +469,7 @@ with TemporaryDirectory() as temp:
         struct Broken: n: I64
         read := (n: I64): I64 throws ports.InvalidPort, Broken! =>
             if n < 0: panic Broken{n}
-            ports.read(n)?
+            return ports.read(n)?
         choose := (n: I64): I64 throws Broken! =>
             read(n) !:
                 ports.InvalidPort: 41
@@ -484,7 +484,7 @@ with TemporaryDirectory() as temp:
     build("""
         import ports
         struct Missing: code: I64
-        add := (x: I64, calls: ~I64@): I64 throws Missing => @calls += 1; x
+        add := (x: I64, calls: ~I64@): I64 throws Missing => @calls += 1; return x
         calls: ~I64 := 0
         value := add(ports.read(70000)?, &calls) ?:
             ports.InvalidPort: (e) => e.value
@@ -555,10 +555,10 @@ with TemporaryDirectory() as temp:
                 Broken: (e: Broken) => 20 - e.n
         first := (n: I64): I64 throws Broken!, Fault =>
             if n == 0: throw Fault{0}
-            second(n - 1)!
+            return second(n - 1)!
         second := (n: I64): I64 throws Broken!, Fault =>
             if n < 0: panic Broken{n}
-            first(n)!
+            return first(n)!
     """)
     build(recursive + "callback := recover\ncallback(3) + callback(-1)")
     run()
@@ -589,7 +589,7 @@ with TemporaryDirectory() as temp:
                 Bad: (e: Bad) => {e.n}
         fetch := (n: I64): Count throws Bad =>
             if n < 0: throw failure(n)
-            Count{n}
+            return Count{n}
         failure := (n: I64) => Bad{-n}
         count(-41).n + count(1).n
     """)
@@ -616,10 +616,10 @@ with TemporaryDirectory() as temp:
         struct Issue: n: I64
         tryRead := (n: I64): I64 throws Issue =>
             if n < 0: throw Issue{n}
-            n
+            return n
         finalize := (n: I64, count: ~I64@): I64 throws Issue =>
             @count += 1
-            tryRead(n)?
+            return tryRead(n)?
         work := (n: I64, count: ~I64@): I64 throws Issue =>
             tryRead(40) ?:
                 *: finalize(n, count)?
@@ -665,7 +665,7 @@ with TemporaryDirectory() as temp:
             n := 42
             p := raised(&n) ?:
                 _: &n
-            @p
+            return @p
         value()
     """)
     run()
@@ -674,7 +674,7 @@ with TemporaryDirectory() as temp:
         struct Result: n: I64
         read := (fail: Bool): Result throws Failed =>
             if fail: throw Failed{41}
-            Result{1}
+            return Result{1}
         value := (fail: Bool) =>
             read(fail) ?:
                 Failed: (e) => Result{e.n}
@@ -701,11 +701,11 @@ with TemporaryDirectory() as temp:
     assert [line.split(": ", 1)[1] for line in lines] == [
         "uncaught LoadFault", "caused by panic InvalidSave", "caused by InvalidPort"], lines
     build(wrappers + dedent("""
-        one := (): I64 => start() ?: LoadFault: (error): I64 => return error.code
+        one := (): I64 => return start() ?: LoadFault: (error): I64 => return error.code
         two := () => load() !: InvalidSave: (error) => error.code
         three := () => blank() ?: LoadFault: (error) => error.code
         early := (): I64 =>
-            start() ?: LoadFault: return 42
+            return start() ?: LoadFault: return 42
         42 if one() == 42 and early() == 42 and two() == 40 and three() == 0 and one() == 42
     """), slots=3)
     run()
@@ -718,7 +718,7 @@ with TemporaryDirectory() as temp:
         load := () throws InvalidSave =>
             ports.read(70000) ?: ports.InvalidPort: InvalidSave((err): InvalidSave =>
                 code := err.value - 69958
-                {code}
+                return {code}
             )
         load() ?: InvalidSave: (err) => err.code
     """)
@@ -766,7 +766,7 @@ with TemporaryDirectory() as temp:
         forward := (n: I64) throws Bad => read(n)?
         read := (n: I64): I64 throws Bad =>
             if n < 0: throw Bad{-n}
-            n
+            return n
         callback: Reader := (n: I64) throws Bad =>
             match n:
                 0: 0
@@ -791,7 +791,7 @@ with TemporaryDirectory() as temp:
 
         (defs + "f := (): I64 throws Bad, Bad! => 42", "both checked and panic"),
         (defs + "alias Alias = Bad\nalias Reader = (): I64 throws Bad!, Alias", "both checked and panic"),
-        (defs + "f := (x: Bool): I64 throws Bad! =>\n    if x: panic Bad{2}\n    bad()?", "checked exception 'Bad'"),
+        (defs + "f := (x: Bool): I64 throws Bad! =>\n    if x: panic Bad{2}\n    return bad()?", "checked exception 'Bad'"),
         (defs + "f := (): I64 throws Bad => bad() ?: Bad: throw Bad{1}", "wrapper outcome"),
         (defs + "f := (): I64 throws Bad! => bad() ?: _: (e) => panic e", "typed handler"),
         (defs + "f := (): I64 throws Bad! => bad() ?: Bad: (e) => panic e", "wrapper outcome"),

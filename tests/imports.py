@@ -296,9 +296,9 @@ with TemporaryDirectory() as temp:
     entry.write_text("import startup.left as state\n0\n")
     for module in [
         "import @cstdio: putchar\nvalue := putchar(65)\n",
-        "import @cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); 42\n",
+        "import @cstdio: putchar\nvalue := outer()\nouter := (): I64 => putchar(65); return 42\n",
         "import @cstdio: putchar\nignore := (n: CInt) => 42\nvalue := ignore(putchar(65))\n",
-        "counter: ~I64 := 0\nbump := (): I64 => counter += 1; counter\nvalue := bump()\n",
+        "counter: ~I64 := 0\nbump := (): I64 => counter += 1; return counter\nvalue := bump()\n",
         "value := $stdlib.malloc(CSize(sizeof(I64)))\n",
     ]:
         (pkg / "left.at").write_text(module)
@@ -349,7 +349,7 @@ with TemporaryDirectory() as temp:
         "value := add(reader())\n")
     build()
     assert subprocess.run([native]).returncode == 42
-    (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64): I64 => slot = &n; 0\nvalue := 42\n")
+    (pkg / "left.at").write_text("slot: I64~@ := 0\nescape := (n: I64): I64 => slot = &n; return 0\nvalue := 42\n")
     build(error="cannot store the address of a local or parameter in a module binding")
     (pkg / "left.at").write_text("struct View: data: I64@\nslot: ~View := {0}\n"
                                  "escape := (n: I64): Void => slot = View{&n}\nvalue := 42\n")
