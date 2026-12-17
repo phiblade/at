@@ -411,7 +411,6 @@ typedef struct Loop {
 typedef struct Conditional {
     Body binding; /* Optional read-only declaration scoped to the condition and both arms. */
     Expr *condition;
-    Expr *zero_context; /* Inferred callable result can type an otherwise untyped false path. */
     bool scalar_operand; /* An operator expects a numeric or pointer value from either arm. */
     /* For and/or, yes evaluates the RHS and the other path retains the LHS. */
     Body yes;

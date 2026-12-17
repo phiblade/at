@@ -25,6 +25,40 @@ with TemporaryDirectory() as temp:
             assert run.returncode == expected, (run.returncode, run.stderr, source)
             return result.stderr
 
+    # A conditional needs a fallback wherever its result is consumed, even
+    # for constant conditions and the final exit status of main.at.
+    for source in [
+        "if false: 42",
+        "42 unless true",
+        "x := 42 if true\n0",
+        "x: ~I64 := 0\nx = unless false: 42\n0",
+        "f := (n: I64) => n\nf(42 if true)\n0",
+        "f := (ok: Bool) => 42 if ok",
+        "f := (ok: Bool): I64 =>\n    return 1 if ok\n    return 42",
+        "x := 40 + (2 unless false)",
+        "if (true if false): 42\n0",
+        "if true:\n    42 if true\nelse: 0",
+        "match 1: _: unless false: 42",
+        "match 1: _: (n) => n if n",
+        "struct E: n: I64\nf := (): I64 throws E => throw E{42}\nf() ?: E: 42 if true",
+    ]:
+        check(source, error="requires an explicit else")
+
+    # Guarded calls can discard a value, including at the end of a Void
+    # function. An early return inside a guard still falls through when false.
+    check("""
+        tick := (n: ~I64@): I64 => @n += 1; return @n
+        step := (n: ~I64@): Void =>
+            if @n < 0: return
+            tick(n) unless @n == 42
+        n: ~I64 := 40
+        if true:
+            tick(&n) if n == 40
+        step(&n)
+        step(&n)
+        n
+    """)
+
     # Test the bound value once. The initializer sees the outer name, both
     # arms see the new one, and the outer binding survives the conditional.
     diagnostics = check("""

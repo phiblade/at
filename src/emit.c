@@ -768,8 +768,6 @@ static void emit_conditional(Writer *w, Expr *expr)
             fputs(" = ", out);
             if (tagged_left) emit_as(out, branch->condition, expr->type);
             else emit_expr(out, branch->condition);
-        } else if (!branch->no.first) {
-            fputs(" = {0}", out);
         }
         fputs(";\n", out);
     }

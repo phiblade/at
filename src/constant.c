@@ -122,10 +122,6 @@ static bool fold_float(const Expr *expr, double *value, bool require_constant)
             return true;
         }
         const Body *arm = (condition || retains_condition(expr)) ? &branch->yes : &branch->no;
-        if (!arm->first) {
-            *value = 0;
-            return true;
-        }
         if (require_constant && arm->first != arm->last) return false;
         const Expr *result = body_result(arm);
         return result && fold_float(result, value, require_constant);
@@ -399,10 +395,6 @@ static bool fold_integer(const Expr *expr, int64_t *value, bool require_constant
             return true;
         }
         const Body *arm = (left || retains_condition(expr)) ? &branch->yes : &branch->no;
-        if (!arm->first) {
-            *value = 0;
-            return true;
-        }
         /* A compile-time expression must account for every executed statement. */
         if (require_constant) {
             for (Statement *s = arm->first; s != arm->last; s = s->next)
