@@ -6,7 +6,7 @@ Rust is a reference for systems programming features. Where the languages solve 
 
 ## Names and source conventions
 
-Source files use `.at` and kebab-case filenames. Types, including built-in types, use PascalCase. Functions, fields, and ordinary names use camelCase. Compiler enforcement of casing remains open.
+Source files use `.at` and kebab-case filenames. Types, including built-in types, use PascalCase. Functions, fields, and ordinary locals use camelCase. Named constants use `SCREAMING_SNAKE_CASE`. These are [style conventions](manual.md#idiomatic-at). The compiler does not enforce casing.
 
 Names have fixed declared or inferred types. A variant can hold values of different types. An inner scope can shadow an outer name. Each name is declared once per scope. Two functions with the same name in one module are an error, even when their parameters differ.
 
@@ -938,7 +938,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
 - **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.
 - Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
-- Consider `TILE_SIZE` as a spelling for named constants in idiomatic At.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
 - Consider `elif condition:` for successive branches aligned with a block `if`.

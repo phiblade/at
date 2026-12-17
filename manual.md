@@ -6,7 +6,7 @@ At is a statically typed language with explicit memory management. Its compiler 
 
 **Getting started** · [Build the compiler](#build-the-compiler) · [Compile a program](#compile-a-program) · [Compile and link separately](#compile-and-link-separately) · [Build a package](#build-a-local-package) · [Format source](#format-at-source-with-pat)
 
-**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
+**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Idiomatic At](#idiomatic-at) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
 
 ## Build the compiler
 
@@ -246,6 +246,40 @@ Falling through a value-returning function gives the caller its final expression
 At evaluates the return value before running any enclosing `*:` clauses, from the innermost out. A cleanup failure propagates. A return inside cleanup can replace a pending successful result. An exception already propagating stays primary.
 
 In `main.at`, the final statement supplies the exit status if it produces a value. An empty entry file or one whose last executable statement is a declaration or a loop gives status zero. Exit status must fit a C `int`. The compiler checks literal arithmetic at compile time and the executable checks other results before conversion.
+
+## Idiomatic At
+
+### Put the type on the binding
+
+Let At infer the type when it's clear from the expression. To make a binding's type explicit, write `name: Type := value`.
+
+```at
+size := sdl.renderOutputSize(renderer)?
+width: Int := size.width
+height: Int := size.height
+```
+
+The renderer reports both dimensions as `CInt`, which At currently treats as `Int`. Writing `width := Int(size.width)` suggests a conversion where none is needed.
+
+Use `Type(expression)` for an actual conversion. Here `math.fmaxf` clamps negative coordinates to zero, then `Int(...)` drops the fractional part to give an integer pixel bound.
+
+```at
+left := Int(math.fmaxf(0, p.x - w))
+```
+
+`math.fmaxf` returns `CFloat`. The compiler rejects `left: Int := math.fmaxf(0, p.x - w)` because a type annotation alone cannot convert a floating-point value to an integer.
+
+### Use `SCREAMING_SNAKE_CASE` for named constants
+
+Use uppercase letters and underscores for fixed values such as mathematical constants, unit scales, limits and configuration defaults.
+
+```at
+TAU: Float := 6.28318530718
+PIXELS_PER_METER: Float := 32
+MAX_SHAPES: Int := 8
+```
+
+Ordinary locals use lower camel case even though bindings are read-only by default. For example, `WINDOW_WIDTH` sets the initial window width, while `width` above holds the actual width reported by the renderer.
 
 ## Allocate, resize, and release storage
 
