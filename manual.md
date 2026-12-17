@@ -359,12 +359,31 @@ number := identity(42)        # infer T as I64 from the value parameter
 pairBytes := bytes<Pair>()    # specify T when no value parameter reveals it
 ```
 
-Inference currently uses a value parameter whose complete annotation is `T`.
-The actual argument types must agree when the same type parameter appears more
-than once. Pointer-wrapped or otherwise nested type parameters, and parameters
-whose types do not determine every generic type, need explicit type arguments.
-Explicit arguments can also make a call's intended specialization visible:
-`identity<I64>(42)`.
+A direct call can supply the first few type arguments and let the compiler
+infer the rest. At looks at value types, pointer layers and the parameters and
+result of an inline callback signature. Each occurrence of an inferred type
+parameter must agree. For example, both calls below infer `R` as `I64`.
+
+```text
+apply := <T, R>(value: T, transform: (T): R): R => transform(value)
+twice := (n: I64) => n * 2
+
+n := apply(10, twice)
+apply<I64>(n, (x: I64) => x + 22)  # 42
+```
+
+A parameter such as `visit: (~T@, S@): Void` can supply both types by itself.
+Passing a function that takes `~Star@` and `Screen@` infers `Star` and `Screen`.
+A callback taking `~Screen@` would require write access to a read-only input,
+so the call fails to compile. The callback's parameter types, result and
+`throws` contract must match the specialized signature. A direct At call can
+also take a closure with that signature and preserve its captured values.
+
+Supply types explicitly when inference has no evidence, including types used
+only in a union or a `throws` list. A function reference or a call using
+`..` expansion needs all its type arguments. A type argument may be a query
+such as `identity<typeof(update)>`. At checks the expression inside `typeof`
+without evaluating it.
 
 To use `identity` as a callback, choose the concrete type when assigning it.
 
