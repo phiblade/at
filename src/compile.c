@@ -489,14 +489,24 @@ static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
 static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsigned depth);
 
-/* The first generic syntax only nests ordinary types, not generic types, so a
-   single angle pair is enough to distinguish it from a comparison. */
+/* Angle brackets inside typeof(...) belong to the expression, which
+   may contain comparisons or a second generic call. */
 static bool skip_generic_angles(Lexer *peek)
 {
+    unsigned parens = 0;
+    bool query = false;
     for (size_t i = 0; i < MAX_DEPTH; ++i) {
         Token t = next_token(peek);
-        if (t.kind == TOK_END || t.kind == TOK_NEWLINE || t.kind == '<') return false;
+        if (t.kind == TOK_END || t.kind == TOK_NEWLINE) return false;
+        if (parens) {
+            if (t.kind == '(') ++parens;
+            if (t.kind == ')') --parens;
+            continue;
+        }
+        if (t.kind == '<') return false;
         if (t.kind == '>') return true;
+        if (query && t.kind == '(') ++parens;
+        query = token_is(t, "typeof");
     }
     return false;
 }
@@ -521,14 +531,19 @@ static bool generic_suffix(Lexer peek)
     return generic_reference_follows(next_token(&peek));
 }
 
-static Member *parse_generic_arguments(Parser *p)
+static Expr *primary(Parser *p, unsigned depth);
+
+static Member *parse_generic_arguments(Parser *p, unsigned depth)
 {
     Member *arguments = NULL, **tail = &arguments;
     newlines(p);
     if (accept(p, '>')) fail(p, p->token, "generic specialization needs at least one type argument");
     do {
         Member *argument = *tail = &allocate(p)->member;
-        argument->type = parse_storage_type(p, NULL);
+        Lexer peek = p->lexer;
+        if (token_is(p->token, "typeof") && next_token(&peek).kind == '(')
+            argument->type_query = primary(p, depth);
+        else argument->type = parse_storage_type(p, NULL);
         tail = &argument->next;
     } while (more_items(p, '>'));
     return arguments;
@@ -900,7 +915,7 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
         if (op.kind == '<') {
             if (base->generic_arguments)
                 fail(p, op, "function specialization already has type arguments");
-            base->generic_arguments = parse_generic_arguments(p);
+            base->generic_arguments = parse_generic_arguments(p, depth);
             continue;
         }
         if (op.kind == '@') {
@@ -2011,6 +2026,40 @@ static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsign
         fail(p, header, "match requires an ordinary arm before cleanup");
 }
 
+static FailureSpec *parse_throws(Parser *p, bool callback)
+{
+    FailureSpec *errors = NULL, **tail = &errors;
+    if (accept(p, TOK_THROWS)) {
+        do {
+            newlines(p);
+            FailureSpec *error = *tail = &allocate(p)->failure_spec;
+            error->type = parse_storage_type(p, NULL);
+            error->panic = accept(p, '!');
+            tail = &error->next;
+            if (callback && p->token.kind == ',' && ends_callback_throws(p->lexer)) break;
+        } while (accept(p, ','));
+    }
+    return errors;
+}
+
+/* The opening parenthesis has already been consumed. */
+static void parse_callable_type(Parser *p, TypeAlias *alias, bool parameter)
+{
+    alias->callable = true;
+    Member **tail = &alias->parameters;
+    newlines(p);
+    if (!accept(p, ')')) {
+        do {
+            Member *param = *tail = &allocate(p)->member;
+            param->type = parse_storage_type(p, NULL);
+            tail = &param->next;
+        } while (more_items(p, ')'));
+    }
+    expect(p, ':', "expected ':' before callable result type");
+    alias->target = parse_storage_type(p, NULL);
+    alias->errors = parse_throws(p, parameter);
+}
+
 static void parse_parameters(Parser *p, Function *f)
 {
     Member **tail = &f->parameters;
@@ -2022,9 +2071,13 @@ static void parse_parameters(Parser *p, Function *f)
                 fail(p, param, "duplicate parameter name");
             *tail = &allocate(p)->member;
             (*tail)->name = param;
-            if (accept(p, ':'))
-                (*tail)->type = parse_storage_type(p, &(*tail)->writable);
-            else if (f->name.kind != '(')
+            if (accept(p, ':')) {
+                if (p->token.kind == '(') {
+                    (*tail)->type.name = take(p);
+                    (*tail)->callback = &allocate(p)->alias;
+                    parse_callable_type(p, (*tail)->callback, true);
+                } else (*tail)->type = parse_storage_type(p, &(*tail)->writable);
+            } else if (f->name.kind != '(')
                 fail(p, param, "expected ':' after parameter name");
             TypeRef *type = &(*tail)->type;
             if (!type->qualifiers && (token_is(type->name, "Type") || token_is(type->name, "Structure")) && !type->pointers && !type->next) {
@@ -2063,27 +2116,12 @@ static Member *parse_generic_parameters(Parser *p)
     return parameters;
 }
 
-static FailureSpec *parse_throws(Parser *p)
-{
-    FailureSpec *errors = NULL, **tail = &errors;
-    if (accept(p, TOK_THROWS)) {
-        do {
-            newlines(p);
-            FailureSpec *error = *tail = &allocate(p)->failure_spec;
-            error->type = parse_storage_type(p, NULL);
-            error->panic = accept(p, '!');
-            tail = &error->next;
-        } while (accept(p, ','));
-    }
-    return errors;
-}
-
 static void callable_signature(Parser *p, Function *f)
 {
     parse_parameters(p, f);
     f->result_site = p->token.text;
     f->result = optional_result(p);
-    f->errors = parse_throws(p);
+    f->errors = parse_throws(p, false);
 }
 
 static void save_callable_source(Parser *p, Function *f, ptrdiff_t indent)
@@ -2846,22 +2884,8 @@ static void alias_definition(Parser *p, bool native)
         return;
     }
     expect(p, '=', "expected '=' after type alias name");
-    if (accept(p, '(')) {
-        alias->callable = true;
-        Member **tail = &alias->parameters;
-        newlines(p);
-        if (!accept(p, ')')) {
-            do {
-                Member *param = &allocate(p)->member;
-                param->type = parse_storage_type(p, NULL);
-                *tail = param;
-                tail = &param->next;
-            } while (more_items(p, ')'));
-        }
-        expect(p, ':', "expected ':' before callable result type");
-    }
-    alias->target = parse_storage_type(p, NULL);
-    if (alias->callable) alias->errors = parse_throws(p);
+    if (accept(p, '(')) parse_callable_type(p, alias, false);
+    else alias->target = parse_storage_type(p, NULL);
     alias->pending_error = alias->errors;
     alias->pending_parameter = alias->parameters;
     alias->pending = alias->parameters ? &alias->parameters->type : &alias->target;
@@ -4165,8 +4189,13 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member 
     }
     for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) {
         if (!param) fail(p, arg->token, "too many arguments");
-        if (!param->structure_parameter && !arg->file)
-            resolve(p, scope, arg, param->type.resolved);
+        if (!param->structure_parameter) {
+            if (!arg->file) resolve(p, scope, arg, param->type.resolved);
+            /* Inference already resolved this argument. Check the entire
+               specialized signature, including permissions and throws. */
+            else if (!arg->expected && arg->type != param->type.resolved)
+                arg->expected = param->type.resolved;
+        }
         param = param->next;
     }
     if (param) fail(p, call->token, "too few arguments");
@@ -4307,6 +4336,28 @@ static void concrete_storage(Parser *p, TypeRef *storage, Expr *value)
     }
 }
 
+static void resolve_failures(Parser *p, Function *f, FailureSpec *errors)
+{
+    for (FailureSpec *m = errors; m; m = m->next) {
+        check_fixed_signature(p, f, &m->type);
+        for (TypeRef *part = &m->type; part; part = part->next)
+            resolve_type(p, part, NULL);
+    }
+    check_declared_failures(p, errors);
+}
+
+static Type *resolve_callback(Parser *p, Function *f, TypeAlias *signature)
+{
+    for (Member *m = signature->parameters; m; m = m->next) {
+        check_fixed_signature(p, f, &m->type);
+        resolve_storage_type(p, &m->type);
+    }
+    check_fixed_signature(p, f, &signature->target);
+    resolve_declared_type(p, &signature->target, FUNCTION_RESULT);
+    resolve_failures(p, f, signature->errors);
+    return callable_type(p, signature->parameters, signature->target.resolved, signature->errors);
+}
+
 static void resolve_signature(Parser *p, Function *f)
 {
     if (f->generic_parameters) return;
@@ -4314,6 +4365,10 @@ static void resolve_signature(Parser *p, Function *f)
         if (m->compile_time || m->structure_parameter) continue;
         if (!m->type.name.text && !m->type.resolved)
             fail(p, m->name, "expected ':' after parameter name");
+        if (m->callback) {
+            m->type.resolved = resolve_callback(p, f, m->callback);
+            continue;
+        }
         check_fixed_signature(p, f, &m->type);
         resolve_storage_type(p, &m->type);
         check_writable_type(p, &m->type, m->writable);
@@ -4322,13 +4377,7 @@ static void resolve_signature(Parser *p, Function *f)
     }
     check_fixed_signature(p, f, &f->result);
     resolve_declared_type(p, &f->result, FUNCTION_RESULT);
-    for (FailureSpec *m = f->errors; m; m = m->next) {
-        check_fixed_signature(p, f, &m->type);
-        for (TypeRef *part = &m->type; part; part = part->next)
-            resolve_type(p, part, NULL);
-    }
-    check_declared_failures(p, f->errors);
-
+    resolve_failures(p, f, f->errors);
 }
 
 /* Keep type operands out of the runtime argument list, preserving value argument order. */
@@ -4380,80 +4429,108 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
     return types;
 }
 
+/* Infer the named base of a pointer pattern. The normal argument check
+   still checks every pointer layer on the specialized parameter. A union
+   does not identify a unique binding, so it supplies no evidence. */
+static void infer_argument(Parser *p, Member *slots, TypeRef *formal, Type *actual, Token where)
+{
+    if (!formal->type_argument || formal->next) return;
+    Member *slot = find_member(slots, formal->type_argument->name);
+    if (!slot) return; /* Already supplied explicitly. */
+    for (PointerLayer *layer = formal->pointers; layer; layer = layer->next) {
+        if (!actual->pointee)
+            fail(p, where, "expected a pointer while inferring a generic type");
+        actual = actual->pointee;
+    }
+    if (slot->type.resolved && slot->type.resolved != actual)
+        fail(p, where, "conflicting inferred types for a generic parameter");
+    slot->type.resolved = actual;
+    slot->type.name = actual->name.text ? actual->name : (Token){.text = ""};
+}
+
+static void infer_callback(Parser *p, Member *slots, TypeAlias *signature, Type *actual, Token where)
+{
+    if (!actual->call_result)
+        fail(p, where, "expected a callback");
+    Member *input = actual->parameters;
+    for (Member *m = signature->parameters; m; m = m->next) {
+        if (!input) fail(p, where, "too few callback parameters");
+        infer_argument(p, slots, &m->type, input->type.resolved, where);
+        input = input->next;
+    }
+    if (input) fail(p, where, "too many callback parameters");
+    infer_argument(p, slots, &signature->target, actual->call_result, where);
+}
+
 static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Expr *call,
                                               Function *definition)
 {
     Expr *callee = call->kind == CALL ? call->call.callee : call;
     Member *written = callee->generic_arguments;
-    Member *types = NULL, **tail = &types;
-    if (written) {
-        Member *parameter = definition->generic_parameters;
-        for (Member *argument = written; argument; argument = argument->next) {
-            if (!parameter) fail(p, argument->type.name, "too many generic type arguments");
-            TypeRef type = argument->type;
-            resolve_declared_type(p, &type, PLAIN_ALIAS);
-            Token spelling = type.name;
-            if (type.pointers || type.next) spelling = (Token){.text = ""};
-            *tail = &allocate(p)->member;
-            (*tail)->name = parameter->name;
-            (*tail)->compile_time = true;
-            (*tail)->type = type;
-            (*tail)->type.name = spelling;
-            tail = &(*tail)->next;
-            parameter = parameter->next;
-        }
-        if (parameter) fail(p, call->token, "too few generic type arguments");
+    Member *types = NULL, **tail = &types, *slots = NULL;
+    for (Member *m = definition->generic_parameters; m; m = m->next) {
+        Member *slot = *tail = &allocate(p)->member;
+        slot->name = m->name;
+        slot->compile_time = true;
+        tail = &slot->next;
+        if (written) {
+            if (written->type_query) {
+                slot->type.resolved = named_type_operand(p, scope, written->type_query, &slot->type.name);
+                if (slot->type.resolved == &meta_type)
+                    fail(p, written->type_query->token, "Type has no runtime layout");
+                if (!slot->type.name.text) slot->type.name.text = "";
+            } else {
+                slot->type = written->type;
+                resolve_declared_type(p, &slot->type, PLAIN_ALIAS);
+                if (slot->type.pointers || slot->type.next) slot->type.name = (Token){.text = ""};
+            }
+            written = written->next;
+        } else if (!slots) slots = slot;
+    }
+    if (written) fail(p, written->type_query ? written->type_query->token : written->type.name,
+                      "too many generic type arguments");
+    if (call->kind != CALL || call->call.spread.kind) {
+        if (slots) fail(p, call->token, "too few generic type arguments");
         return types;
     }
 
-    if (call->kind != CALL) return NULL;
-    Member *inferred_types = NULL, **inferred_tail = &inferred_types;
-    if (!call->call.spread.kind) {
-        Member *parameter = definition->parameters;
-        Expr *argument = call->call.arguments;
-        while (parameter && argument) {
-            parameter = parameter->next;
-            argument = argument->next_argument;
-        }
-        if (parameter) fail(p, call->token, "too few arguments");
-        if (argument) fail(p, argument->token, "too many arguments");
-
-        for (parameter = definition->parameters, argument = call->call.arguments;
-             parameter && argument; parameter = parameter->next, argument = argument->next_argument) {
-            TypeRef *formal = &parameter->type;
-            Member *generic = formal->type_argument;
-            if (!generic || formal->pointers || formal->next ||
-                !find_member(definition->generic_parameters, generic->name)) continue;
-            resolve(p, scope, argument, NULL);
-            Type *actual = reflection_type(p, argument);
-            Member *bound = find_member(inferred_types, generic->name);
-            if (bound) {
-                if (bound->type.resolved != actual)
-                    fail(p, argument->token, "conflicting inferred types for a generic parameter");
-                continue;
+    Member *captures = NULL, **capture_tail = &captures;
+    Expr *arg = call->call.arguments;
+    for (Member *m = definition->parameters; m; m = m->next, arg = arg->next_argument) {
+        if (!arg) fail(p, call->token, "too few arguments");
+        TypeRef *formal = &m->type;
+        if (!m->callback && (!formal->type_argument || formal->next ||
+            !find_member(slots, formal->type_argument->name))) continue;
+        /* A literal null needs the type provided by another argument. */
+        if ((m->callback || formal->pointers) && is_zero_literal(arg)) continue;
+        resolve(p, scope, arg, NULL);
+        Type *actual = reflection_type(p, arg);
+        if (m->callback) {
+            infer_callback(p, slots, m->callback, actual, arg->token);
+            if (actual->closure) {
+                Member *capture = *capture_tail = &allocate(p)->member;
+                capture->name = m->name;
+                capture->type = (TypeRef){.name = actual->name, .resolved = actual};
+                capture_tail = &capture->next;
             }
-            *inferred_tail = &allocate(p)->member;
-            (*inferred_tail)->name = generic->name;
-            (*inferred_tail)->compile_time = true;
-            (*inferred_tail)->type.name = actual->name;
-            (*inferred_tail)->type.resolved = actual;
-            inferred_tail = &(*inferred_tail)->next;
+        } else {
+            if (formal->pointers && actual->element)
+                actual = pointer_type(p, actual->element, arg->writable ? WRITE_POINTER : READ_POINTER, arg->token);
+            infer_argument(p, slots, formal, actual, arg->token);
         }
     }
-
-    for (Member *parameter = definition->generic_parameters; parameter; parameter = parameter->next) {
-        Member *inferred = find_member(inferred_types, parameter->name);
-        if (!inferred) {
+    if (arg) fail(p, arg->token, "too many arguments");
+    for (Member *slot = slots; slot; slot = slot->next) {
+        if (!slot->type.resolved) {
             char message[160];
             snprintf(message, sizeof message, "cannot infer generic type parameter '%.*s'; specialize the call explicitly",
-                     (int)(parameter->name.length < 100 ? parameter->name.length : 100), parameter->name.text);
+                     (int)(slot->name.length < 100 ? slot->name.length : 100), slot->name.text);
             fail(p, call->token, message);
         }
-        *tail = &allocate(p)->member;
-        **tail = *inferred;
-        (*tail)->next = NULL;
-        tail = &(*tail)->next;
     }
+    /* Capture layouts participate in the instance key, never the list of
+       explicit type arguments. Distinct literals can share a signature. */
+    *tail = captures;
     return types;
 }
 
@@ -4513,6 +4590,20 @@ static FailureSpec *specialized_failures(Parser *p, FailureSpec *source, Member 
     return result;
 }
 
+static TypeAlias *specialized_callback(Parser *p, TypeAlias *signature, Member *types)
+{
+    TypeAlias *copy = &allocate(p)->alias;
+    Member **tail = &copy->parameters;
+    for (Member *m = signature->parameters; m; m = m->next) {
+        *tail = &allocate(p)->member;
+        (*tail)->type = specialized_type_ref(p, &m->type, types);
+        tail = &(*tail)->next;
+    }
+    copy->target = specialized_type_ref(p, &signature->target, types);
+    copy->errors = specialized_failures(p, signature->errors, types);
+    return copy;
+}
+
 static Function *instantiate(Parser *p, Expr *call, Function *definition, GenericBody *body,
                              Member *types, bool callbacks)
 {
@@ -4550,7 +4641,8 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
         *param = &allocate(p)->member;
         **param = *m;
         if (generic_signature) {
-            (*param)->type = specialized_type_ref(p, &m->type, types);
+            if (m->callback) (*param)->callback = specialized_callback(p, m->callback, types);
+            else (*param)->type = specialized_type_ref(p, &m->type, types);
         } else {
             Member *bound = find_member(types, m->name);
             if (bound) (*param)->type.resolved = bound->type.resolved;
@@ -4571,6 +4663,14 @@ static Function *instantiate(Parser *p, Expr *call, Function *definition, Generi
     if (generic_signature) {
         p->parsing_types = NULL;
         resolve_signature(p, f);
+        Member *capture = types;
+        while (capture && capture->compile_time) capture = capture->next;
+        for (Member *m = f->parameters; capture && m; m = m->next) {
+            if (!same_name(m->name, capture->name)) continue;
+            if (matches_capture_contract(capture->type.resolved, m->type.resolved))
+                m->type.resolved = capture->type.resolved;
+            capture = capture->next;
+        }
         p->parsing_types = outer_parsing_types;
     }
 
@@ -6073,9 +6173,22 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
     if (matches_capture_contract(found, wanted))
         fail(p, where, "capturing function needs storage for its captures; a plain function pointer cannot hold it");
     if (found->call_result && wanted->call_result) {
-        if (found->call_result == wanted->call_result && same_parameters(found->parameters, wanted->parameters))
+        Member *a = wanted->parameters, *b = found->parameters;
+        for (size_t i = 1; a && b; ++i, a = a->next, b = b->next) {
+            if (a->type.resolved == b->type.resolved) continue;
+            char expected[96], actual[96], message[320];
+            describe_type(expected, sizeof expected, a->type.resolved, false);
+            describe_type(actual, sizeof actual, b->type.resolved, false);
+            snprintf(message, sizeof message, "incompatible function signature (parameter %zu expects '%s', got '%s')",
+                     i, expected, actual);
+            fail(p, where, message);
+        }
+        if (a || b) fail(p, where, "incompatible function signature (parameter counts differ)");
+        if (found->call_result != wanted->call_result)
+            fail(p, where, "incompatible function signature (result types differ)");
+        if (!same_failures(found->errors, wanted->errors))
             fail(p, where, "incompatible function signature (throws contracts differ)");
-        fail(p, where, "incompatible function signature");
+        fail(p, where, "incompatible function signature (capture layouts differ)");
     }
     Token actual = found->name;
     Token expected = wanted->name;

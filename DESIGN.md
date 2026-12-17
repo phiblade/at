@@ -431,7 +431,7 @@ Returning a fresh value may construct it directly in caller-provided storage, av
 
 A lambda copies the enclosing locals and parameters it uses when the literal is evaluated. Each closure value owns that snapshot. Named functions and lambdas can access file-scope declarations and imported names directly. A lambda bound inside a function is a local callback value.
 
-Callable type aliases use `(parameter types): result type`. Parameter names are local to the function definition.
+Callable type aliases and inline callback parameters use `(parameter types): result type` with an optional `throws` list. Parameter names are local to the function definition.
 
 ```text
 alias Operation = (I64, I64): I64
@@ -455,7 +455,9 @@ n := identity(42)
 size := bytes<I64>()
 ```
 
-The compiler specializes a definition for each concrete combination of types. The resulting C function receives only the value arguments. Inference uses parameters whose entire annotation is the type parameter. Repeated uses must agree. Supply explicit type arguments for types the compiler cannot infer. A concrete specialization such as `identity<I64>` can be used as a callable value.
+The compiler specializes a definition for each concrete combination of types and closure layouts. The resulting C function receives only the value arguments. A direct call may supply a prefix of type arguments. At infers the rest from argument types, including pointer layers and the inputs and result of an inline callback signature. Repeated uses must agree. At checks the full callback signature after substitution, including pointer permissions and declared failures. Each closure keeps its concrete storage layout.
+
+A type argument may use `typeof(expr)` to select the static type without evaluating the expression. A function reference such as `identity<I64>` and a call with structure expansion require a complete list of type arguments.
 
 A `Type` parameter lets a function accept a type as an ordinary positional argument for compile-time operations. A `Structure` parameter specializes on the caller’s field layout. Use a generic type parameter when the signature itself needs to relate the types of arguments and results. See [generic functions](manual.md#generic-functions).
 

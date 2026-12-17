@@ -13,6 +13,15 @@ bool same_name(Token a, Token b)
     return a.length == b.length && memcmp(a.text, b.text, a.length) == 0;
 }
 
+/* In "visit: (T): Void throws A, B, n: I64" only the last comma
+   separates parameters. The enclosing list also allows a trailing comma. */
+bool ends_callback_throws(Lexer scan)
+{
+    Token t;
+    do { t = next_token(&scan); } while (t.kind == TOK_NEWLINE);
+    return t.kind == ')' || (t.kind == TOK_NAME && next_token(&scan).kind == ':');
+}
+
 /* "from" is contextual. Keep dotted imports recognizable during migration. */
 bool starts_path_import(Lexer scan)
 {

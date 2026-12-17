@@ -143,6 +143,10 @@ typedef struct ArrayDimension {
 typedef struct Member {
     Token name;
     TypeRef type;
+    union {
+        TypeAlias *callback; /* Inline signature on a value parameter. */
+        struct Expr *type_query; /* typeof(expr) in an explicit type argument. */
+    };
     ArrayDimension *dimensions;
     bool writable, compile_time, structure_parameter;
     struct Member *next;

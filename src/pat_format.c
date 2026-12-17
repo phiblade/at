@@ -109,10 +109,16 @@ static void newline(const Layout *l, size_t extra)
 /* Only top-level separators are break points. Keep nested items whole. */
 static size_t next_item(const Layout *l, size_t a, size_t close, int separator)
 {
+    bool callback_errors = false;
     for (size_t i = a; i < close; ++i) {
-        if (opening(l->parts[i].token.kind) ||
-            (l->parts[i].generic_angle && l->parts[i].token.kind == '<')) i = l->parts[i].mate;
-        else if (l->parts[i].token.kind == separator) return i + 1;
+        const Part *p = &l->parts[i];
+        if (opening(p->token.kind) || (p->generic_angle && p->token.kind == '<')) i = p->mate;
+        else if (p->token.kind == TOK_THROWS) callback_errors = true;
+        else if (p->token.kind == separator) {
+            if (callback_errors && separator == ',' &&
+                !ends_callback_throws((Lexer){p->token.text + 1, p->token.line_start, p->token.line})) continue;
+            return i + 1;
+        }
     }
     return close;
 }
@@ -366,6 +372,7 @@ static bool signature(const Layout *l, size_t base)
     while (open < l->count) {
         int kind = p[open].token.kind;
         if (kind == '(' && (!open || p[open - 1].token.kind == TOK_BIND ||
+                            (p[open - 1].generic_angle && p[open - 1].token.kind == '>') ||
                             p[open - 1].token.kind == ':' ||
                             (p[open - 1].token.kind == '=' && token_is(p[0].token, "alias"))))
             break;
@@ -587,7 +594,9 @@ static void mark_generic_angles(Layout *l)
         if (before != TOK_BIND && before != TOK_NAME) continue;
         size_t j = i + 1;
         for (; j < l->count && p[j].token.line == p[i].token.line &&
-               p[j].token.kind != '<' && p[j].token.kind != '>'; ++j) {}
+               p[j].token.kind != '<' && p[j].token.kind != '>'; ++j) {
+            if (p[j].token.kind == '(' && token_is(p[j - 1].token, "typeof")) j = p[j].mate;
+        }
         if (j == l->count || p[j].token.kind != '>') continue;
         int after = j + 1 == l->count ? TOK_END : p[j + 1].token.kind;
         if (before == TOK_BIND && after != '(') continue;
@@ -605,7 +614,6 @@ static void mark_generic_angles(Layout *l)
         }
         p[i].generic_angle = p[j].generic_angle = true;
         p[i].mate = j;
-        i = j;
     }
 }
 
@@ -837,7 +845,7 @@ static bool order_throws(Lexer scan, const char *source, char **formatted)
             ok = false;
             goto done;
         }
-    } while (t.kind == ',');
+    } while (t.kind == ',' && !ends_callback_throws(scan));
     if (!memchr(begin, '#', t.text - begin)) ok = sort_items(&list, source, formatted);
 done:
     free(list.items);

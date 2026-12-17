@@ -74,6 +74,31 @@ if value == 3:
     run(at, "main.at", "-o", "game")
     run(root / "game")
 
+    # The callback and outer function own separate failure lists. A comma
+    # before a named parameter ends the inner list, even when pat wraps it.
+    callback = """struct Problem: code: I64
+struct Fault: code: I64
+struct Aborted: code: I64
+apply:=<T,R>(visit:(T):R throws Problem,Fault!,Aborted, value:T):R throws Problem, Fault!,Aborted => visit(value)!
+plusTwo:=(i:I64):I64 throws Aborted, Fault!, Problem=>i+2
+result:=apply<I64,typeof(plusTwo(0))>(plusTwo,40)!
+result - 42
+"""
+    assert layout(callback) == """struct Problem: code: I64
+struct Fault: code: I64
+struct Aborted: code: I64
+apply := <T, R>(
+    visit: (T): R throws Fault!, Aborted, Problem,
+    value: T
+): R throws Fault!, Aborted, Problem => visit(value)!
+plusTwo := (i: I64): I64 throws Fault!, Aborted, Problem => i + 2
+result := apply<I64, typeof(plusTwo(0))>(plusTwo, 40)!
+result - 42
+"""
+    run(at, "main.at", "-o", "game")
+    run(root / "game")
+    assert layout("n:=size<typeof(id<I64>(1)>0)>()\n") == "n := size<typeof(id<I64>(1) > 0)>()\n"
+
     # Check the normal CLI path and execute a program before and after sorting.
     (root / "zebra.at").write_text("two := 2\nforty := 40\n")
     (root / "alpha.at").write_text("sum := (a: I64, b: I64) => a + b\n")
