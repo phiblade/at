@@ -63,7 +63,7 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 
 | When you want to… | C11 | At |
 | --- | --- | --- |
-| Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. Use `stdlib.malloc` for bytes and `realloc(p, count)` to resize by element count. |
+| Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. Use `stdlib.alloc<T>(count)` for elements, `stdlib.malloc` for bytes and `realloc(p, count)` to resize by element count. |
 | Represent alternatives | An `enum` gives names to integers. A tagged union pairs a `union` with a separately maintained discriminator. | An enum pairs named ordinals with optional values. A variant carries its active type, which `is` and exhaustive `match` can inspect. |
 | Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Use distinct names for distinct operations. A `Structure` parameter can accept multiple concrete structure types. |
 | Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |

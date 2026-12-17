@@ -34,6 +34,43 @@ with TemporaryDirectory() as temp:
     """)
 
     check("""
+        import * as stdlib from "stdlib"
+        struct Pair: marker: ~U8; value: ~I64
+        run := (): I64 =>
+            calls: ~I64 := 0
+            data := stdlib.alloc<Pair>(calls += 2)
+            if data == 0:
+                return 1
+            data[0].marker = 17
+            data[1].value = 25
+            result := I64(data[0].marker) + data[1].value
+            stdlib.free(data)
+            result if calls == 2
+        run()
+    """)
+    check("""
+        import * as cstdlib from "cstdlib"
+        run := (): I64 =>
+            zero := cstdlib.alloc<U8>(0)
+            negative := cstdlib.alloc<I64>(-1)
+            overflow := cstdlib.alloc<I64>(2305843009213693953)
+            if zero != 0 or negative != 0 or overflow != 0:
+                return 1
+            p := cstdlib.alloc<I64>(1)
+            if p == 0:
+                return 2
+            @p = 42
+            q := realloc(p, 2)
+            if q == 0:
+                cstdlib.free(p)
+                return 3
+            value := q[0]
+            cstdlib.free(q)
+            value
+        run()
+    """)
+
+    check("""
         struct Pair: marker: ~U8; value: ~I64
         grow := (p: ~Pair@) => realloc(p, 5)
         p: ~Pair@ := 0
