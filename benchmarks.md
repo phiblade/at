@@ -6,6 +6,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-17 | `8421688` | point-demo · `8421688`, before exception messages | 2,433 | 6.63 (4.60–15.66) | 82.20 (67.70–104.70) | 161.06 (150.13–212.74) |
+| 2026-12-17 | `d513305` | point-demo · `8421688`, with exception messages | 2,433 | 5.57 (4.14–13.27) | 81.23 (69.87–95.71) | 149.74 (135.09–188.61) |
 | 2026-12-11 | `acaf6cf` | point-demo · `acaf6cf`, before `root.at` rename⁴ | 2,360 | 3.99 (3.66–5.97) | 71.55 (64.16–88.22) | 144.24 (132.96–188.67) |
 | 2026-12-11 | `fe1ba08` | point-demo · `acaf6cf`, with `root.at` rename⁴ | 2,360 | 3.97 (3.53–7.79) | 70.06 (64.62–132.28) | 133.56 (126.00–206.75) |
 | 2026-12-03 | `a091501` | point-demo · `a091501` | 2,238 | 4.02 (3.72–4.79) | 67.12 (63.48–100.83) | 133.36 (123.59–161.67) |
@@ -140,6 +142,8 @@ For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler r
 
 For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. Warlock was not used as a performance data point; it remains an in-flight compile regression workload.
 
+For optional exception messages (`d513305`), both release compilers emitted identical C (85,471 bytes) for the point demo on x86-64 Linux with GCC 14.2.0. This workload has no exception with a supported `message` field, so it checks the cost of compiling unaffected programs. The timing ranges overlap.
+
 ## Repeat the measurements
 
 From a checkout containing this document, build a release compiler and run the bundled example. Python 3 measures both stages with a monotonic clock.
@@ -148,7 +152,7 @@ From a checkout containing this document, build a release compiler and run the b
 export CC=gcc
 unset CPPFLAGS
 meson setup build-bench --buildtype=release
-meson compile -C build-bench at
+meson compile -C build-bench atc
 compiler_repo=$(pwd)
 python3 tools/time-compile.py ./build-bench/atc examples/point-demo/src/main.at
 ```
@@ -173,7 +177,7 @@ For a phase breakdown, build a separate compiler with timing enabled. Each compi
 
 ```sh
 meson setup build-timing --buildtype=release -Dphase_timings=true
-meson compile -C build-timing at
+meson compile -C build-timing atc
 build-timing/atc examples/point-demo/src/main.at -o build-timing/demo
 ```
 

@@ -52,6 +52,8 @@ with TemporaryDirectory() as tmp:
     glance = readme.split("## at, at a glance\n")[1].split("## more at\n")[0]
     example(snippet(glance, "identity :="), 42)
     example(snippet(manual, "struct MissingFile: code:"), 42)
+    report = example(snippet(manual, "struct Error:"), 1).stderr.strip()
+    assert report and f"`{report}`" in manual, report
 
     failures = readme.split("### Make a C failure visible to every caller\n")[1].split("\n### ")[0]
     write = snippet(failures, 'import * as stdio from "stdio"')

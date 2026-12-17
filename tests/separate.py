@@ -111,6 +111,29 @@ identity(42) if recovered(70000) == 70000 and recovered(80000) == 80000 and reco
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
+    # The entry object's reporter sees only the interface. The library has
+    # copied the text into an inline buffer before it returns the failure.
+    lib = root / "checked.at"
+    lib.write_text("""import * as string from "string"
+struct Error:
+    operation: CChar@
+    message: ~CChar[256]
+open := (): I64 throws Error =>
+    err: ~Error := {operation = "private"}
+    string.strcpy(err.message, "No available video device")
+    throw err
+""")
+    build("-c", "checked.at")
+    lib.unlink()
+    (root / "main.at").write_text('import * as checked from "./checked"\nchecked.open()?\n')
+    build("-c", "main.at")
+    build("checked.o", "main.o", "-o", "app")
+    result = subprocess.run([root / "app"], cwd=root, capture_output=True, text=True)
+    assert result.returncode == 1, result
+    assert result.stderr == "checked.at:8: uncaught Error: No available video device\n", result
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
     (root / "build").mkdir()
     (root / "num.at").write_text('import abs from "stdlib"\nanswer := () => abs(-42)\n')
     (root / "main.at").write_text('import * from "num"\nanswer()\n')

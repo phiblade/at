@@ -488,7 +488,27 @@ load(-42) ?: ReadFailed: (err) => -err.code  # 42
 
 Each label must match at least one escaping failure. Different arms must cover disjoint sets of types.
 
-Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary. An uncaught failure at the entry point prints the primary, its causes, and attached cleanup errors and exits with failure.
+Use `_:` for remaining eligible failures and an optional final `*:` for cleanup. Cleanup runs once on success, recovery, or propagation, including when a call argument fails. An argument panic skips an enclosing `?:` handler and still runs its cleanup. If cleanup also fails while a failure is escaping, the first failure stays primary.
+
+### Uncaught failures
+
+When a failure reaches the entry point, At prints the primary failure, its causes and any cleanup failures to standard error and exits with failure. Each line can include a `message`, even when a wrapper has none. This works for checked exceptions and panics. Handling a failure suppresses automatic output.
+
+```at
+struct Error:
+    operation: CChar@
+    message: CChar@
+
+start := (): Void throws Error =>
+    throw Error{"init", "No available video device"}
+
+start()?
+0
+```
+
+Running this as `main.at` prints `main.at:6: uncaught Error: No available video device`. The reporter omits `operation` and all other fields. A missing, null, empty or unsupported `message` leaves just the location and type.
+
+Keep a `CChar@` string valid through cleanup and reporting. If a library can overwrite its error text, copy it into a fixed buffer such as `message: ~CChar[256]` before cleanup. At stops at the first NUL or the end of the buffer. A percent sign prints literally.
 
 The runtime provides 1024 static exception slots by default. Use `atc --exception-slots 4` or `ap build --exception-slots 4` to set a whole-program limit. A throw or panic takes one slot, propagation reuses it, wrapping takes one additional slot, and completing recovery releases the chain. Exhaustion reports the source location and terminates. Builds without an evaluated throw or panic omit the pool. Use `--exception-slots 0` to enforce that at compile time.
 

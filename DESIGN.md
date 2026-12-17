@@ -514,7 +514,9 @@ readPort(file) ?:
 
 The optional final `*:` clause runs once on every exit from the call expression, after any matching handler. Its protection starts before argument evaluation. If an argument panics, it bypasses the enclosing call's `?:` arms and still runs its cleanup. If cleanup alone fails, its failure propagates. If a failure is already escaping, it remains at the head of a linked list. Each subsequent cleanup failure appends its chain in occurrence order. An explicit return saves its value before running every cleanup it exits, innermost first. A return from cleanup can replace a pending successful result. A pending exception still propagates.
 
-The next contract changes will allow a union of exception structures to stand for its member types. Prefer listing the types a caller can handle directly, and wrap at a boundary where the caller needs a different error. The default diagnostic currently prints exception names and source locations for the failure chain. Payload display is a follow-up.
+Prefer listing the types a caller can handle directly, and wrap at a boundary where the caller needs a different error.
+
+The default reporter prints each uncaught failure’s location and type, followed by its optional `message`. This applies independently to the primary failure, its causes and cleanup failures, including panics. Only a direct `CChar@` string or fixed `CChar[N]` field named `message` qualifies. Null, empty, missing and unsupported fields leave the line unchanged. The reporter reads buffers up to the first NUL or the array bound and writes the bytes literally. A handler can inspect the full payload without triggering the reporter.
 
 ### C11 calling convention
 
