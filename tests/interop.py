@@ -150,7 +150,7 @@ with TemporaryDirectory() as tmp:
 
         save := (path: CChar@): Bool =>
             out := io.fopen(path, "wb")
-            if out == 0: false
+            return if out == 0: false
             else:
                 n := io.fwrite("A\0", 1, 2, out)
                 byte := io.fputc(255, out)
@@ -160,7 +160,7 @@ with TemporaryDirectory() as tmp:
         load := (stream: ~Stream@): Bool =>
             data: ~U8[] := [0, 0, 0, 0]
             n := io.fread(data, 1, 4, stream)
-            n == 3 and data[0] == b"A" and data[1] == 0 and data[2] == 255 and io.feof(stream) != 0 and io.ferror(stream) == 0
+            return n == 3 and data[0] == b"A" and data[1] == 0 and data[2] == 255 and io.feof(stream) != 0 and io.ferror(stream) == 0
 
         path: ~CChar[] := "猫.bin"
         saved := save(path)
@@ -238,7 +238,7 @@ with TemporaryDirectory() as tmp:
         alias ReadOnly = Void@
 
         seedAgain := () => stdlib.srand
-        changed := (raw: ~Void@): U8 => p := bridge.Bytes(raw); p[1] = 42; p[1]
+        changed := (raw: ~Void@): U8 => p := bridge.Bytes(raw); p[1] = 42; return p[1]
         reset: Seed := seedAgain()
         reset(7)
         first := stdlib.rand()
@@ -271,7 +271,7 @@ with TemporaryDirectory() as tmp:
         choose := (flag: Bool): I64 =>
             ptr := if flag: bridge.Read(Raw([42]))
             else: bridge.Read(Raw([1]))
-            ptr@
+            return ptr@
         choose(true)
     """, '--emit-c')
     run()
@@ -351,11 +351,11 @@ with TemporaryDirectory() as tmp:
         import errors
         twice := (n: Int): Int throws errors.E =>
             if n < 0: throw errors.E{n}
-            n * 2
+            return n * 2
         errors.adapter(twice, -1)
         seen := (value: Int): Int throws errors.E =>
             errors.take_failure()?
-            value
+            return value
         first := seen(0) ?: errors.E: (e: errors.E) => e.input
         ok := errors.adapter(twice, 21)
         errors.take_failure()?
@@ -378,15 +378,15 @@ with TemporaryDirectory() as tmp:
         ('import bridge\nbad := (p: Void@) => bridge.Bytes(p)', 'requires writable storage'),
         ('bad := (p: Void@) => ~I64@(p)', 'requires writable storage'),
         ('bad := (p: I64@) => U8@(p)', 'void pointer or a pointer to the same object type'),
-        ('bad := (p: ~Void@): ~I64@ => v: ~I64@ := p; v', "expected pointer of type '~I64@'"),
+        ('bad := (p: ~Void@): ~I64@ => v: ~I64@ := p; return v', "expected pointer of type '~I64@'"),
         ('I64@(0, 0)', 'pointer cast requires one positional operand'),
         ('alias Raw = ~Void@\nx := 3\nRaw(&x)', 'requires writable storage'),
         ('import bridge\nx := 1\nbridge.Bytes(&x)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes(7)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nimport @stdlib\nbridge.Bytes(stdlib.abs)', 'void pointer or a pointer to the same object type'),
         ('import bridge\nbridge.Bytes()', 'pointer cast requires one positional operand'),
-        ('import bridge\nbad := (): ~U8@ => x: ~U8 := 1; raw: ~Void@ := &x; bridge.Bytes(raw)', 'return the address of a local'),
-        ('alias Raw = Void@\nbad := (): Raw => data := [1, 2]; Raw(data)', 'return a pointer to local array storage'),
+        ('import bridge\nbad := (): ~U8@ => x: ~U8 := 1; raw: ~Void@ := &x; return bridge.Bytes(raw)', 'return the address of a local'),
+        ('alias Raw = Void@\nbad := (): Raw => data := [1, 2]; return Raw(data)', 'return a pointer to local array storage'),
     ]:
         build(source, error=diagnostic)
 
@@ -467,7 +467,7 @@ with TemporaryDirectory() as tmp:
         ('import @cstdio\nn: ~I64 := 1; cstdio.fclose(&n)', "expected pointer of type '~FILE@'"),
         ('import @cstdio\nbad := (s: cstdio.FILE@) => cstdio.fgetc(s)', 'requires writable storage'),
         ('import @cstdio\nbad := (s: ~cstdio.FILE@) => cstdio.fread("no", 1, 2, s)', 'requires writable storage'),
-        ('import @cstdio\nbad := (s: ~cstdio.FILE@): CSize => a := [1]; cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
+        ('import @cstdio\nbad := (s: ~cstdio.FILE@): CSize => a := [1]; return cstdio.fread(a, 1, 1, s)', 'requires writable storage'),
         ('import @cstdio\nbad := (p: ~Void@) => cstdio.fclose(p)', "expected pointer of type '~FILE@'"),
         ('bad := (p: Void@) => @p', 'cannot dereference or index'),
     ]:
@@ -479,7 +479,7 @@ with TemporaryDirectory() as tmp:
         alias Count = CInt
         enum Codes from 300 to 301:
             Start
-        bump := (p: ~I64@): I64 => p@ += 1; p@
+        bump := (p: ~I64@): I64 => p@ += 1; return p@
         choose := (v: U8 | I64) => v is U8
         n: ~I64 := 299
         byte := units.Byte(bump(&n))
@@ -509,7 +509,7 @@ with TemporaryDirectory() as tmp:
     build("""
         import units
         enum Band from 3 to 4: Third
-        next := (n: ~I64@): I64 => n@ += 1; n@
+        next := (n: ~I64@): I64 => n@ += 1; return n@
         whole := (n: Double) => CInt(n)
         calls: ~I64 := 0
         scale := units.Scale(next(&calls))

@@ -34,7 +34,7 @@ with TemporaryDirectory() as tmp:
         import ops
         alias AlsoStep = (I64): I64
         pick := (useLocal: Bool) => local if useLocal else ops.increment
-        local := (x: ~I64): I64 => x += 2; x
+        local := (x: ~I64): I64 => x += 2; return x
         first: AlsoStep := pick(false)
         second := pick(true)
         42 if ops.twice(first, 40) == 42 and second(40) == 42
@@ -54,7 +54,7 @@ with TemporaryDirectory() as tmp:
     check("""
         choose := (n: I64): Bool | I64 =>
             positive := n > 0
-            if (positive): n
+            return if (positive): n
             else: false
         borrow := (p: ~I64@): I64@ => p
         n: ~I64 := 42
@@ -98,7 +98,7 @@ with TemporaryDirectory() as tmp:
         n: ~I64 := 40
         bump := (n: ~I64@): I64 =>
             n[0] += 2
-            n[0]
+            return n[0]
         42 if n == 40 and bump(&n) == 42 and n == 42
     """)
 
@@ -114,7 +114,7 @@ with TemporaryDirectory() as tmp:
         bump := (p: ~I64@): I64 =>
             for i from 0 to 2:
                 p[0] += 1
-            if p[0] == 42:
+            return if p[0] == 42:
                 p[0]
             else: 0
         42 if n == 40 and bump(&n) == 42 and n == 42
@@ -128,12 +128,12 @@ with TemporaryDirectory() as tmp:
             n: I64,
         ): I64 =>
             base := n * 2
-            base
+            return base
         )(20)
         ops.twice(
             (n: I64): I64 =>
                 next := n + 1
-                next
+                return next
             , start)
     """)
 
@@ -145,7 +145,7 @@ with TemporaryDirectory() as tmp:
                 x := 2
                 x
             x += step
-            x
+            return x
         make()(40)
     """)
 
@@ -156,7 +156,7 @@ with TemporaryDirectory() as tmp:
         struct Point: x: I64
         use := (): I64 =>
             f := choose()
-            f({40})
+            return f({40})
         choose := () => read
         read := (p: Point) => p.x + 2
         make: Factory := choose
@@ -170,7 +170,7 @@ with TemporaryDirectory() as tmp:
         double := (x: I64) => x * 2
         replace := (slot: ~Step@): I64 =>
             slot@ = double
-            41
+            return 41
         f: ~Step := add
         first := f(replace(&f))
         42 if first == 42 and f(21) == 42
@@ -188,11 +188,11 @@ with TemporaryDirectory() as tmp:
     # callback accepts an unnamed structure initializer and a scalar in order.
     check("""
         struct Box: n: I64
-        bump := (p: ~I64@): I64 => p[0] += 1; p[0]
+        bump := (p: ~I64@): I64 => p[0] += 1; return p[0]
         alias Combine = (Box, I64): I64
         select := (p: ~I64@): Combine =>
             bump(p)
-            combine
+            return combine
         evaluate := (p: ~I64@) => select(p)({bump(p)}, bump(p))
         combine := (box: Box, n: I64) => box.n * 10 + n
         log: ~I64 := 0
@@ -207,7 +207,7 @@ with TemporaryDirectory() as tmp:
         struct Pair: x: I64; y: I64
         combine := (x: I64, y: I64): Pair throws Empty =>
             if x == 0: throw Empty{y}
-            {x, y}
+            return {x, y}
         apply := (f: Combine, pair: Pair) =>
             f(..pair) ?:
                 Empty: (e: Empty) => {0, e.count}
@@ -257,7 +257,7 @@ with TemporaryDirectory() as tmp:
         run := (): I64 =>
             local := (n: I64): I64 throws Fault => throw Fault{n}
             subtotal := apply(local, 12) + apply(named, 10)
-            subtotal + apply((n: I64): I64 throws Fault => n, 20)
+            return subtotal + apply((n: I64): I64 throws Fault => n, 20)
         named := (n: I64): I64 throws Fault => throw Fault{n}
         run()
     """)
@@ -280,7 +280,7 @@ with TemporaryDirectory() as tmp:
             out := &hit
             record := (n: I64): Void => @out.fraction = n
             record(2)
-            before() + hit.fraction
+            return before() + hit.fraction
         test()
     """)
 
@@ -295,7 +295,7 @@ with TemporaryDirectory() as tmp:
     check("""
         alias Get = (): I64
         get := (f: Get, ignored: I64) => f()
-        set := (p: ~I64@): I64 => p[0] = 0; p[0]
+        set := (p: ~I64@): I64 => p[0] = 0; return p[0]
         n: ~I64 := 42
         get(() => n, set(&n))
     """)
@@ -312,7 +312,7 @@ with TemporaryDirectory() as tmp:
         f := (x: ~I64): I64 =>
             change := (): Void => x = 4
             change()
-            x
+            return x
         f(42)
     """, "writable storage")
 
@@ -325,7 +325,7 @@ with TemporaryDirectory() as tmp:
         save := (): Get =>
             local := 42
             pointer := &local
-            () => @pointer
+            return () => @pointer
     """, "cannot return the address of a local")
 
     # Returned snapshots also work when the result follows an early return
@@ -335,10 +335,21 @@ with TemporaryDirectory() as tmp:
         select := (n: I64): Step =>
             add := (x: I64) => x + n
             if n > 0: return add
-            add
+            return add
         runner := (base: I64) => (step: Step) => step(base) if step != 0 else 0
         run := runner(12)
         run(select(30))
+    """)
+
+    # When both branches return, the if itself contributes no additional
+    # function pointer to the concrete capture layout.
+    check("""
+        alias Step = (I64): I64
+        select := (n: I64): Step =>
+            add := (x: I64) => x + n
+            if n > 0: return add
+            else: return add
+        select(2)(40)
     """)
 
     # A compile-time Type can name the concrete environment of a literal.
@@ -416,7 +427,7 @@ with TemporaryDirectory() as tmp:
         configure := (base: I64): I64 =>
             bind := (n: I64) => foreign.install((x: I64) => x + n + base)
             bind(10)
-            bind(12)
+            return bind(12)
         configure(10)
         foreign.invoke(0, 0) + foreign.invoke(1, 0)
     """)
@@ -425,7 +436,7 @@ with TemporaryDirectory() as tmp:
         import foreign
         configure := (base: I64): I64 =>
             registerMore := (n: I64) => foreign.install((x: I64) => x + n + base)
-            foreign.install(registerMore)
+            return foreign.install(registerMore)
         configure(10)
     """, "cannot bound registrations")
 
@@ -437,7 +448,7 @@ with TemporaryDirectory() as tmp:
             items := [base, base + 1, base + 2]
             for item in items:
                 foreign.install((n: I64) => n + item)
-            0
+            return 0
         bind(10)
         bind(20)
         42 if foreign.invoke(5, 1) == 23 and foreign.invoke(0, 4) == 14 and foreign.invoke(2, 0) == 12
@@ -467,7 +478,7 @@ with TemporaryDirectory() as tmp:
         import foreign
         bind := (n: I64): I64 =>
             foreign.install((x: I64) => n + x)
-            bind(n - 1) if n > 0 else 42
+            return bind(n - 1) if n > 0 else 42
         bind(2)
     """, "cannot bound registrations")
 
@@ -475,7 +486,7 @@ with TemporaryDirectory() as tmp:
         import foreign
         bind := (n: I64): I64 =>
             ptr := &n
-            foreign.install((x: I64) => @ptr + x)
+            return foreign.install((x: I64) => @ptr + x)
         bind(42)
     """, "retained C callback captures the address")
 
@@ -529,10 +540,10 @@ with TemporaryDirectory() as tmp:
         ('range Old: Answer = 42', 'unexpected text after expression'),
         ('f := (): Missing => 1', 'unknown type'),
         ('f := (): Bool => 42', "expected type 'Bool'"),
-        ('f := (): Bool =>\n  n := 42\n  n', "expected type 'Bool'"),
+        ('f := (): Bool =>\n  n := 42\n  return n', "expected type 'Bool'"),
         ('alias F = (): Bool\nf: F := (): I64 => true', 'incompatible function signature'),
         ('f := (p: I64@): ~I64@ => p', 'writable pointer requires writable storage'),
-        ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
+        ('f := (): I64@ =>\n  n := 42\n  return &n', 'cannot return the address of a local'),
         ('f := (): I64[2] => [40, 2]', 'array return types are not supported'),
         ('f := ((x: I64): I64 x)', "expected '=>' before lambda body"),
         ('match 1: _: (): Bool => 42', "expected type 'Bool'"),
@@ -541,11 +552,11 @@ with TemporaryDirectory() as tmp:
         ('f := (x: I64, x: I64) => x', 'duplicate parameter name'),
         ('alias F = (): I64\nf: F := () =>\n42', 'expected an indented lambda body'),
         ('alias F = (): I64\nf: F := () =>\n  # empty', 'expected an indented lambda body'),
-        ('f := (): I64 =>\n  x := 42', 'function must end with an expression'),
-        ('f := (): I64 =>\n  while false: 42', 'function must end with an expression'),
-        ('f := (x: I64): I64 =>\n  x := 1\n  x', 'duplicate local name'),
-        ('f := (): I64@ =>\n  n := 42\n  &n', 'cannot return the address of a local'),
-        ('f := (): I64 =>\n  n := 42\n  n\nn', 'unknown name'),
+        ('f := (): I64 =>\n  x := 42', 'use an explicit return'),
+        ('f := (): I64 =>\n  while false: 42', 'use an explicit return'),
+        ('f := (x: I64): I64 =>\n  x := 1\n  return x', 'duplicate local name'),
+        ('f := (): I64@ =>\n  n := 42\n  return &n', 'cannot return the address of a local'),
+        ('f := (): I64 =>\n  n := 42\n  return n\nn', 'unknown name'),
         ('f := () => missing', 'unknown name'),
         ('f := (x: I64) => &x', 'cannot return the address of a value parameter'),
         ('alias Number = (I64): I64\nf: Number := (x: I64) => x == 42', 'incompatible function signature'),
@@ -560,7 +571,7 @@ with TemporaryDirectory() as tmp:
         ('alias Factory = (F): I64\nalias F = (): Factory', 'cyclic type alias'),
         ('alias F = (): I64\nbad := (f: F) => f + 1', "expected type 'I64'"),
         ('alias F = (): I64\nbad := (f: F) => f = 0', 'assignment requires writable storage'),
-        ('bad := (): I64 => op := later(); op()\nlater := () => ops.increment\nimport ops', 'too few arguments'),
+        ('bad := (): I64 => op := later(); return op()\nlater := () => ops.increment\nimport ops', 'too few arguments'),
         ('self := () => self', 'cannot infer recursive type'),
     ]:
         check(source, message)

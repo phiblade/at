@@ -1870,6 +1870,33 @@ static void mark_result_context(Expr *value, Expr *wrapper)
     }
 }
 
+static Match *result_arms(const Expr *expr)
+{
+    if (expr->kind == MATCH) return expr->match;
+    if (expr->kind == CALL) return expr->call.handlers;
+    return NULL;
+}
+
+/* A plain arm can exit its enclosing callable. An arm lambda returns to
+   the match instead. A handled call also has a normal success path. */
+static bool exits_callable(const Expr *expr)
+{
+    if (!expr) return false;
+    if (transfers_control(expr)) return true;
+    if (expr->kind == CONDITIONAL)
+        return exits_callable(body_result(&expr->branch->yes)) &&
+               exits_callable(body_result(&expr->branch->no));
+    Match *arms = result_arms(expr);
+    if (!arms) return false;
+    if (exits_callable(body_result(&arms->cleanup))) return true;
+    if (expr->kind == CALL) return false;
+    for (MatchArm *arm = arms->arms; arm; arm = arm->next)
+        if (arm->lambda || !exits_callable(body_result(&arm->body))) return false;
+    return true;
+}
+
+static const char missing_return[] = "use an explicit return on every successful path";
+
 static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t indent,
                                 unsigned depth, const char *missing, const TypeRef *result, bool arm)
 {
@@ -1885,13 +1912,16 @@ static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t ind
     if (arm && outer && needs_result) outer->needs_result_annotation = true;
     if (!result->name.text && needs_result)
         fail(p, name, "declare a result type for this callable; inference requires one expression without return");
+    /* Check the result type after resolution, since an alias can name Void. */
+    Expr *tail = body_result(body);
+    if (tail && needs_result && !exits_callable(tail))
+        tail->missing_return = true;
     if (!block.sites && !(arm && result->name.text)) return;
     if (arm) block.declared = *result;
     Expr *wrapper = node(p, RESULT_BLOCK, name);
     block.body = *body;
     wrapper->result_block = &allocate(p)->return_block;
     *wrapper->result_block = block;
-    mark_result_context(body_result(body), wrapper);
     for (Expr *site = block.sites; site; site = site->returned.next) {
         site->returned.target = wrapper->result_block;
         mark_result_context(site->returned.value, wrapper);
@@ -3973,9 +4003,13 @@ static bool infers_branch_type(const Expr *expr)
 
 static TypeSources type_sources(Expr *expr)
 {
-    if (expr->kind == RESULT_BLOCK)
-        return (TypeSources){.first = body_result(&expr->result_block->body),
-                             .returns = expr->result_block->sites};
+    if (expr->kind == RESULT_BLOCK) {
+        ReturnBlock *block = expr->result_block;
+        /* Explicit returns already contribute their operands, including
+           a final return. Only an expression body contributes a tail. */
+        if (block->sites) return (TypeSources){.returns = block->sites};
+        return (TypeSources){.first = body_result(&block->body)};
+    }
     if (expr->kind == MATCH && infers_branch_type(expr))
         return (TypeSources){.arm = expr->match->arms};
     return (TypeSources){.first = expr->type_source, .second = expr->second_type_source};
@@ -4865,11 +4899,11 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         bool void_body = expected == &void_type ||
             (!expected && expr->discarded && !body_result(&block->body));
         if (!void_body && !body_result(&block->body))
-            fail(p, expr->token, "function must end with an expression that produces a value");
+            fail(p, expr->token, missing_return);
         block->expected = void_body ? &void_type : expected;
         ReturnBlock *outer_block = p->return_block;
         p->return_block = block;
-        resolve_body(p, &block->body, *scope, block->expected, !void_body);
+        resolve_body(p, &block->body, *scope, block->expected, !void_body && !block->sites);
         p->return_block = outer_block;
         if (block->expected) expr->type = block->expected;
         else expr->type_source = body_result(&block->body);
@@ -5906,6 +5940,8 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     p->type_scope = outer_types && (scope.parent || scope.locals) ? &scope : NULL;
     Expr *result = body_result(body);
     bool runtime_result = false;
+    if (result && result->missing_return && expected != &void_type)
+        fail(p, result->token, missing_return);
     for (Statement *s = body->first; s; s = s->next) {
         scope.current = s;
         if (s->module_storage) p->init = true;
@@ -5973,7 +6009,7 @@ static bool resolve_body(Parser *p, Body *body, Scope scope, Type *expected, boo
     if (use_result && !result && (scope.parent || scope.function)) {
         Token where = body->last->loop ? body->last->loop->keyword :
                       body->last->name.text ? body->last->name : body->last->expr->token;
-        fail(p, where, is_function_scope(&scope) ? "function must end with an expression that produces a value" :
+        fail(p, where, is_function_scope(&scope) ? missing_return :
              "conditional branch must end with a value");
     }
     for (Statement *s = body->first; s; s = s->next) {
@@ -7076,32 +7112,25 @@ static void check_c_callbacks(Parser *p, Type *root, Token where)
     }
 }
 
-static Match *result_arms(const Expr *expr)
-{
-    if (expr->kind == MATCH) return expr->match;
-    if (expr->kind == CALL) return expr->call.handlers;
-    return NULL;
-}
-
 /* Follow only expressions which can supply the successful function result.
    Assignments in conditions, arguments, cleanup or earlier statements keep
    their ordinary expression semantics. */
-static void check_implicit_result(Parser *p, Expr *value)
+static void check_result_expression(Parser *p, Expr *value)
 {
     if (!value) return;
     if (value->kind == ASSIGN || value->kind == FILL)
-        fail(p, value->token, "an assignment cannot supply a function result; write the result on its own line");
+        fail(p, value->token, "an assignment cannot supply a function result; return the stored value separately");
     if (value->kind == RESULT_BLOCK) {
         TypeSources sources = type_sources(value);
         for (Expr *source; (source = next_source(&sources)); )
-            check_implicit_result(p, source);
+            check_result_expression(p, source);
     } else if (value->kind == CONDITIONAL) {
-        check_implicit_result(p, body_result(&value->branch->yes));
-        check_implicit_result(p, alternative_value(value));
+        check_result_expression(p, body_result(&value->branch->yes));
+        check_result_expression(p, alternative_value(value));
     } else {
         Match *arms = result_arms(value);
         for (MatchArm *arm = arms ? arms->arms : NULL; arm; arm = arm->next)
-            check_implicit_result(p, body_result(&arm->body));
+            check_result_expression(p, body_result(&arm->body));
     }
 }
 
@@ -7675,7 +7704,7 @@ static bool check_files(Parser *p) {
                 f->result.resolved = result->type;
             if (!f->result.name.text && f->result.resolved == &void_type)
                 fail(p, f->name, "declare ': Void' on a callable without a result value");
-            if (f->result.resolved != &void_type) check_implicit_result(p, result);
+            if (f->result.resolved != &void_type) check_result_expression(p, result);
             if (f->result.resolved == &never_type)
                 fail(p, f->name, "declare a result type when the function has no successful result to infer");
             if (f->result.resolved->element)
@@ -7711,7 +7740,7 @@ static bool check_files(Parser *p) {
                 Expr *value = arm->lambda_result;
                 if (value && value->type == &void_type && value->kind != RESULT_BLOCK)
                     fail(p, arm->token, "declare ': Void' on a callable without a result value");
-                if (!(e->discarded && e->kind == CALL)) check_implicit_result(p, value);
+                if (!(e->discarded && e->kind == CALL)) check_result_expression(p, value);
             }
             if (e->kind == RAISE && !e->unevaluated)
                 check_pointer_escape(p, e->raised.payload, THROWN_PAYLOAD, 0);

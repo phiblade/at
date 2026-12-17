@@ -1143,7 +1143,8 @@ static void emit_result_block(Writer *w, Expr *expr)
     ReturnTarget *outer = w->on_return;
     ReturnTarget target = return_target(w, expr->type, !expr->discarded);
     w->on_return = &target;
-    Expr *tail = emit_statements(w, &expr->result_block->body, expr->type != &void_type);
+    ReturnBlock *block = expr->result_block;
+    Expr *tail = emit_statements(w, &block->body, expr->type != &void_type && !block->sites);
     if (tail) store_return_value(w, tail);
     if (target.used) fprintf(w->out, "at_return_%zu: ;\n", target.label);
     expr->temporary = target.value;
@@ -1579,6 +1580,12 @@ static void emit_function(FILE *out, Function *f, bool exceptions, bool separate
         return;
     }
     Expr *result = emit_statements(&w, &f->body, true);
+    /* A single return at the end needs no temporary or jump target. */
+    if (result->kind == RESULT_BLOCK) {
+        ReturnBlock *block = result->result_block;
+        if (block->sites && !block->sites->returned.next && block->sites == body_result(&block->body))
+            result = emit_statements(&w, &block->body, true)->returned.value;
+    }
     emit_inputs(&w, result);
     if (result->kind != RAISE) {
         fprintf(out, "#line %zu\n    %s", result->token.line, f->errors ? "*at_result = " : "return ");

@@ -63,13 +63,13 @@ if value == 3:
                "check := (): I64 =>\n"
                "    answer:=identity < I64 > (42)\n"
                "    if answer<0 or answer>42: return 1\n"
-               "    answer - 42\n"
+               "    return answer - 42\n"
                "check()\n")
     assert layout(generic) == ("identity := <T>(value: T): T => value\n"
                                "check := (): I64 =>\n"
                                "    answer := identity<I64>(42)\n"
                                "    if answer < 0 or answer > 42:\n        return 1\n"
-                               "    answer - 42\n"
+                               "    return answer - 42\n"
                                "check()\n")
     run(at, "main.at", "-o", "game")
     run(root / "game")
@@ -326,9 +326,9 @@ text := "read() !: *: cleanup()" # read() ?: _: 0
 load := (v: I64): I64 throws Fault =>
     if v < 0:
         throw Fault{v}
-    v
+    return v
 wrapped := (n: ~I64@): I64 throws Fault =>
-    load(-1) ?:
+    return load(-1) ?:
         *:
             @n += 1
             @n += 1
@@ -343,7 +343,7 @@ a + b + n
     run(pat, "main.at")
     run(pat, "--check", "main.at")
     assert "wrapped(&n) ?_: 20" in main.read_text()
-    assert "load(-1) ?*:\n        @n" in main.read_text()
+    assert "return load(-1) ?*:\n        @n" in main.read_text()
     assert emit() == before
     literal = 'label := "throws Zoo, Broken!"  # throws Zoo, Broken!\n'
     assert layout(literal) == literal

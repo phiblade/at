@@ -47,7 +47,7 @@ def expressions(at, root, rng):
         "import @stdio",
         "mark := (trace: ~I64@, v: I64): I64 =>",
         "    trace @= (@trace * 19 + 1 + (v & 7)) % 65521",
-        "    v",
+        "    return v",
         "mix := (a: I64, b: I64) => 3 * a - b",
     ]
     # Independent interpreter for the generated grammar. Its inputs contain only
@@ -71,7 +71,7 @@ def expressions(at, root, rng):
                             {"x": x, "peek": lambda: trace, "mark": mark, "mix": lambda a, b: 3 * a - b})
             checks.extend([f"    if expr{i}({x}, &trace) != {expected} or trace != {trace}:",
                            f'        stdio.puts("expr{i}, x={x}: {expr}")', "        return 1"])
-    (root / "main.at").write_text("\n".join(declarations + checks + ["    0", "verify()", ""]))
+    (root / "main.at").write_text("\n".join(declarations + checks + ["    return 0", "verify()", ""]))
     build_and_run(at, root)
 
 
@@ -82,12 +82,12 @@ def diagnostics(at, root, rng):
         prefix = ("mix := (a: I64, b: I64) => a - b\nidentity := (v: I64) => v\n"
                   f"f{i} := (x: I64): I64 =>\n    v := {expr}\n")
         body, diagnostic = rng.choice([
-            (f"    v + absent{i}", "unknown name"),
-            (f"    v := {rng.randrange(100)}\n    v", "duplicate local name"),
-            ("    v += x\n    v", "assignment requires writable storage"),
-            (f"    (v + {rng.randrange(10)}", "expected ')'"),
-            ("    v +", "expected an expression"),
-            (f"    small: U8 := {rng.randrange(256, 999)}\n    I64(small)", "outside U8 range"),
+            (f"    return v + absent{i}", "unknown name"),
+            (f"    v := {rng.randrange(100)}\n    return v", "duplicate local name"),
+            ("    v += x\n    return v", "assignment requires writable storage"),
+            (f"    return (v + {rng.randrange(10)}", "expected ')'"),
+            ("    return v +", "expected an expression"),
+            (f"    small: U8 := {rng.randrange(256, 999)}\n    return I64(small)", "outside U8 range"),
         ])
         (root / "main.at").write_text(prefix + body + "\n")
         r = run([at, "main.at"], root, expected=1, env={**os.environ, "CC": str(root / "unused-cc")})
@@ -101,7 +101,7 @@ def cleanups(at, root, rng):
 struct Wrapped: n: I64
 read := (v: I64): I64 throws Low =>
     if v < 0: throw Low{v}
-    v
+    return v
 wrap := (v: I64, closes: ~I64@): I64 throws Wrapped =>
     read(v) ?:
         Low: Wrapped((err) => {err.n})
@@ -116,7 +116,7 @@ verify := (): I64 =>
         value = rng.randint(-20, 20)
         expected = 42 - value if value < 0 else value
         cases.append(f"    if recover({value}, &closes) != {expected} or closes != {i+1}: return 1")
-    (root / "main.at").write_text(source + "\n".join([*cases, "    0", "verify()", ""]))
+    (root / "main.at").write_text(source + "\n".join([*cases, "    return 0", "verify()", ""]))
     build_and_run(at, root, "--exception-slots", "2")
 
 
@@ -149,7 +149,7 @@ def unsigned_constants(at, root):
                            f"flags.{name}(flags.mask{i}{args}) != {answer}:",
                            f'        stdio.puts("{name}({expr})")', "        return 1"])
     (root / "flags.at").write_text("\n".join(flags) + "\n")
-    (root / "main.at").write_text("\n".join(checks + ["    0", "verify()", ""]))
+    (root / "main.at").write_text("\n".join(checks + ["    return 0", "verify()", ""]))
     build_and_run(at, root)
 
 
@@ -177,7 +177,7 @@ def modules(at, root, rng, size):
     # Check each node independently so swapping values cannot cancel out.
     body = ["verify := (): I64 =>",
             *(f"    if n{i}.value != {value}: return 1" for i, value in enumerate(values)),
-            "    0 if local.value == 19 and external.value == 7 else 1", "verify()", ""]
+            "    return 0 if local.value == 19 and external.value == 7 else 1", "verify()", ""]
     for _ in range(2):
         rng.shuffle(imports)
         (app / "main.at").write_text("\n".join(imports + body))

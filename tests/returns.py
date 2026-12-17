@@ -27,7 +27,7 @@ with TemporaryDirectory() as temp:
         scan := (n: I64): I64 =>
             for i from 0 to 10:
                 if i == n: return i
-            -1
+            return -1
         bump := (p: ~I64@): Void =>
             unless p@ > 0: return
             p@ += 1
@@ -39,10 +39,10 @@ with TemporaryDirectory() as temp:
         identity := (T: Type): I64 => return sizeof(T)
         next := (n: I64): I64 =>
             if n: return next(n - 1)
-            42
+            return 42
         value := (flag: Bool): I64 | Bool =>
             if flag: return next(2)
-            false
+            return false
         v := value(true)
         match v:
             I64: (i: I64): I64 => return i if identity(U8) == 1
@@ -50,11 +50,13 @@ with TemporaryDirectory() as temp:
     """)
     check("""
         struct Point: x: I64
-        point := (flag: Bool): Point => if flag: return Point{42}
+        point := (flag: Bool): Point =>
+            if flag: return Point{42}
+            return Point{0}
         point(true).x + point(false).x
     """)
     check("""
-        projected := (flag: Bool): I64 => 2 * (if flag: return 42
+        projected := (flag: Bool): I64 => return 2 * (if flag: return 42
         else: 10)
         projected(true) + projected(false) - 20
     """)
@@ -65,13 +67,15 @@ with TemporaryDirectory() as temp:
             v := match x:
                 _: (i: I64): I64 =>
                     if i: return i
-                    0
-            v + 1
+                    return 0
+            return v + 1
         proc()
         matched(f(40))
     """)
     check("""
-        descend := (n: I64): I64 => if n: return descend(n - 1)
+        descend := (n: I64): I64 =>
+            if n: return descend(n - 1)
+            return 0
         42 + descend(3)
     """)
     check("""
@@ -90,9 +94,9 @@ with TemporaryDirectory() as temp:
         struct E: n: I64
         may := (n: I64): I64 throws E =>
             if n == 0: throw E{n}
-            n
+            return n
         f := (p: ~I64@): I64 throws E =>
-            may(if p@: return p@
+            return may(if p@: return p@
             else: 1) ?:
                 *: p@ += 10
         n: ~I64 := 16
@@ -101,7 +105,7 @@ with TemporaryDirectory() as temp:
     """)
     # Return operands are evaluated once and captured before cleanup mutates them.
     check("""
-        take := (p: ~I64@): I64 => p@ += 1; p@
+        take := (p: ~I64@): I64 => p@ += 1; return p@
         f := (p: ~I64@): I64 =>
             match 1:
                 _:
@@ -120,7 +124,7 @@ with TemporaryDirectory() as temp:
             fail(20) ?:
                 E: return p@ * 2
                 *: p@ += 1
-            0
+            return 0
         outer := (p: ~I64@): I64 =>
             match 0:
                 _: return inner(p)
@@ -136,7 +140,7 @@ with TemporaryDirectory() as temp:
         f := (): I64 =>
             value := fail() ?:
                 E: (e: E): I64 => return e.n
-            value + 2
+            return value + 2
         f()
     """)
     check("""
@@ -167,11 +171,11 @@ with TemporaryDirectory() as temp:
         ("return 42", "return requires a function or lambda"),
         ("f := (): Void => return 42", "requires a bare return"),
         ("f := (): I64 => return", "return requires a value"),
-        ("f := (n: I64): I64 =>\n    if n: return\n    1", "return requires a value"),
+        ("f := (n: I64): I64 =>\n    if n: return\n    return 1", "return requires a value"),
         ("f := (): I64 => return \"wrong\"", "expected"),
         ("f := (): Void => return\nv := f()", "Void call"),
         ("f := (p: ~I64@): I64 => return p@ += 1", "assignment cannot supply"),
-        ("f := (x: I64): I64@ =>\n    if x: return &x\n    0", "value parameter"),
+        ("f := (x: I64): I64@ =>\n    if x: return &x\n    return 0", "value parameter"),
     ]:
         check(source, error=error)
 
@@ -207,3 +211,62 @@ with TemporaryDirectory() as temp:
         check(source, error=needs_result)
     check("sink := (): Void => return\nf := () => sink()", error="Void")
     check("f := () => match 1: _: (): Void => return", error=needs_result)
+
+    # The implicit result rule is the same for named functions, local lambdas,
+    # and match or handler lambdas. Semicolons still separate statements.
+    needs_return = "explicit return"
+    for source in [
+        "f := (): I64 => x := 42; x",
+        "f := (): I64 =>\n    x := 42\n    x",
+        "f := (n: I64): I64 =>\n    if n: return n\n    0",
+        "f := (n: I64): I64 => if n: return n",
+        "f := (n: I64): I64 =>\n    if n: return n\n    else: 42",
+        "f := (): I64 => match 1:\n    _: n := 42; n",
+        "f := (): I64 =>\n    n := 42\n    match n:\n        _: (): I64 => return n",
+        "g := (): I64 =>\n    f := (): I64 => x := 42; x\n    return f()",
+        "alias F = (): I64\nf: F := (): I64 => x := 42; x",
+        "f := <T>(x: T): T => y := x; y\nf(42)",
+        "match 1: _: (): I64 => x := 42; x",
+        "struct E: n: I64\nfail := (): I64 throws E => throw E{42}\n"
+        "fail() ?: E: (e): I64 => n := e.n; n",
+        "struct E: n: I64\nf := (): I64 throws E => 42\n"
+        "g := (): I64 => f() ?: E: return 0",
+    ]:
+        check(source, error=needs_return)
+
+    # All paths can leave directly. An explicit return can also wrap a
+    # value-producing match whose arms have local statements.
+    check("""
+        struct Missing: n: I64
+        read := (n: I64): I64 throws Missing =>
+            match n:
+                0: throw Missing{20}
+                _: return n
+        choose := (n: I64): I64 =>
+            if n:
+                return n
+            else:
+                return read(n) ?: Missing: (err): I64 =>
+                    recovered := err.n
+                    return recovered
+        answer := (): I64 =>
+            n := choose(0)
+            return match n:
+                20:
+                    next := n + 2
+                    next + choose(n)
+                _: 0
+        answer()
+    """)
+    # A Void annotation deliberately discards the call's integer result.
+    check("""
+        alias Effect = Void
+        increment := (n: ~I64@): I64 => @n += 1; return @n
+        bump := (n: ~I64@): Void => increment(n)
+        twice := (n: ~I64@): Effect =>
+            bump(n)
+            bump(n)
+        n: ~I64 := 40
+        twice(&n)
+        n
+    """)

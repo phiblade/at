@@ -61,7 +61,7 @@ with TemporaryDirectory() as temp:
             Last = "At"
         select := (calls: ~I64@): enum =>
             calls[0] += 1
-            Foo
+            return Foo
         calls: ~I64 := 0
         keys: ~I64 := 0
         values: ~I64 := 0

@@ -38,7 +38,7 @@ with TemporaryDirectory() as directory:
           if number + copy.left + copy.right != 84: return 2
           if recursiveCopy.left + recursiveCopy.right != 42: return 3
           if bytes != sizeof(Pair) or mixedBytes != sizeof(I64) + sizeof(Pair): return 4
-          0
+          return 0
         run()
     """) + "\n")
 

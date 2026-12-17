@@ -190,6 +190,7 @@ typedef struct Expr {
     unsigned static_nodes; /* Descendants when a reduced module value is expanded inline. */
     bool contains_assignment;
     bool contains_call, contains_return;
+    bool missing_return; /* This callable tail is only valid for Void. */
     bool grouped;
     bool handles_failure; /* This handler label matches an escaping exception. */
     size_t temporary;

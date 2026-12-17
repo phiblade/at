@@ -20,7 +20,7 @@ with TemporaryDirectory() as directory:
             for field in fieldsof(batch):
                 T: Type := typeof(field)
                 size += width(T)
-            size
+            return size
         names := (batch: Structure): Void =>
             for field in fieldsof(batch):
                 stdio.puts(nameof(typeof(field)))
@@ -28,10 +28,10 @@ with TemporaryDirectory() as directory:
             for field in fieldsof(batch):
                 if sizeof(field) > 1:
                     return sizeof(field)
-            0
+            return 0
         bump := (n: ~I64@): Pair =>
             @n += 1
-            {@n, @n + 1}
+            return {@n, @n + 1}
         fallible := (): I64 throws Fault => throw Fault{1}
         attempt := (): I64 throws Fault => fallible()?
         retry := (): I64 throws Fault => fallible()?
@@ -59,7 +59,7 @@ with TemporaryDirectory() as directory:
             unless a.x + b.x == 10 and bytes(a) == 9 and bytes(b) == 9: return 4
             unless forward() == 9 and bytes(p) == 16: return 5
             unless first({U8(0), p, U8(1)}) == sizeof(Pair): return 6
-            0
+            return 0
         run()
     """))
     for profile in ('--debug', '--release'):
@@ -77,7 +77,7 @@ with TemporaryDirectory() as directory:
         ('x := {a = 1, 2}; 0', 'cannot mix positional'),
         ('for f in fieldsof(1): f\n0', 'requires a structure value'),
         ('a := fieldsof({1, 2})\n0', 'requires a for loop'),
-        ('f := (): I64@ =>\n    s := {x = 0}\n    for field in fieldsof(s): return &field\n    0\n0',
+        ('f := (): I64@ =>\n    s := {x = 0}\n    for field in fieldsof(s): return &field\n    return 0\n0',
          'address of a local'),
         ('v := typeof(1); v + 2', 'runtime value'),
         ('v: ~Type := I64; 0', 'read-only'),
