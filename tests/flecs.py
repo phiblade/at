@@ -24,5 +24,10 @@ with TemporaryDirectory() as tmp:
         for flag in shlex.split(flags):
             args.extend([option, flag])
     for profile in ('--debug', '--release'):
-        subprocess.run([builder, *args, profile], cwd=root, check=True)
+        subprocess.run([builder, *args, profile, '--emit-c'], cwd=root, check=True)
+        # The two self columns are looked up once per batch, before iteration.
+        c = (root / 'main.c').read_text()
+        helper = c.rsplit('_fn_eachSelf(', 1)[1].split('\n}', 1)[0]
+        setup, rows = helper.split('while (', 1)
+        assert setup.count('ecs_field_w_size') == 2 and 'ecs_field_w_size' not in rows
         subprocess.run([root / 'main'], cwd=root, check=True, timeout=10)

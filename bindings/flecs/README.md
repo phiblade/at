@@ -26,7 +26,11 @@ ap build --release
 ./bin/main
 ```
 
-The example registers two component types and an At callback, advances the world by half a second, and checks the positions of three entities. Exit status zero means both matching entities moved and the third stayed still. The binding borrows Flecs-owned component storage. Use iterator fields during the callback, and respect the query’s access modes and field sources when casting pointers. [Movement example](../../examples/flecs-move/src/main.at)
+The example registers two component types and an At callback, advances the world by half a second, and checks the positions of three entities. Exit status zero means both matching entities moved and the third stayed still.
+
+The example’s `eachSelf` helper uses `paramsof(visit)` to fetch the two typed column pointers once per batch. It advances both pointers after each call because both terms are required, dense, and owned by the current entity. A shared source must stay fixed, and an absent optional field must remain null. The query and the callback must agree on column order and access. At cannot verify those details inside a Flecs query string.
+
+The binding borrows Flecs-owned component storage. Use iterator fields during the callback, and respect the query’s access modes and field sources when casting pointers. [Movement example](../../examples/flecs-move/src/main.at)
 
 The package includes selected native fields for descriptors, query results and iterators. C owns the complete record layouts. Other record types are opaque. For the first system query the example uses `ecs_query_desc_t.expr`. Macro-only C operations, fixed-array fields such as `terms`, and other optional add-ons are outside this binding’s current scope.
 

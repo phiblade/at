@@ -443,6 +443,8 @@ When a direct native call takes a bare function pointer, At can register a captu
 
 Named functions and standalone lambdas currently require parameter types. Specializing unannotated parameters for the argument types used is a design proposal. Recursive functions are supported. Inference limits for recursive definitions remain open.
 
+`paramsof(f)` projects a callable value or type into an anonymous positional structure type. Its identity depends on the ordered input types, including pointer access. The fields are assignable through mutable storage wherever the input type permits assignment. This distinguishes the type from the read-only fields of an inferred positional literal. A zero-parameter shape has no visible fields and uses one padding byte in C11. Spreading it supplies no arguments.
+
 ## Generic functions
 
 A named At function introduces type parameters between `:=` and the value parameter list.
@@ -457,7 +459,7 @@ size := bytes<I64>()
 
 The compiler specializes a definition for each concrete combination of types and closure layouts. The resulting C function receives only the value arguments. A direct call may supply a prefix of type arguments. At infers the rest from argument types, including pointer layers and the inputs and result of an inline callback signature. Repeated uses must agree. At checks the full callback signature after substitution, including pointer permissions and declared failures. Each closure keeps its concrete storage layout.
 
-A type argument may use `typeof(expr)` to select the static type without evaluating the expression. A function reference such as `identity<I64>` and a call with structure expansion require a complete list of type arguments.
+A type argument may use `typeof(expr)` or `paramsof(expr)` without evaluating the expression. A function reference such as `identity<I64>` and a call with structure expansion require a complete list of type arguments.
 
 A `Type` parameter lets a function accept a type as an ordinary positional argument for compile-time operations. A `Structure` parameter specializes on the caller’s field layout. Use a generic type parameter when the signature itself needs to relate the types of arguments and results. See [generic functions](manual.md#generic-functions).
 
@@ -936,7 +938,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 ## Open design questions
 
 - C macros, native bit-fields, and projections of native array fields.
-- Reflection is compile-time. `typeof` yields a static type, `nameof` emits a string literal, and `fieldsof` expands a loop over the direct fields of a concrete structure.
+- Reflection is compile-time. `typeof` yields a static type, `nameof` emits a string literal, `paramsof` yields a callable’s positional input structure type, and `fieldsof` expands a loop over the direct fields of a concrete structure with an optional zero-based index.
 - `Type` and `Structure` parameters on named functions specialize direct calls. Dependent parameter and return annotations and explicit generic structures are deferred.
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
