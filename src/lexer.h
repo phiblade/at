@@ -46,6 +46,11 @@ unsigned integer_base(const char *text);
 int simple_escape(char c);
 bool token_is(Token token, const char *text);
 bool same_name(Token a, Token b);
+
+static inline bool type_query_name(Token t)
+{
+    return token_is(t, "typeof") || token_is(t, "paramsof");
+}
 void source_error(const char *path, Token where, const char *message);
 void source_warning(const char *path, Token where, const char *message);
 

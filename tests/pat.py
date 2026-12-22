@@ -98,6 +98,7 @@ result - 42
     run(at, "main.at", "-o", "game")
     run(root / "game")
     assert layout("n:=size<typeof(id<I64>(1)>0)>()\n") == "n := size<typeof(id<I64>(1) > 0)>()\n"
+    assert layout("n:=size<paramsof(id<I64>)>()\n") == "n := size<paramsof(id<I64>)>()\n"
 
     # Check the normal CLI path and execute a program before and after sorting.
     (root / "zebra.at").write_text("two := 2\nforty := 40\n")

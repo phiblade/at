@@ -489,7 +489,7 @@ static Expr *block_if(Parser *p, Token header, unsigned depth);
 static Expr *block_match(Parser *p, Token header, unsigned depth);
 static void parse_arms(Parser *p, Expr *expr, Match *match, Token header, unsigned depth);
 
-/* Angle brackets inside typeof(...) belong to the expression, which
+/* Angle brackets inside a type query belong to the expression, which
    may contain comparisons or a second generic call. */
 static bool skip_generic_angles(Lexer *peek)
 {
@@ -506,7 +506,7 @@ static bool skip_generic_angles(Lexer *peek)
         if (t.kind == '<') return false;
         if (t.kind == '>') return true;
         if (query && t.kind == '(') ++parens;
-        query = token_is(t, "typeof");
+        query = type_query_name(t);
     }
     return false;
 }
@@ -541,7 +541,7 @@ static Member *parse_generic_arguments(Parser *p, unsigned depth)
     do {
         Member *argument = *tail = &allocate(p)->member;
         Lexer peek = p->lexer;
-        if (token_is(p->token, "typeof") && next_token(&peek).kind == '(')
+        if (type_query_name(p->token) && next_token(&peek).kind == '(')
             argument->type_query = primary(p, depth);
         else argument->type = parse_storage_type(p, NULL);
         tail = &argument->next;
@@ -842,6 +842,7 @@ static Expr *primary(Parser *p, unsigned depth)
             if (token_is(t, "valueof")) return associated_value(p);
             if (token_is(t, "realloc")) return memory_expression(p, REALLOCATE, t, depth);
             if (token_is(t, "typeof")) return memory_expression(p, TYPE_OF, t, depth);
+            if (token_is(t, "paramsof")) return memory_expression(p, PARAMS_OF, t, depth);
             if (token_is(t, "fieldsof")) return memory_expression(p, FIELDS_OF, t, depth);
             if (token_is(t, "nameof")) {
                 Lexer peek = p->lexer;
@@ -1722,13 +1723,20 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         expect(p, ':', "expected ':' after for header");
         Expr *element = iteration->variable.expr;
         if (element->kind == ITER_ELEMENT && element->operands.left->kind == FIELDS_OF) {
-            if (iteration->value_variable || iteration->variable.type.name.text)
-                fail(p, iteration->variable.name, "fieldsof takes one inferred loop variable");
+            if (iteration->variable.type.name.text)
+                fail(p, iteration->variable.name, "fieldsof loop variables have inferred types");
             loop->fields = &allocate(p)->field_loop;
             *loop->fields = (FieldLoop){.first = p->token, .lexer = p->lexer, .indent = indent,
                                         .type_arguments = p->parsing_types};
         }
+        /* A field loop over a zero-argument signature has no body to emit. */
+        Function *outer_lambdas = p->lambdas;
+        if (loop->fields) p->lambdas = NULL;
         parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
+        if (loop->fields) {
+            loop->fields->lambdas = p->lambdas;
+            p->lambdas = outer_lambdas;
+        }
     } else if (loop->keyword.kind == TOK_WHILE) {
         loop->precondition = parse_context_expression(p, depth, true);
         expect(p, ':', "expected ':' after while condition");
@@ -3786,21 +3794,65 @@ static Type *reflection_type(Parser *p, Expr *expr)
 
 static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, bool explicit_type);
 
+static Structure *new_shape(Parser *p, Token where, bool positional)
+{
+    Structure *s = &allocate(p)->structure;
+    s->file = p->file;
+    s->shape_id = ++p->next_shape_id;
+    s->positional = positional;
+    s->type.record = s;
+    s->type.name = where; /* Source location. The generated C tag uses shape_id. */
+    s->next = p->shapes;
+    p->shapes = s;
+    return s;
+}
+
+static Token positional_field(Parser *p, size_t index, size_t line)
+{
+    Node *slot = allocate(p);
+    int length = snprintf(slot->identifier, sizeof slot->identifier, "_%zu", index);
+    return (Token){.text = slot->identifier, .length = (size_t)length, .line = line};
+}
+
+/* Only the ordered input types matter. Local parameter names, captures,
+   result and failures belong to the callable, not the argument storage. */
+static Type *parameter_structure(Parser *p, Type *callable, Token where)
+{
+    if (!callable->call_result) fail(p, where, "paramsof requires a callable");
+    for (Structure *s = p->shapes; s; s = s->next)
+        if (s->parameter_list && same_parameters(s->fields, callable->parameters)) return &s->type;
+    Structure *s = new_shape(p, where, true);
+    s->parameter_list = true;
+    size_t index = 0;
+    Member **tail = &s->fields;
+    for (Member *param = callable->parameters; param; param = param->next) {
+        Type *type = param->type.resolved;
+        Member *field = *tail = &allocate(p)->member;
+        field->name = positional_field(p, index++, where.line);
+        field->type = (TypeRef){.name = where, .resolved = type};
+        field->writable = !is_ordinal(type);
+        s->needs_initializer |= needs_initializer(type);
+        tail = &field->next;
+    }
+    return &s->type;
+}
+
 static Type *named_type_operand(Parser *p, const Scope *scope, Expr *expr, Token *spelling)
 {
     if (spelling) *spelling = expr->token;
-    if (expr->kind == TYPE_OF) {
+    if (expr->kind == TYPE_OF || expr->kind == PARAMS_OF) {
         bool outer = p->unevaluated;
         p->unevaluated = true;
         Expr *operand = expr->memory.operand;
         if (!expr->memory.object) {
             Token unused;
-            Type *named = type_value(p, scope, operand, &unused, false);
-            if (named) expr->memory.object = &meta_type;
-            else {
+            Type *type = type_value(p, scope, operand, &unused, false);
+            if (!type) {
                 resolve(p, scope, operand, NULL);
-                expr->memory.object = reflection_type(p, operand);
-            }
+                type = reflection_type(p, operand);
+            } else if (expr->kind == TYPE_OF) type = &meta_type;
+            if (expr->kind == PARAMS_OF) type = parameter_structure(p, type, expr->token);
+            expr->memory.object = type;
         }
         p->unevaluated = outer;
         Type *type = expr->memory.object;
@@ -3896,7 +3948,7 @@ static Type *memory_operand_type(Parser *p, const Scope *scope, Expr *expr)
 /* A bare range name in a value context still denotes the iterable table. */
 static Type *type_value(Parser *p, const Scope *scope, Expr *expr, Token *name, bool explicit_type)
 {
-    if (expr->kind == NAME_REF || expr->kind == FIELD || expr->kind == TYPE_OF) {
+    if (expr->kind == NAME_REF || expr->kind == FIELD || expr->kind == TYPE_OF || expr->kind == PARAMS_OF) {
         Type *type = named_type_operand(p, scope, expr, name);
         if (type && type->keys && !explicit_type) {
             if (expr->kind == NAME_REF && !expr->type_argument && !find_binding(scope, expr->token).local)
@@ -4064,7 +4116,7 @@ static Type *anonymous_structure(Parser *p, const Scope *scope, Expr *value)
         reflection_type(p, item);
     }
     for (Structure *s = p->shapes; s; s = s->next) {
-        if (s->positional != positional) continue;
+        if (s->parameter_list || s->positional != positional) continue;
         Member *m = s->fields;
         Expr *item = first;
         while (item && m && item->type == m->type.resolved && (positional || same_name(item->label, m->name))) {
@@ -4073,24 +4125,12 @@ static Type *anonymous_structure(Parser *p, const Scope *scope, Expr *value)
         }
         if (!item && !m) return &s->type;
     }
-    Structure *s = &allocate(p)->structure;
-    s->file = p->file;
-    s->shape_id = ++p->next_shape_id;
-    s->positional = positional;
-    s->type.record = s;
-    s->type.name = value->token; /* Source location. The generated C tag uses shape_id. */
-    s->next = p->shapes;
-    p->shapes = s;
+    Structure *s = new_shape(p, value->token, positional);
     size_t index = 0;
     Member **tail = &s->fields;
     for (Expr *item = first; item; item = item->next_argument) {
         Member *m = *tail = &allocate(p)->member;
-        m->name = item->label;
-        if (positional) {
-            Node *slot = allocate(p);
-            int length = snprintf(slot->identifier, sizeof slot->identifier, "_%zu", index++);
-            m->name = (Token){.text = slot->identifier, .length = (size_t)length, .line = item->token.line};
-        }
+        m->name = positional ? positional_field(p, index++, item->token.line) : item->label;
         m->type.resolved = item->type;
         m->type.name = item->token;
         s->needs_initializer |= needs_initializer(item->type);
@@ -4120,6 +4160,8 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
     if (!expr->type || !expr->type->record)
         fail(p, expr->token, "initializer needs a structure type");
     Expr *first = expr->construct.items;
+    if (first && expr->type->record->parameter_list && first->label.text)
+        fail(p, first->label, "parameter lists require positional initializers");
     if (first && expr->type->record->native && !first->label.text)
         fail(p, first->token, "use field labels to initialize a native record");
     Member *field = expr->type->record->fields;
@@ -5012,7 +5054,8 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case NAME_OF: {
         Expr *operand = expr->memory.operand;
-        if (operand->kind != NAME_REF && operand->kind != FIELD && operand->kind != TYPE_OF)
+        if (operand->kind != NAME_REF && operand->kind != FIELD &&
+            operand->kind != TYPE_OF && operand->kind != PARAMS_OF)
             fail(p, operand->token, "expected ')' after the named type in nameof");
         Token spelling;
         if (!named_type_operand(p, scope, operand, &spelling)) fail(p, operand->token, "unknown type");
@@ -5092,7 +5135,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     }
     case FIELDS_OF:
         fail(p, expr->token, "fieldsof requires a for loop");
-    case TYPE_OF:
+    case TYPE_OF: case PARAMS_OF:
         fail(p, expr->token, "Type cannot be used as a runtime value");
     case TYPE_PATTERN:
         fail(p, expr->token, "expected a value, got a type");
@@ -5925,21 +5968,42 @@ static void resolve_field_loop(Parser *p, const Scope *scope, Loop *loop)
     } else {
         bind_storage(base, storage);
     }
+    if (type->record->fields && fields->lambdas) {
+        p->lambdas = fields->lambdas;
+        finish_lambdas(p, ++p->next_instance_id);
+    }
     FieldBody **tail = &fields->bodies;
-    for (Member *m = type->record->fields; m; m = m->next) {
+    Statement *value = loop->iteration->value_variable;
+    int64_t position = 0;
+    for (Member *m = type->record->fields; m; m = m->next, ++position) {
         Statement *alias = &allocate(p)->statement;
-        alias->name = iterator->name;
+        alias->name = value ? value->name : iterator->name;
         alias->local_id = ++p->next_local_id;
-        alias->type = (TypeRef){.name = iterator->name, .resolved = field_type(p, type->record, m)};
+        alias->type = (TypeRef){.name = alias->name, .resolved = field_type(p, type->record, m)};
         alias->writable = source->writable && m->writable;
         alias->field_alias = true;
-        alias->expr = node(p, FIELD, iterator->name);
+        alias->expr = node(p, FIELD, alias->name);
         alias->expr->operands.field = m;
         alias->expr->operands.left = base;
         alias->expr->type = alias->type.resolved;
         FieldBody *copy = *tail = &allocate(p)->field_body;
         copy->body = m == type->record->fields ? loop->body : repeat_field_body(p, fields);
-        Scope nested = {.parent = scope, .function = scope->function, .locals = alias};
+        Scope nested = {.parent = scope, .function = scope->function};
+        if (value && !token_is(iterator->name, "_")) {
+            /* Each expanded body gets a constant, never a runtime counter. */
+            Statement *index = append_statement(p, &fields->storage);
+            index->name = iterator->name;
+            index->local_id = ++p->next_local_id;
+            index->type = (TypeRef){.name = index->name, .resolved = &i64_type};
+            index->expr = node(p, LITERAL, index->name);
+            index->expr->value = index->integer_value = position;
+            index->integer_known = true;
+            nested.locals = index;
+        }
+        if (!token_is(alias->name, "_")) {
+            alias->previous_binding = nested.locals;
+            nested.locals = alias;
+        }
         resolve_body(p, &copy->body, nested, NULL, false);
         tail = &copy->next;
     }
@@ -6396,6 +6460,7 @@ static void check_spread(Parser *p, Expr *call)
     if (!source->type->record)
         fail(p, where, "argument spread requires a structure");
     call->call.spread_source = source;
+    call->call.arguments = NULL; /* No argument survives a zero-field spread. */
     Expr **tail = &call->call.arguments;
     Member *param = call_parameters(call);
     for (Member *field = source->type->record->fields; field; field = field->next) {

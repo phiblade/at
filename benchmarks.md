@@ -6,6 +6,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-22 | `a4ee088` | point-demo · `a4ee088`, before parameter reflection | 2,449 | 5.48 (4.74–10.18) | 87.23 (76.15–154.95) | 171.03 (159.61–255.93) |
+| 2026-12-22 | `a313124` | point-demo · `a4ee088`, with parameter reflection | 2,449 | 6.03 (5.09–8.69) | 90.34 (76.46–142.54) | 167.09 (153.82–209.68) |
 | 2026-12-17 | `4048f81` | point-demo · `4048f81`, before callback inference | 2,449 | 4.44 (4.14–4.89) | 75.15 (69.02–121.40) | 144.69 (130.35–208.81) |
 | 2026-12-17 | `5a6e642` | point-demo · `4048f81`, with callback inference | 2,449 | 4.44 (4.08–6.00) | 71.11 (65.84–105.38) | 141.32 (132.70–222.88) |
 | 2026-12-17 | `aca1fc6` | point-demo · `30e3791`, before requiring explicit fallbacks | 2,449 | 5.46 (4.54–16.72) | 78.25 (72.36–119.64) | 150.00 (137.41–166.15) |
@@ -149,6 +151,8 @@ For the `U64` constant-folding fix (`b1bb875`), the two compilers emitted identi
 For the import resolver comparison (`2d8053f` and `3ae19b2`), the new compiler read copies of the pinned workloads with only their imports migrated. Both compilers used GCC 14.2.0 with the same SDKs and object flags.
 
 For single-indent continuations (`3714f91`), both release compilers read the same point-demo source and emitted 2,360 lines of C. Warlock was not used as a performance data point; it remains an in-flight compile regression workload.
+
+For parameter reflection (`a313124`), both compilers emitted identical C (86,002 bytes). A follow-up alternating execution order over 62 warm runs per compiler measured 4.93 and 5.05 ms median At-to-C times. In separate instrumented builds, median body resolution and specialization took 0.241 and 0.237 ms respectively.
 
 For optional exception messages (`d513305`), both release compilers emitted identical C (85,471 bytes) for the point demo on x86-64 Linux with GCC 14.2.0. This workload has no exception with a supported `message` field, so it checks the cost of compiling unaffected programs. The timing ranges overlap.
 

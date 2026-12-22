@@ -38,6 +38,7 @@ test('generic functions', python, args: [files('tests/generic_functions.py'), at
 test('typed allocators', python, args: [files('tests/typed_allocators.py'), atc])
 test('value aliases', python, args: [files('tests/value_aliases.py'), atc])
 test('compile-time reflection', python, args: [files('tests/reflection.py'), atc])
+test('callback parameter reflection', python, args: [files('tests/parameters.py'), atc])
 benchmark('point-demo compile', python,
     args: [files('tools/time-compile.py'), atc, files('examples/point-demo/src/main.at')])
 test('function pointers', python, args: [files('tests/callables.py'), atc])

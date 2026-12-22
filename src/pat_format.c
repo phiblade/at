@@ -595,7 +595,7 @@ static void mark_generic_angles(Layout *l)
         size_t j = i + 1;
         for (; j < l->count && p[j].token.line == p[i].token.line &&
                p[j].token.kind != '<' && p[j].token.kind != '>'; ++j) {
-            if (p[j].token.kind == '(' && token_is(p[j - 1].token, "typeof")) j = p[j].mate;
+            if (p[j].token.kind == '(' && type_query_name(p[j - 1].token)) j = p[j].mate;
         }
         if (j == l->count || p[j].token.kind != '>') continue;
         int after = j + 1 == l->count ? TOK_END : p[j + 1].token.kind;

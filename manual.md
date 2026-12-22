@@ -434,6 +434,46 @@ A nonempty brace literal with no expected type infers each field using the same 
 
 A named function with a `Structure` parameter accepts either kind and specializes once per concrete structure type. The C function receives the ordinary structure value. A `fieldsof` loop evaluates its source once and expands its body once per direct field, in declaration order. Each iteration refers to the field's storage with its own type and write permissions. Nested structures are single fields. A temporary source lives through the loop.
 
+Use `for i, value in fieldsof(record)` to get the field position too. Each
+copy of the loop body gets a read-only `I64` index starting at zero.
+
+### Build arguments from a callback
+
+`paramsof(f)` gives the positional structure type for the inputs of a callable
+value or type. At checks the operand without running it. You can fill the
+fields in order, then pass the entire structure with `..`.
+
+```text
+callWith := <F>(visit: F, values: I64@): I64 =>
+    Args := paramsof(visit)
+    args: ~Args := {}
+    for i, arg in fieldsof(args):
+        arg = values[i]
+    return visit(..args)
+
+subtract := (a: I64, b: I64) => a - b
+callWith(subtract, [45, 3])  # 42
+```
+
+Here the caller must supply enough values for the callback. The compiler
+checks each assignment, so this helper accepts callbacks whose arguments can
+all receive an `I64`. A zero-argument callback gets zero iterations and an
+empty argument list.
+
+The input types, their order and their pointer permissions determine the
+structure type. Repeated types occupy separate positions. Parameter names,
+captures, result and `throws` stay with the callable. The call still checks
+its result and exception contract.
+
+Declare the argument storage with `~` to fill its fields. Reassigning a
+pointer slot preserves the original access to its pointee. For example,
+a `Position@` slot can hold a different address, but writes through that
+address require a `~Position@` parameter. The usual initializer rules apply.
+You can also supply all arguments positionally, as in `args: Args := {45, 3}`.
+
+The [Flecs example](examples/flecs-move/src/main.at) uses `typeof(column)` to
+cast each column once per batch, then calls the same closure for every row.
+
 ## Pass a function
 
 A callable type lists its positional parameter types, followed by `:` and its result type. A named function supplies its address when used as a value.
