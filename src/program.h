@@ -145,7 +145,7 @@ typedef struct Member {
     TypeRef type;
     union {
         TypeAlias *callback; /* Inline signature on a value parameter. */
-        struct Expr *type_query; /* typeof(expr) in an explicit type argument. */
+        struct Expr *type_query; /* A type query in an explicit type argument. */
     };
     ArrayDimension *dimensions;
     bool writable, compile_time, structure_parameter;
@@ -164,6 +164,7 @@ struct Structure {
     Member *fields;
     size_t shape_id; /* Private C tag for an inferred structure. */
     bool positional;
+    bool parameter_list; /* Positional fields that can be filled through fieldsof. */
     bool native; /* The C header supplies the layout and field names. */
     bool needs_initializer;
     Structure *next;
@@ -172,7 +173,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               FILL, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
+               FILL, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Capture {
     struct Expr *source;
@@ -400,6 +401,7 @@ typedef struct {
     ptrdiff_t indent;
     Member *type_arguments;
     Body storage; /* One pointer to the source lvalue, or one owned temporary. */
+    Function *lambdas; /* Keep the first expansion private until a field exists. */
     FieldBody *bodies;
 } FieldLoop;
 

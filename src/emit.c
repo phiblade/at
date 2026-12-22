@@ -368,7 +368,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case NAME_OF: case FIELDS_OF:
+    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case PARAMS_OF: case NAME_OF: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -2026,6 +2026,8 @@ void emit_program(FILE *out, Program *program) {
         }
         emit_type(out, &s->type);
         fputs(" {\n", out);
+        /* A zero-argument callback still needs a valid C11 object type. */
+        if (!s->fields) fputs("    unsigned char at_empty;\n", out);
         for (Member *m = s->fields; m; m = m->next) {
             fputs("    ", out);
             emit_type(out, m->type.resolved);
