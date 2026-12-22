@@ -53,6 +53,7 @@ with TemporaryDirectory() as tmp:
     example(snippet(glance, "identity :="), 42)
     example(snippet(manual, "callWith := <F>"), 42)
     example(snippet(manual, "apply := <T, R>"), 42)
+    example(snippet(manual, "struct Missing: id:"), 42)
     example(snippet(manual, "square :=") + "\ndistanceSquared(3, 4)\n", 25)
     log = snippet(manual, 'import * as stdio from "stdio"\n\nlog :=')
     assert example(log + '\nlog("logged")\n0\n', 0).stdout == "logged\n"

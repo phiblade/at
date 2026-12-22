@@ -489,6 +489,8 @@ alias CachedReader = (I64): I64 throws ReadError, BrokenCache!
 | `read() ?_:` or `read() !_:` | A single wildcard arm, equivalent to `?: _:` or `!: _:`. |
 | `read() ?*:` or `read() !*:` | A single cleanup arm, equivalent to `?: *:` or `!: *:`. |
 
+A bare `!` on a call through a parameter declared with a generic type such as `visit: F` is erased when `F` specializes to an infallible callable. This includes a nested lambda calling the captured parameter. Fallible specializations still check every escaping failure against the enclosing contract. Fixed signatures, `?` and handler blocks retain the usual requirement for a fallible callee.
+
 By convention, attach a propagation suffix to the call (`read()?`, `read()!`) and put a space before a handler block (`read() ?:`, `read() !:`).
 
 Put a single case on the call line. Pat shortens a lone wildcard or cleanup arm to a three-character suffix. The expanded spellings remain valid. Keep a short body on that line. For a longer body, keep the case label beside the call and indent its statements one level. With multiple cases, give each case its own indented line. A recovery case followed by cleanup counts as two cases.

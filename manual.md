@@ -379,6 +379,25 @@ so the call fails to compile. The callback's parameter types, result and
 `throws` contract must match the specialized signature. A direct At call can
 also take a closure with that signature and preserve its captured values.
 
+When a type parameter supplies the whole callback type, a bare `!` lets one
+helper call both fallible and infallible callbacks. For an infallible
+specialization, At emits the same call as if you had omitted the `!`.
+
+```text
+struct Missing: id: I64
+lookup := <F>(read: F, id: I64): I64 throws Missing => read(id)!
+local := (id: I64) => id
+remote := (id: I64): I64 throws Missing => throw Missing{id}
+
+a := lookup(local, 40)?
+b := lookup(remote, 2) ?: Missing: (e: Missing) => e.id
+a + b
+```
+
+Both calls to `lookup` use its declared contract. With a fixed signature
+such as `read: (I64): I64`, At rejects `read(id)!`. Propagating with `?`
+and attaching a handler block both require a fallible call.
+
 Supply types explicitly when inference has no evidence, including types used
 only in a union or a `throws` list. A function reference or a call using
 `..` expansion needs all its type arguments. A type argument may be a query

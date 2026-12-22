@@ -154,6 +154,25 @@ with TemporaryDirectory() as directory:
     subprocess.run([at], cwd=root, check=True, timeout=15)
     subprocess.run([root / "main"], cwd=root, check=True, timeout=5)
 
+    # A nested lambda captures the generic parameter, as in a system adapter.
+    # The same source forwards ordinary results, checked failures and panics.
+    entry.write_text(textwrap.dedent("""
+        struct Bad: n: I64
+        struct Broken: n: I64
+        apply := <F>(visit: F): I64 throws Bad, Broken! =>
+            run := (): I64 throws Bad, Broken! => visit(20)!
+            return run()!
+        plain := (n: I64) => n + 1
+        fail := (n: I64): I64 throws Bad => throw Bad{n + 2}
+        crash := (n: I64): I64 throws Broken! => panic Broken{n + 3}
+        a := apply(plain)!
+        b := apply(fail) !: Bad: (e: Bad) => e.n
+        c := apply(crash) !: Broken: (e: Broken) => e.n
+        0 if a == 21 and b == 22 and c == 23 else 1
+    """))
+    subprocess.run([at], cwd=root, check=True, timeout=15)
+    subprocess.run([root / "main"], cwd=root, check=True, timeout=5)
+
     signature = "each := <T, S>(visit: (~T@, S@): Void): I64 => sizeof(T) + sizeof(S)\n"
     for declaration, message in [
         ("(a: ~I64@, b: ~U8@): Void => return", "parameter 2 expects 'U8@', got '~U8@'"),
@@ -170,7 +189,15 @@ with TemporaryDirectory() as directory:
         assert result.returncode == 1 and message in result.stderr, result.stderr
         assert "main.at:4:6:" in result.stderr, result.stderr
 
+    infallible = "exception suffix requires a fallible function"
     failures = [
+        ("apply := <F>(f: F) => f()?\napply(() => 1)", infallible),
+        ("apply := <F>(f: F) => f() !_: 0\napply(() => 1)", infallible),
+        ("apply := <T>(f: (): T) => f()!\napply(() => 1)", infallible),
+        ("apply := (f: (): I64) => f()!\napply(() => 1)", infallible),
+        ("plain := () => 1\napply := <F>(f: F) => plain()!\napply(plain)", infallible),
+        ("struct E: x: I64\nfail := (): I64 throws E => throw E{1}\n"
+         "apply := <F>(f: F) => f()!\napply(fail)", "must be handled or declared"),
         ("size := <T>() => sizeof(T)\nsize<typeof(I64)>()", "Type has no runtime layout"),
         ("size := <T>() => sizeof(T)\nsize<U8, typeof(0)>()", "too many generic type arguments"),
         (signature + "run := (speed: I64): I64 =>\n"
