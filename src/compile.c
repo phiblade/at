@@ -4799,8 +4799,18 @@ static Function *specialize_callbacks(Parser *p, Function *f, Expr *call)
 
 static void bind_indirect_inputs(Parser *p, const Scope *scope, Expr *call, Type *signature)
 {
+    /* For visit: F, specialization supplies the entire failure contract.
+       Look through captures to the parameter, and erase only a bare bang. */
+    Expr *callee = call->call.callee;
+    if (!signature->errors && call->call.failure_suffix == '!' && !call->call.handlers &&
+        callee->kind == NAME_REF) {
+        Member *parameter = find_binding(scope, callee->token).parameter;
+        Member *argument = parameter ? parameter->type.type_argument : NULL;
+        if (argument && argument->compile_time && argument->type.resolved == signature)
+            call->call.failure_suffix = 0;
+    }
     resolve_arguments(p, scope, call, signature->parameters);
-    Function *receiver = known_receiver(call->call.callee);
+    Function *receiver = known_receiver(callee);
     if (!receiver) return;
     Function *instance = specialize_callbacks(p, receiver, call);
     if (instance != receiver) {

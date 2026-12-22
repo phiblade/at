@@ -39,7 +39,7 @@ with TemporaryDirectory() as directory:
                     return
                 arg = P(columns[i].data)
             for _ from 0 to count:
-                visit(..args)
+                visit(..args)!
                 for i, arg in fieldsof(args):
                     if arg and not columns[i].shared:
                         arg += 1
@@ -75,6 +75,13 @@ with TemporaryDirectory() as directory:
         subprocess.run([root / "main"], cwd=root, timeout=5, check=True)
         c = (root / "main.c").read_text()
         assert "paramsof(" not in c and "malloc(" not in c
+    # Infallible specializations must emit the ordinary call, including for
+    # captured callbacks and a spread whose fields change between calls.
+    source = batch.read_text()
+    batch.write_text(source.replace("visit(..args)!", "visit(..args)"))
+    build("--release", "--emit-c")
+    assert (root / "main.c").read_text() == c
+    batch.write_text(source)
     build("-c", batch)
     batch.unlink()
     build("-c", entry)
