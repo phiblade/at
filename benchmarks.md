@@ -6,6 +6,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-24 | `a4f4241` | point-demo · `a4f4241`, before deferring callback registration | 2,449 | 6.16 (4.60–9.08) | 88.28 (76.91–135.98) | 181.50 (139.97–231.79) |
+| 2026-12-24 | `00e727f` | point-demo · `a4f4241`, with deferred callback registration | 2,449 | 5.86 (4.86–31.29) | 88.11 (73.01–103.74) | 163.87 (149.39–199.26) |
 | 2026-12-23 | `472ac0e` | point-demo · `472ac0e`, before generic callback propagation | 2,449 | 5.09 (4.27–6.45) | 80.23 (69.95–93.24) | 166.25 (139.66–214.29) |
 | 2026-12-23 | `09002c1` | point-demo · `472ac0e`, with generic callback propagation | 2,449 | 4.82 (4.37–8.99) | 81.90 (75.48–105.71) | 160.42 (145.26–190.30) |
 | 2026-12-22 | `a4ee088` | point-demo · `a4ee088`, before parameter reflection | 2,449 | 5.48 (4.74–10.18) | 87.23 (76.15–154.95) | 171.03 (159.61–255.93) |
