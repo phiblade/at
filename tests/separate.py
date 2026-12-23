@@ -1,5 +1,7 @@
 """Separate objects, generated interfaces, and ABI boundaries."""
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -14,6 +16,7 @@ def build(*args, error=None):
         assert "unused import" not in result.stderr, result.stderr
     else:
         assert result.returncode == 1 and error in result.stderr, (args, result.stderr)
+        return result.stderr
 
 
 def run(*objects, code=42):
@@ -181,11 +184,88 @@ result := ops.make(ops.twice(func, 38))
     (root / "ops.at").unlink()
     build("-c", "main.at")
     run("main.o", "ops.o")
-    (root / "unsafe.at").write_text("""alias Step = (I64): I64
-install := (f: Step): I64
-bind := (n: I64) => install((x: I64) => x + n)
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "host.c").write_text("""#include <stdint.h>
+typedef int64_t (*Step)(int64_t);
+static Step saved[4];
+static int count;
+void install(Step f) { saved[count++] = f; }
+int64_t invoke(int64_t i, int64_t x) { return saved[i](x); }
 """)
-    build("-c", "unsafe.at", error="cannot bound registrations")
+    subprocess.run([os.environ.get("CC") or "cc", "-c", "host.c"], cwd=root, check=True)
+    (root / "ops.at").write_text("""alias Step = (I64): I64
+install := (f: Step): Void
+add := (x: I64, n: I64) => x + n
+bind := (n: I64): Void => install((x: I64) => add(x, n))
+""")
+    (root / "middle.at").write_text("""import bind from "./ops"
+schedule := (n: I64): Void => bind(n)
+""")
+    entry = root / "main.at"
+    entry.write_text("""import bind from "./ops"
+import schedule from "./middle"
+invoke := (i: I64, x: I64): I64
+bind(2)
+schedule(7)
+for i from 8 to 10:
+    schedule(i)
+ok := invoke(0, 10) == 12 and invoke(1, 10) == 17
+42 if ok and invoke(2, 10) == 18 and invoke(3, 10) == 19 else 0
+""")
+    # Compile the consumer first using sources, then rebuild it with interfaces only.
+    build("-c", "main.at", "-o", "first.o")
+    for name in ("ops", "middle"):
+        source = root / (name + ".at")
+        build("-c", source.name, "--emit-c")
+        source.unlink()
+        code = (root / (name + ".o.c")).read_text()
+        assert "at_lambda_" not in code and "at_bind_" not in code
+    assert "=> ..." in (root / "ops.ati").read_text()  # add stays in ops.o
+    run("first.o", "middle.o", "ops.o", "host.o")
+    build("-c", "main.at", "--emit-c")
+    run("main.o", "middle.o", "ops.o", "host.o")
+    code = (root / "main.o.c").read_text()
+    assert len(re.findall(r"static int64_t at_lambda_.*\)\n\{", code)) == 1
+    assert len(re.findall(r"static int64_t at_callback_\d+_\d+\(", code)) == 4
+    assert re.search(r"static struct at_closure_\d+ at_env_\d+\[4\];", code)
+
+    # An unused registration needs no wrappers, even through a retained interface.
+    entry.write_text('import add from "./ops"\nadd(40, 2)\n')
+    build("-c", "main.at", "--emit-c")
+    assert "at_bind_" not in (root / "main.o.c").read_text()
+    run("main.o", "ops.o")
+
+    entry.write_text('import schedule from "./middle"\nfor i from 0 to 0:\n    schedule(i)\n42\n')
+    build("-c", "main.at")
+    run("main.o", "middle.o", "ops.o", "host.o")
+    entry.write_text('import schedule from "./middle"\nfor i from 0 to 100001:\n    schedule(i)\n42\n')
+    build("-c", "main.at", error="static C callback wrappers exceed")
+
+    # Locate the loss of the bound in the consumer even across two interfaces.
+    for body, line in [
+        ("n: ~I64 := 1\nwhile n > 0:\n    schedule(n)\n    n -= 1", 4),
+        ("again := (n: I64): Void =>\n    schedule(n)\n    again(n)\nagain(1)", 4),
+        ("accept := (f: (I64): Void): Void\naccept(schedule)", 3),
+    ]:
+        entry.write_text('import schedule from "./middle"\n' + body + '\n0\n')
+        error = build("-c", "main.at", error="cannot bound registrations")
+        assert f"main.at:{line}:" in error, error
+
+    # A library still diagnoses unsafe registrations before publishing its interface.
+    for body, error in [
+        ("for i from 0 to n:\n        bind(i)", "cannot bound registrations"),
+        ("save(bind)", "cannot bound registrations"),
+        ("args := {(x: I64): Void => bind(n + x)}\n    save(..args)", "cannot bound registrations"),
+        ("ptr := &n\n    install((x: I64) => @ptr + x)", "retained C callback captures the address"),
+    ]:
+        (root / "unsafe.at").write_text(f"""import * from "./ops"
+save := (f: (I64): Void): Void
+configure := (n: I64): Void =>
+    {body}
+""")
+        build("-c", "unsafe.at", error=error)
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)

@@ -540,7 +540,9 @@ for item in items:
 
 If this loop runs once, At generates two C wrappers. Each registration stores a copy of its captures in a separate static slot, so C can invoke either wrapper after the loop or its enclosing function returns. A pointer capture still requires its pointee to live long enough for every callback that uses it.
 
-At counts registrations across direct calls and nested loops with known bounds. It assumes C may retain every registration. A runtime-sized loop, recursion or an indirectly invoked registering function can prevent a bound from being proved. In that case At diagnoses the capturing callback argument. A separately compiled library function may be invoked arbitrarily often by other objects. In that case use a noncapturing callback and an explicitly owned context pointer if the native API accepts user data.
+At counts registrations across direct calls and nested loops with known bounds. It assumes C may retain every registration. With `atc -c`, the compiler keeps the bodies of functions on the registration path in their `.ati` files. This works through intermediate libraries. When compiling `main.at`, At emits the registration functions locally and reserves the slots and C wrappers required by the callers. Two calls to the same function can share a callback implementation while keeping separate captures.
+
+A runtime-sized loop, recursion or passing the registering function itself as a C function pointer can prevent At from proving a bound. At reports the call or function reference that loses the bound. If the native API accepts user data, a noncapturing callback with an explicitly owned context pointer also works for unbounded registrations.
 
 The parameter and result types must match the signature exactly, including pointer write permissions. A function can have an inferred result. Use `module.name` to pass an imported function, and `~Transform` on a binding to allow reassignment. A nullable callback can be checked with `f != 0` before calling it.
 

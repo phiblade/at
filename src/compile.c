@@ -3244,7 +3244,7 @@ static void function_reference(Parser *p, Expr *expr, Function *f)
 {
     if (f->generic) fail(p, expr->token, "a function with Type parameters requires a direct call");
     bind_callable_result(p, f);
-    if (!p->unevaluated) f->address_taken = true;
+    if (!p->unevaluated && !f->captures) f->unbounded_entry = expr;
     expr->kind = FUNCTION_REF;
     expr->function = f;
     expr->capture_values = NULL;
@@ -6452,7 +6452,7 @@ static void native_callback_argument(Parser *p, Expr *call, Expr *arg, Member *p
     *cb = (NativeCallback){.call = call, .argument = arg, .signature = signature,
                           .id = ++p->next_callback_id, .next = program->native_callbacks};
     program->native_callbacks = arg->native_callback = cb;
-    actual->closure->native_entry = true;
+    actual->closure->unbounded_entry = call;
 }
 
 static Function *native_receiver(Expr *call)
@@ -7530,9 +7530,15 @@ static bool init_body(Parser *p, InitFlow flow, Body body)
     return true;
 }
 
-static size_t invocation_bound(Function *owner, unsigned depth);
+static _Noreturn void unbounded_registration(Parser *p, const Expr *site)
+{
+    p->file = site->file;
+    fail(p, site->token, "cannot bound registrations of this capturing C callback; use a callback with a context pointer");
+}
 
-static size_t call_bound(const Expr *call, unsigned depth)
+static size_t invocation_bound(Parser *p, const Expr *call, unsigned depth);
+
+static size_t call_bound(Parser *p, const Expr *call, unsigned depth)
 {
     size_t bound = 1;
     for (Loop *loop = call->call.loop; loop; loop = loop->outer) {
@@ -7540,27 +7546,33 @@ static size_t call_bound(const Expr *call, unsigned depth)
         if (!count) return 0;
         bound = bound > SIZE_MAX / count ? SIZE_MAX : bound * count;
     }
-    size_t calls = invocation_bound(call->call.owner, depth);
-    return calls > SIZE_MAX / bound ? SIZE_MAX : calls * bound;
+    size_t calls = invocation_bound(p, call, depth);
+    if (bound == SIZE_MAX || calls > (SIZE_MAX - 1) / bound)
+        unbounded_registration(p, call);
+    return calls * bound;
 }
 
-static size_t invocation_bound(Function *f, unsigned depth)
+/* Walking back to the entry also identifies the bodies needed in an
+   interface. A library has no entry, so its callers supply the count later. */
+static size_t invocation_bound(Parser *p, const Expr *call, unsigned depth)
 {
+    Function *f = call->call.owner;
     if (!f) return 1; /* Program entry. */
-    if (f->counted) return f->invocations;
-    /* Concrete At closure calls carry their target in the layout. A native
-       wrapper or an escaped thin pointer can also enter from unknown code. */
-    if (f->native_entry || (f->address_taken && !f->closure_type) || f->counting || depth >= MAX_DEPTH)
-        return SIZE_MAX;
+    if (f->registers_callback) return f->invocations;
+    if (f->unbounded_entry) unbounded_registration(p, f->unbounded_entry);
+    if (f->counting || depth >= MAX_DEPTH) unbounded_registration(p, call);
     f->counting = true;
+    f->deferred = p->unit->program.separate;
     size_t total = 0;
-    for (Expr *call = f->callers; call; call = call->call.next_caller) {
-        size_t count = call_bound(call, depth + 1);
-        if (count >= SIZE_MAX - total) { total = SIZE_MAX; break; }
+    for (Expr *caller = f->callers; caller; caller = caller->call.next_caller) {
+        size_t count = call_bound(p, caller, depth + 1);
+        /* A call inside a zero-trip loop still needs a definition in C. */
+        if (!caller->call.owner || !caller->call.owner->deferred) f->deferred = false;
+        if (count >= SIZE_MAX - total) unbounded_registration(p, caller);
         total += count;
     }
     f->counting = false;
-    f->counted = true;
+    f->registers_callback = true;
     return f->invocations = total;
 }
 
@@ -7568,11 +7580,6 @@ static void size_native_callbacks(Parser *p)
 {
     Program *program = &p->unit->program;
     if (!program->native_callbacks) return;
-    /* A library entry can be called any number of times by other units.
-       Never size its persistent C trampolines from only the local calls. */
-    if (program->library)
-        for (Function *f = program->files->functions; f; f = f->next)
-            if (f->name.kind == TOK_NAME && !f->instance_id) f->native_entry = true;
     for (SourceFile *file = program->files; file; file = file->next) {
         for (Expr *e = file->checks; e; e = e->next_check) {
             if (e->kind != CALL || e->unevaluated) continue;
@@ -7583,18 +7590,24 @@ static void size_native_callbacks(Parser *p)
             f->callers = e;
         }
     }
+    /* A captured implementation can serve several registrations and ordinary
+       At calls. Only emit it if at least one of those uses needs it here. */
+    for (NativeCallback *cb = program->native_callbacks; cb; cb = cb->next) {
+        Function *impl = cb->argument->type->closure;
+        impl->deferred = program->separate && !impl->callers;
+    }
     size_t total = 0;
     for (NativeCallback *cb = program->native_callbacks; cb; cb = cb->next) {
         p->file = cb->call->file;
-        cb->slots = call_bound(cb->call, 0);
-        if (cb->slots == SIZE_MAX)
-            fail(p, cb->argument->token, "cannot bound registrations of this capturing C callback; use a callback with a context pointer");
+        cb->slots = call_bound(p, cb->call, 0);
+        check_pointer_escape(p, cb->argument, NATIVE_CALLBACK, 0);
+        if (cb->call->call.owner && cb->call->call.owner->deferred) continue;
+        cb->argument->type->closure->deferred = false;
         /* Even unreachable code needs a valid function pointer in generated C. */
         if (!cb->slots) cb->slots = 1;
         if (cb->slots > STATIC_LIMIT - total)
             fail(p, cb->argument->token, "static C callback wrappers exceed the compiler's code generation limit");
         total += cb->slots;
-        check_pointer_escape(p, cb->argument, NATIVE_CALLBACK, 0);
     }
 }
 

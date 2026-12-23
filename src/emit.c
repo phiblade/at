@@ -14,7 +14,7 @@ static void name(FILE *out, const char *prefix, Token token)
    declarations have external linkage across separate translation units. */
 static bool linked_function(const Function *f)
 {
-    return f->file->separate && f->name.kind == TOK_NAME && !f->instance_id &&
+    return f->file->separate && f->name.kind == TOK_NAME && !f->instance_id && !f->registers_callback &&
            (!is_external(f) || f->interface_decl);
 }
 
@@ -2099,14 +2099,14 @@ void emit_program(FILE *out, Program *program) {
     for (SourceFile *file = program->files; file; file = file->next) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next) {
-            if (is_external(f) || f->generic || f->unevaluated_lambda) continue;
+            if (is_external(f) || f->generic || f->unevaluated_lambda || f->deferred) continue;
             fprintf(out, "#line %zu\n", f->name.line);
             signature(out, f);
             fputs(";\n", out);
         }
     }
     for (NativeCallback *cb = program->native_callbacks; cb; cb = cb->next)
-        emit_native_callback(out, cb);
+        if (cb->slots) emit_native_callback(out, cb);
     for (Statement *s = program->static_backings.first; s; s = s->next)
         static_definition(out, s);
     for (SourceFile *file = program->initializers; file; file = file->next_init) {
@@ -2121,7 +2121,7 @@ void emit_program(FILE *out, Program *program) {
         source_file(out, file->path);
         for (Function *f = file->functions; f; f = f->next)
             if (!is_external(f) && !f->generic && !f->unevaluated_lambda &&
-                !(file->imported && linked_function(f)))
+                !f->deferred && !(file->imported && linked_function(f)))
                 emit_function(out, f, program->exception_types != NULL, program->separate);
     }
 
