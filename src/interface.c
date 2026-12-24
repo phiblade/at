@@ -141,7 +141,8 @@ void stabilize_layouts(Program *program)
    including specializations and computations used in static initializers. */
 static bool needs_body(const Function *f)
 {
-    if (f->generic || f->used_in_initializer || f->result.resolved->closure) return true;
+    if (f->generic || f->registers_callback || f->used_in_initializer || f->result.resolved->closure)
+        return true;
     for (Member *m = f->parameters; m; m = m->next)
         if (m->type.resolved->call_result) return true;
     if (f->result.name.text) return false;

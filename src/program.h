@@ -470,10 +470,11 @@ struct Function {
     Type *closure_type;
     struct GenericBody *callable_body; /* Source retained for concrete callback parameters. */
     bool body_bound;
-    bool address_taken, native_entry;
+    struct Expr *unbounded_entry; /* Thin function pointer or C callback registration. */
     struct Expr *callers;
     size_t invocations;
-    bool counting, counted;
+    bool counting, registers_callback; /* Reverse walk from a captured native registration. */
+    bool deferred; /* No emitted caller in this translation unit. */
     bool unevaluated_lambda;
     bool has_placeholders;
     bool interface_decl, used_in_initializer;

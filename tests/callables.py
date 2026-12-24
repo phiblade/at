@@ -502,6 +502,30 @@ with TemporaryDirectory() as tmp:
         42
     """, "cannot bound registrations")
 
+    # An unbounded loop registers nothing if its function is never called,
+    # whether the function belongs to the entry file or an imported module.
+    (root / 'hooks.at').write_text(dedent("""
+        import foreign
+        bind := (n: I64) => foreign.install((x: I64) => x + n)
+        bindAll := (n: I64): Void =>
+            for i from 0 to n:
+                bind(i)
+    """))
+    check("""
+        import foreign
+        import hooks
+        unused := (n: I64): Void =>
+            for i from 0 to n:
+                hooks.bind(i)
+        hooks.bind(2)
+        foreign.invoke(0, 40)
+    """)
+    check("""
+        import hooks
+        hooks.bindAll(2)
+        42
+    """, "cannot bound registrations")
+
     # The single registration inside a callback gives no bound on how often C
     # can invoke that callback, including a reentrant invocation.
     check("""
