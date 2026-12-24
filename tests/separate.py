@@ -243,6 +243,19 @@ ok := invoke(0, 10) == 12 and invoke(1, 10) == 17
     entry.write_text('import schedule from "./middle"\nfor i from 0 to 100001:\n    schedule(i)\n42\n')
     build("-c", "main.at", error="static C callback wrappers exceed")
 
+    # An uncalled function in the entry unit cannot lose the bound.
+    entry.write_text("""import bind from "./ops"
+import schedule from "./middle"
+invoke := (i: I64, x: I64): I64
+unused := (n: I64): Void =>
+    for i from 0 to n:
+        schedule(i)
+bind(2)
+invoke(0, 40)
+""")
+    build("-c", "main.at")
+    run("main.o", "middle.o", "ops.o", "host.o")
+
     # Locate the loss of the bound in the consumer even across two interfaces.
     for body, line in [
         ("n: ~I64 := 1\nwhile n > 0:\n    schedule(n)\n    n -= 1", 4),

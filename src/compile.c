@@ -7547,6 +7547,9 @@ static size_t call_bound(Parser *p, const Expr *call, unsigned depth)
         bound = bound > SIZE_MAX / count ? SIZE_MAX : bound * count;
     }
     size_t calls = invocation_bound(p, call, depth);
+    /* A program can prove a path is never entered. A library cannot, since a
+       later caller may still reach it. */
+    if (!calls && !p->unit->program.library) return 0;
     if (bound == SIZE_MAX || calls > (SIZE_MAX - 1) / bound)
         unbounded_registration(p, call);
     return calls * bound;
