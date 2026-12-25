@@ -20,6 +20,7 @@ python = find_program('python3')
 test('pat formatter', python, args: [files('tests/pat.py'), pat, atc])
 profiles = files('tests/profiles.py')
 test('standalone build profiles', python, args: [profiles, atc, 'main'])
+test('debug symbols', python, args: [files('tests/debug_symbols.py'), atc])
 test('standalone compilation', python,
      args: [files('tests/standalone.py'), atc])
 test('path imports', python, args: [files('tests/path_imports.py'), atc, pat])

@@ -89,6 +89,8 @@ echo $?    # 25
 
 `atc` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `atc --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
 
+On macOS, a debug build that compiles and links in one step also writes `OUTPUT.dSYM`, such as `hello.dSYM`. Keep it beside the executable so a debugger can find `.at` source lines. The next successful build replaces it, and a release build removes it. When you link separately compiled objects, the debug information stays in the `.o` files.
+
 The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the input file. Each `--dep OWNER NAME TARGET` lets the owner import from `"NAME"`. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
 
 ```sh
