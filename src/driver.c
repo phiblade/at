@@ -8,6 +8,9 @@
 #include "timing.h"
 
 #include <errno.h>
+#ifdef __APPLE__
+#include <ftw.h>
+#endif
 #include <spawn.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -145,6 +148,55 @@ static bool publish(const char *from, const char *to)
     return false;
 }
 
+#ifdef __APPLE__
+static int remove_entry(const char *path, const struct stat *info, int type, struct FTW *walk)
+{
+    (void)info;
+    (void)type;
+    (void)walk;
+    return remove(path);
+}
+
+static bool symbols_allowed(const char *path)
+{
+    struct stat target;
+    if (lstat(path, &target) < 0) {
+        if (errno == ENOENT) return true;
+        perror(path);
+        return false;
+    }
+    if (S_ISDIR(target.st_mode)) return true;
+    fprintf(stderr, "at: expected a debug symbol directory: %s\n", path);
+    return false;
+}
+
+/* Apple's compiler driver puts line information in BINARY.dSYM when it compiles and links in one step.
+   Publish it with the executable and retire symbols from an earlier build. The staging directory
+   keeps the old bundle until the new executable is in place. */
+static bool publish_program(const char *binary, const char *output, const char *dir)
+{
+    char *staged = with_suffix(binary, ".dSYM");
+    char *symbols = with_suffix(output, ".dSYM");
+    char *previous = with_suffix(dir, "/previous.dSYM");
+    bool had_symbols = false, has_symbols = false, success = false;
+    if (rename(symbols, previous) == 0) had_symbols = true;
+    else if (errno != ENOENT) { perror(symbols); goto done; }
+    if (rename(staged, symbols) == 0) has_symbols = true;
+    else if (errno != ENOENT) { perror(symbols); goto restore; }
+    success = publish(binary, output);
+restore:
+    if (!success) {
+        if (has_symbols && rename(symbols, staged) < 0) perror(symbols);
+        if (had_symbols && rename(previous, symbols) < 0) perror(symbols);
+    }
+done:
+    free(staged);
+    free(symbols);
+    free(previous);
+    return success;
+}
+#endif
+
 static bool parse_exception_slots(const char *arg, size_t *slots)
 {
     size_t value = 0;
@@ -208,6 +260,14 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
         (interface && !output_allowed(interface, unit, native.objects)) ||
         (saved_c && !output_allowed(saved_c, unit, native.objects)))
         goto done;
+#ifdef __APPLE__
+    if (!options.compile_only) {
+        char *symbols = with_suffix(output, ".dSYM");
+        bool allowed = symbols_allowed(symbols);
+        free(symbols);
+        if (!allowed) goto done;
+    }
+#endif
 
     /* Stage beside the destination so a failed compiler cannot clobber it.
        Prefix relative paths with ./ even when their first component starts with '-'. */
@@ -225,8 +285,8 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
     binary = with_suffix(dir, "/program");
 
     if (!input) {
-        if (run_cc(NULL, binary, native, options, true)) success = publish(binary, output);
-        goto done;
+        if (!run_cc(NULL, binary, native, options, true)) goto done;
+        goto publish_output;
     }
     if (interface) {
         staged = with_suffix(dir, "/module.ati");
@@ -257,13 +317,22 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
     if (staged && !publish(staged, interface)) goto done;
     if (saved_c && !publish(c_file, saved_c))
         goto done;
+publish_output:
+#ifdef __APPLE__
+    success = options.compile_only ? publish(binary, output) : publish_program(binary, output, dir);
+#else
     success = publish(binary, output);
+#endif
 done:
     if (binary) {
+#ifdef __APPLE__
+        if (nftw(dir, remove_entry, 16, FTW_DEPTH | FTW_PHYS) < 0) perror(dir);
+#else
         if (staged) unlink(staged);
         unlink(binary);
         unlink(c_file);
         rmdir(dir);
+#endif
     }
     free(binary);
     free(c_file);

@@ -6,6 +6,8 @@ Use point-demo as the stable compiler performance workload. Warlock is actively 
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-25 | `fd07751` | point-demo · `fd07751`, before publishing macOS debug symbols⁵ | 2,449 | 11.61 (10.12–12.57) | 56.18 (51.63–58.32) | 83.71 (75.69–85.66) |
+| 2026-12-25 | `fd07751` + #67 fix | point-demo · `fd07751`, with macOS debug symbols published⁵ | 2,449 | 12.03 (9.87–26.53) | 56.29 (50.80–58.04) | 81.92 (76.18–83.03) |
 | 2026-12-24 | `a4f4241` | point-demo · `a4f4241`, before deferring callback registration | 2,449 | 6.16 (4.60–9.08) | 88.28 (76.91–135.98) | 181.50 (139.97–231.79) |
 | 2026-12-24 | `00e727f` | point-demo · `a4f4241`, with deferred callback registration | 2,449 | 5.86 (4.86–31.29) | 88.11 (73.01–103.74) | 163.87 (149.39–199.26) |
 | 2026-12-23 | `472ac0e` | point-demo · `472ac0e`, before generic callback propagation | 2,449 | 5.09 (4.27–6.45) | 80.23 (69.95–93.24) | 166.25 (139.66–214.29) |
@@ -129,6 +131,8 @@ The reflection comparison keeps both inputs fixed. The Warlock translation units
 ³ Both release compilers read the same pinned sources and bindings with explicit declarations for their existing failure contracts. Generated C matched byte for byte after normalizing compiler paths in line directives. Across 40 additional paired runs in alternating order, the median change in At-to-C time was +0.29 ms for point-demo and −3.64 ms for Warlock.
 
 ⁴ The directory-entry rename compares the point demo at `acaf6cf` with the same sources moved from `geometry/index.at` to `geometry/root.at`. The generated C stayed at 2,360 lines; the At-to-C medians were 3.99 ms before and 3.97 ms after.
+
+⁵ Measured on arm64 macOS with Apple Clang 21, so these rows are not comparable with the Linux rows below them. Both compilers emitted identical C after normalizing library checkout paths in line directives. The change affects the driver after native compilation.
 
 For argument-count overloads (`ac11076`), the fixed Warlock workload emitted identical C after normalizing the compiler checkout in line directives. The median new-minus-old difference was +0.22 ms across 40 paired front-end runs in alternating order after two warm-up pairs.
 
