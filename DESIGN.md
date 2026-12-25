@@ -721,7 +721,7 @@ do:
 while condition
 ```
 
-Numeric loops use `from` for the start, `to` for the exclusive stop, and optional `by` for the step. Array and enum-table loops use `in`. All four header words can also be used as identifiers.
+Numeric loops use `from` for the start, `to` for the exclusive stop, and optional `by` for the step. Array, slice, and enum-table loops use `in`. All four header words can also be used as identifiers.
 
 ```text
 for i from 0 to 10:
@@ -734,6 +734,8 @@ for i from 10 to 0 by -1:
 `by` defaults to `1`. Start, stop, and step evaluate once, left to right, in the enclosing scope. A positive step visits values less than the stop. A negative step visits values greater than the stop. Iteration ends if the next value would go outside the integer type's range. A statically known zero step is a compile error. A runtime zero step reports an error and terminates the program before the first iteration, even for an empty range.
 
 `for item in values` visits array elements in index order. The source expression evaluates once in the enclosing scope. A named array is read in place. A computed array supplies a value for the duration of the loop. Each iteration copies its element into a fresh read-only binding. Writes to later elements of a named array are visible when their turn comes.
+
+A slice source copies its address and count once, before the first iteration. Its items are read in place.
 
 With a pointer annotation, the loop binds a fixed pointer to each element. `T@` permits reads and `~T@` requires writable array storage. A pointer into a named array has that array's lifetime. A computed array supplies read-only storage for the duration of the loop.
 
@@ -756,15 +758,15 @@ inferred: I64[] := [10, 20, 30]
 automatic := [10, 20, 30]
 ```
 
-An omitted array length is inferred from the initializer; it does not mean a dynamic array. Explicit lengths must be compile-time known. Runtime-sized storage uses alloc.
+An omitted array length is inferred from the initializer; it does not mean a dynamic array. `I64[]@` is a [slice](#slices). Explicit lengths must be compile-time known. Runtime-sized storage uses alloc.
 
 Zero-length arrays are allowed when the element type is known. Their C11 representation and interaction with C-compatible layouts need special treatment.
 
 Arrays are zero-indexed. Known out-of-bounds accesses are compile errors. There are no runtime bounds checks; invalid accesses have C-style undefined behavior.
 
-There is no built-in array-length operation. sizeof(array) reports byte size, not element count.
+There is no built-in array-length operation. sizeof(array) reports byte size, not element count. A slice of the array reports its element count.
 
-An expected pointer type permits array-to-element-pointer decay. Other contexts retain array value semantics.
+An expected pointer type permits array-to-element-pointer decay. An expected slice type borrows the array together with its length. Other contexts retain array value semantics.
 
 Multidimensional arrays use C-style row-major layout. The outermost dimension comes first.
 
@@ -780,6 +782,28 @@ value := grid[1][2]
 Rows must have the declared lengths. Writable element types are explicitly marked with ~.
 
 The compiler supports positive-length arrays in locals and structure fields. A local annotation may omit the outer bound. An unannotated rectangular literal infers the whole shape. A field requires an explicit length for every dimension. Lengths and known indices use the integer constant evaluator, with local bindings available for local array declarations. A structure copy includes its inline array storage. A call expecting `T@` can borrow a row of `T` directly, including a row in a structure field. By-value array parameters and array returns are deferred.
+
+## Slices
+
+A slice is an address and an `I64` count. It borrows contiguous storage and never owns, grows, or releases it.
+
+```text
+items: I64[]@       # reads
+items: ~I64[]@      # reads and writes
+items: I64[]~@      # can be redirected to other items
+```
+
+The spelling follows pointers. The brackets go before the `@` of the layer they describe, and `~` keeps its position-dependent meaning. A layer can nest, as in `U8@[]@` for a slice of strings or `~I64[]~@@` for a pointer to a caller’s slice. `I64[]` without an `@` keeps its meaning as an array with an inferred length.
+
+`items.count` and `items.items` are read-only fields. `items[i]` designates an element, with write access from the slice type. `source[a to b]` yields the elements from `a` up to but excluding `b`. The source can be an array, slice, or pointer, and it evaluates before `a` and then `b`. The result keeps the source’s write access. `source[a to]` runs to the end of an array or slice. Its count is read together with its address, before `a` evaluates. A pointer needs an explicit end. As in range loops, `to` can still be used as an identifier.
+
+Slicing a pointer is the one way to attach a count to an address. Braces do not construct slices, so the fields cannot be filled in the wrong order. An array converts implicitly because its length is known. A slice does not convert to a pointer, because that would silently drop the count. `[]` in a slice context is an empty slice with a null address.
+
+Dropping write access is implicit for the immediate items. Deeper layers must match, as with pointers. The escape rules treat a slice as a pointer to its items.
+
+In C, both permissions of a slice type share one structure containing a writable element pointer and an `int64_t`. Slices pass and return by value. A C declaration cannot use a slice, since no C header defines a matching type. Pass `items` and `count` separately.
+
+Known-invalid slice bounds and negative indices are compile errors. Run-time checks of array and slice indices in debug builds are planned.
 
 ## Pointers and cursors
 

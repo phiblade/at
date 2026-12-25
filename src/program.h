@@ -42,6 +42,8 @@ typedef struct Type {
     struct Type *element; /* For arrays. Length zero marks an inferred-length annotation. */
     struct Type *pointee;
     PointerAccess pointer_access;
+    struct Type *slice; /* For slices, the pointer type of the items field. */
+    struct Type *slice_layout; /* Writable slice whose C structure both permissions share. */
     int64_t length;
     size_t array_id;
     struct Type *next;
@@ -54,6 +56,12 @@ static inline bool unsized_array(const Type *type) {
 extern Type i64_type, never_type;
 extern Type bool_type;
 extern Type ordinal_type, range_type, u8_type, rune_type, text_type, void_type;
+static inline bool structure_type(const Type *t) {
+    return t && t->record && !t->slice;
+}
+static inline bool borrows_items(const Type *t) {
+    return t && (t->pointee || t->slice);
+}
 static inline bool opaque_type(const Type *t) {
     return t && (t == &void_type || t->native_decl);
 }
@@ -103,6 +111,7 @@ static inline bool is_table(const Type *t) { return t == &range_type || t->table
 /* In source order, starting with the pointer closest to the named type. */
 typedef struct PointerLayer {
     PointerAccess access;
+    bool slice; /* Written '[]@'. */
     struct PointerLayer *next;
 } PointerLayer;
 
@@ -171,7 +180,7 @@ struct Structure {
 };
 
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
-               ARRAY_LITERAL, INDEX, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
+               ARRAY_LITERAL, INDEX, SLICE, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
                FILL, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
@@ -217,6 +226,7 @@ typedef struct Expr {
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
+    bool loop_source; /* A reference loop checks its permissions against this value. */
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
     Member *generic_arguments; /* Explicit type arguments on a function call or reference. */
@@ -268,6 +278,7 @@ typedef struct Expr {
         } call;
         struct {
             struct Expr *left, *right;
+            struct Expr *stop; /* Exclusive end of a slice. */
             Member *field;
             struct Initialization *ready; /* Deferred initializers released by this fill. */
             struct Expr *next_fill;
@@ -309,6 +320,7 @@ struct RangeTable {
 bool range_slot(const RangeTable *table, int64_t key, size_t *slot);
 unsigned value_tag(const Type *type);
 Type *variant_pointer(const Type *variant, const Type *element, PointerAccess access);
+Type *variant_slice(const Type *variant, const Type *element, PointerAccess access);
 Type *variant_member(const Type *variant, const Type *value);
 bool variant_contains(const Type *variant, const Type *value);
 bool type_pattern_covers(const Type *pattern, const Type *type);

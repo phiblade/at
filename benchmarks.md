@@ -316,3 +316,14 @@ and call-site changes.
 | File aliases | Point Demo | 2,429 | 11.98 | 60.65 | 88.01 |
 | `074337e` | Warlock | 44,559 | 79.12 | 549.58 | 1985.81 |
 | File aliases | Warlock | 44,559 | 81.19 | 551.81 | 1997.96 |
+
+## Slices
+
+Release compiler builds on arm64 macOS with Apple Clang 21, using the bundled point demo and the pinned Warlock workload (`0078230`). Medians of eleven measured runs, with linking excluded. Neither workload uses slices, and both compilers generate the same C apart from the library paths in `#line` directives, so the native differences are timing noise.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `128a034` | Point Demo | 2,449 | 10.10 | 50.63 | 75.28 |
+| Slices | Point Demo | 2,449 | 10.30 | 53.47 | 76.31 |
+| `128a034` | Warlock | 46,610 | 76.40 | 437.31 | 1662.82 |
+| Slices | Warlock | 46,610 | 76.64 | 453.99 | 1651.46 |

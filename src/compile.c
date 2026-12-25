@@ -126,6 +126,7 @@ typedef struct InitState {
 /* Names borrow their source buffers. All nodes live until emission finishes. */
 typedef union {
     char identifier[32];
+    char spelling[128];
     Type type;
     TypeRef ref;
     NamePart name_part;
@@ -819,10 +820,14 @@ static Expr *primary(Parser *p, unsigned depth)
         Token next = t.kind == TOK_NAME ? next_token(&peek) : t;
         while (next.kind == '.' && next_token(&peek).kind == TOK_NAME)
             next = next_token(&peek);
-        /* A tilde in any pointer layer unambiguously denotes a type. */
+        /* A tilde or empty brackets in any layer unambiguously denote a type. */
         Token layer = next;
-        while (layer.kind == '@') layer = next_token(&peek);
-        if (layer.kind == '~') {
+        bool slice = false;
+        while (layer.kind == '@' || (layer.kind == '[' && next_token(&peek).kind == ']')) {
+            slice |= layer.kind == '[';
+            layer = next_token(&peek);
+        }
+        if (layer.kind == '~' || slice) {
             Expr *target = node(p, TYPE_PATTERN, t);
             target->pattern = parse_single_type(p, NULL);
             return target;
@@ -947,7 +952,16 @@ static Expr *operand(Parser *p, int minimum, unsigned depth)
             access->operands.right = parse_context_expression(p, depth + 1, false);
             include_child(p, access, access->operands.right);
             newlines(p);
-            expect(p, ']', "expected ']' after index");
+            if (accept_word(p, "to")) {
+                access->kind = SLICE;
+                newlines(p);
+                if (p->token.kind != ']') {
+                    access->operands.stop = parse_context_expression(p, depth + 1, false);
+                    include_child(p, access, access->operands.stop);
+                    newlines(p);
+                }
+                expect(p, ']', "expected ']' after slice end");
+            } else expect(p, ']', "expected ']' after index");
         } else {
             Token field = expect(p, TOK_NAME, "expected a field name after '.'");
             access = node(p, FIELD, field);
@@ -1053,6 +1067,16 @@ static Expr *expression(Parser *p, int minimum, unsigned depth)
     }
 }
 
+/* T[] alone is an array with an inferred length. A following '@' makes it a slice. */
+static bool slice_layer(const Parser *p)
+{
+    if (p->token.kind != '[') return false;
+    Lexer peek = p->lexer;
+    if (next_token(&peek).kind != ']') return false;
+    int next = next_token(&peek).kind;
+    return next == '@' || (next == '~' && next_token(&peek).kind == '@');
+}
+
 /* A tilde qualifies the layer immediately after it: the named type or the pointer. */
 static TypeRef parse_single_type(Parser *p, bool *binding_writable)
 {
@@ -1062,9 +1086,13 @@ static TypeRef parse_single_type(Parser *p, bool *binding_writable)
         fail(p, p->token, "pointer types use postfix '@' (write T@ or ~T@)");
     TypeRef type = parse_named_type(p, "expected a type name");
     PointerLayer **tail = &type.pointers;
-    while (p->token.kind == '~' || p->token.kind == '@') {
+    while (p->token.kind == '~' || p->token.kind == '@' || slice_layer(p)) {
         PointerLayer *layer = *tail = &allocate(p)->pointer_layer;
         layer->access = writable ? WRITE_POINTER : READ_POINTER;
+        if (accept(p, '[')) {
+            take(p);
+            layer->slice = true;
+        }
         tail = &layer->next;
         qualifier = p->token;
         writable = accept(p, '~');
@@ -1862,7 +1890,8 @@ static bool starts_lambda(Token first, Lexer peek)
     t = next_token(&peek);
     if (t.kind == ':') {
         t = next_token(&peek);
-        while (t.kind == TOK_NAME || t.kind == '.' || t.kind == '@' || t.kind == '~' || t.kind == '|')
+        while (t.kind == TOK_NAME || t.kind == '.' || t.kind == '@' || t.kind == '~' || t.kind == '|' ||
+               t.kind == '[' || t.kind == ']')
             t = next_token(&peek);
     }
     return t.kind == TOK_ARROW || t.kind == TOK_THROWS;
@@ -3143,6 +3172,10 @@ static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
 {
     if ((!type->record && !type->custom_layout && !type->element && !type->closure) || type->complete)
         return tail;
+    if (type->slice && type->slice_layout != type) {
+        type->complete = true;
+        return resolve_layout(p, type->slice_layout, where, tail);
+    }
     if (type->visiting)
         fail(p, where, "recursive structure has no finite by-value layout");
     type->visiting = true;
@@ -3533,6 +3566,46 @@ static Type *pointer_type(Parser *p, Type *pointee, PointerAccess access, Token 
     return t;
 }
 
+static Structure *new_shape(Parser *p, Token where, bool positional);
+static void describe_type(char *buf, size_t size, const Type *type, bool writable);
+
+static Type *new_slice(Parser *p, Type *element, PointerAccess access, Token where)
+{
+    static const char *const names[] = {"items", "count"};
+    Structure *s = new_shape(p, where, false);
+    Type *t = &s->type;
+    include_type_depth(p, t, element);
+    t->slice = pointer_type(p, element, access, where);
+    Member **tail = &s->fields;
+    for (size_t i = 0; i < 2; ++i) {
+        Member *m = *tail = &allocate(p)->member;
+        m->name = (Token){.kind = TOK_NAME, .text = names[i], .length = 5, .line = where.line};
+        m->type = (TypeRef){.name = where, .resolved = i ? &i64_type : t->slice};
+        tail = &m->next;
+    }
+    char *name = allocate(p)->spelling;
+    describe_type(name, sizeof ((Node *)0)->spelling, t, false);
+    t->name = (Token){.kind = TOK_NAME, .text = name, .length = strlen(name), .line = where.line};
+    return t;
+}
+
+/* A pointer and count with the ordinary layout of a two-field structure.
+   Dropping write access keeps the bytes, so both permissions use one C type. */
+static Type *slice_type(Parser *p, Type *element, PointerAccess access, Token where)
+{
+    if (element == &meta_type) fail(p, where, "Type has no runtime layout");
+    if (opaque_type(element)) fail(p, where, "a slice requires a known element size");
+    if (element->depth >= MAX_DEPTH)
+        fail(p, where, "slice type is too deeply nested");
+    for (Structure *s = p->shapes; s; s = s->next)
+        if (s->type.slice && s->type.slice->pointee == element && s->type.slice->pointer_access == access)
+            return &s->type;
+    Type *writable = new_slice(p, element, WRITE_POINTER, where);
+    Type *read_only = new_slice(p, element, READ_POINTER, where);
+    writable->slice_layout = read_only->slice_layout = writable;
+    return access == WRITE_POINTER ? writable : read_only;
+}
+
 static void add_declared_alternative(Parser *p, Alternative **list, Type *type, Token where)
 {
     if (has_alternative(*list, type))
@@ -3548,7 +3621,7 @@ static void finish_storage_type(Parser *p, TypeRef *type, TypeUse use)
     for (TypeRef *part = type; part; part = part->next) {
         for (PointerLayer *layer = part->pointers; layer; layer = layer->next) {
             check_writable_type(p, part, layer->access == WRITE_POINTER);
-            part->resolved = pointer_type(p, part->resolved, layer->access, part->name);
+            part->resolved = (layer->slice ? slice_type : pointer_type)(p, part->resolved, layer->access, part->name);
         }
         if (opaque_type(part->resolved) && (use != PLAIN_ALIAS || type->next)) {
             if (part->resolved != &void_type)
@@ -3636,7 +3709,7 @@ static void check_declared_failures(Parser *p, FailureSpec *errors)
         finish_storage_type(p, &m->type, STORAGE_TYPE);
         expand_failure_union(p, m);
         Type *type = m->type.resolved;
-        if (!type->record) fail(p, m->type.name, "throws requires a structure type");
+        if (!structure_type(type)) fail(p, m->type.name, "throws requires a structure type");
         for (FailureSpec *prev = errors; prev != m; prev = prev->next)
             if (prev->type.resolved == type)
                 fail(p, m->type.name, prev->panic == m->panic ? "duplicate exception type" :
@@ -4116,7 +4189,7 @@ static Type *anonymous_structure(Parser *p, const Scope *scope, Expr *value)
         reflection_type(p, item);
     }
     for (Structure *s = p->shapes; s; s = s->next) {
-        if (s->parameter_list || s->positional != positional) continue;
+        if (s->parameter_list || s->type.slice || s->positional != positional) continue;
         Member *m = s->fields;
         Expr *item = first;
         while (item && m && item->type == m->type.resolved && (positional || same_name(item->label, m->name))) {
@@ -4147,7 +4220,7 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
     if (!type->name.text && expr->expected && expr->expected->alternatives) {
         expr->type = NULL;
         for (Alternative *a = expr->expected->alternatives; a; a = a->next) {
-            if (!a->type->record) continue;
+            if (!structure_type(a->type)) continue;
             if (expr->type)
                 fail(p, expr->token, "name the structure when several variant alternatives are structures");
             expr->type = a->type;
@@ -4157,6 +4230,8 @@ static void resolve_constructor(Parser *p, const Scope *scope, Expr *expr)
         expr->type = anonymous_structure(p, scope, expr);
         return;
     }
+    if (expr->type && expr->type->slice)
+        fail(p, expr->token, "make a slice from an array, or from a pointer and a count, as in 'items[0 to count]'");
     if (!expr->type || !expr->type->record)
         fail(p, expr->token, "initializer needs a structure type");
     Expr *first = expr->construct.items;
@@ -4414,8 +4489,9 @@ static void resolve_signature(Parser *p, Function *f)
         check_fixed_signature(p, f, &m->type);
         resolve_storage_type(p, &m->type);
         check_writable_type(p, &m->type, m->writable);
-        if (m->writable && m->type.resolved->pointee)
-            fail(p, m->name, "rebinding pointer parameters is not supported yet");
+        if (m->writable && borrows_items(m->type.resolved))
+            fail(p, m->name, m->type.resolved->slice ? "rebinding slice parameters is not supported yet" :
+                                                       "rebinding pointer parameters is not supported yet");
     }
     check_fixed_signature(p, f, &f->result);
     resolve_declared_type(p, &f->result, FUNCTION_RESULT);
@@ -4438,7 +4514,7 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
             if (m->structure_parameter) {
                 resolve(p, scope, arg, NULL);
                 type = reflection_type(p, arg);
-                if (!type->record) fail(p, arg->token, "Structure parameter requires a structure value");
+                if (!structure_type(type)) fail(p, arg->token, "Structure parameter requires a structure value");
                 at = &arg->next_argument;
             } else {
                 type = type_value(p, scope, arg, &spelling, true);
@@ -4471,6 +4547,18 @@ static Member *collect_type_arguments(Parser *p, const Scope *scope, Expr *call,
     return types;
 }
 
+/* The last layer written is the outermost one in the argument's type. */
+static Type *peel_layers(Parser *p, const PointerLayer *layer, Type *actual, Token where)
+{
+    if (!layer) return actual;
+    actual = peel_layers(p, layer->next, actual, where);
+    Type *pointer = layer->slice ? actual->slice : actual;
+    if (!pointer || !pointer->pointee)
+        fail(p, where, layer->slice ? "expected a slice while inferring a generic type" :
+                                      "expected a pointer while inferring a generic type");
+    return pointer->pointee;
+}
+
 /* Infer the named base of a pointer pattern. The normal argument check
    still checks every pointer layer on the specialized parameter. A union
    does not identify a unique binding, so it supplies no evidence. */
@@ -4479,11 +4567,7 @@ static void infer_argument(Parser *p, Member *slots, TypeRef *formal, Type *actu
     if (!formal->type_argument || formal->next) return;
     Member *slot = find_member(slots, formal->type_argument->name);
     if (!slot) return; /* Already supplied explicitly. */
-    for (PointerLayer *layer = formal->pointers; layer; layer = layer->next) {
-        if (!actual->pointee)
-            fail(p, where, "expected a pointer while inferring a generic type");
-        actual = actual->pointee;
-    }
+    actual = peel_layers(p, formal->pointers, actual, where);
     if (slot->type.resolved && slot->type.resolved != actual)
         fail(p, where, "conflicting inferred types for a generic parameter");
     slot->type.resolved = actual;
@@ -4556,8 +4640,12 @@ static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Exp
                 capture_tail = &capture->next;
             }
         } else {
-            if (formal->pointers && actual->element)
-                actual = pointer_type(p, actual->element, arg->writable ? WRITE_POINTER : READ_POINTER, arg->token);
+            if (formal->pointers && actual->element) {
+                const PointerLayer *outer = formal->pointers;
+                while (outer->next) outer = outer->next;
+                actual = (outer->slice ? slice_type : pointer_type)(p, actual->element,
+                    arg->writable ? WRITE_POINTER : READ_POINTER, arg->token);
+            }
             infer_argument(p, slots, formal, actual, arg->token);
         }
     }
@@ -4769,7 +4857,7 @@ static Function *specialize_callbacks(Parser *p, Function *f, Expr *call)
         while (m && !m->type.resolved->call_result) m = m->next;
         if (!m) return f;
         Type *source = reflection_type(p, arg);
-        if (!source->record) return f; /* check_spread diagnoses the operand. */
+        if (!structure_type(source)) return f; /* check_spread diagnoses the operand. */
         field = source->record->fields;
     }
     for (Member *m = f->parameters; m; m = m->next) {
@@ -4955,7 +5043,7 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
             Type *type = label->pattern.resolved;
             Alternative single = {.type = type};
             for (Alternative *a = type->alternatives ? type->alternatives : &single; a; a = a->next) {
-                if (!a->type->record) fail(p, label->token, "exception handlers require a structure type");
+                if (!structure_type(a->type)) fail(p, label->token, "exception handlers require a structure type");
                 if (has_alternative(seen, a->type)) fail(p, label->token, "duplicate exception handler");
                 add_alternative(p, &seen, a->type);
             }
@@ -4994,6 +5082,19 @@ static void resolve_handlers(Parser *p, const Scope *scope, Expr *call, Type *re
             fail(p, mapper->name, "wrapper mapper signature must match the caught and wrapper types");
     }
     resolve_body(p, &handlers->cleanup, (Scope){.function = scope->function, .parent = scope}, NULL, false);
+}
+
+/* A reference loop's context is a pointer. A slice supplies it from its items. */
+static void mark_loop_source(Expr *expr)
+{
+    expr->loop_source = true;
+    if (expr->kind == CONDITIONAL) {
+        mark_loop_source(body_result(&expr->branch->yes));
+        mark_loop_source(alternative_value(expr));
+    } else if (expr->kind == MATCH) {
+        for (MatchArm *arm = expr->match->arms; arm; arm = arm->next)
+            mark_loop_source(body_result(&arm->body));
+    }
 }
 
 /* Bind names and contextual types. The return value identifies literal arithmetic. */
@@ -5226,11 +5327,18 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case ARRAY_LITERAL: {
         Expr *first = expr->array.items;
+        if (!first && expected && expected->slice) {
+            expr->kind = CONSTRUCT;
+            expr->construct.type = (TypeRef){0};
+            expr->construct.items = NULL;
+            expr->type = expected;
+            break;
+        }
         if (!first)
             fail(p, expr->token, "zero-length arrays are not supported yet");
         Type *element = expected ? expected->element : NULL;
         if (expected && !element && !expected->alternatives) {
-            element = expected->pointee;
+            element = expected->slice ? expected->slice->pointee : expected->pointee;
             if (!element)
                 fail(p, expr->token, "expected a scalar or structure value, got an array literal");
             if (element == &void_type) element = NULL; /* Infer the array before erasing its element type. */
@@ -5251,8 +5359,17 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case INDEX:
         /* A reference loop borrows the array with the same permissions as a pointer argument. */
         resolve(p, scope, expr->operands.left, expr->kind == ITER_ELEMENT ? expected : NULL);
+        if (expr->kind == ITER_ELEMENT && expected) mark_loop_source(expr->operands.left);
         if (expr->kind == INDEX)
             resolve(p, scope, expr->operands.right, &i64_type);
+        expr->type_source = expr->operands.left;
+        break;
+    case SLICE:
+        if (expr->operands.left->kind == ARRAY_LITERAL)
+            fail(p, expr->operands.left->token, "bind the array to a name before slicing it");
+        resolve(p, scope, expr->operands.left, NULL);
+        resolve(p, scope, expr->operands.right, &i64_type);
+        if (expr->operands.stop) resolve(p, scope, expr->operands.stop, &i64_type);
         expr->type_source = expr->operands.left;
         break;
     case ADDRESS_OF:
@@ -5587,6 +5704,11 @@ static void add_branch_type(Parser *p, BranchTypes *types, Type *type, Token whe
     }
     if (types->first == &void_type || type == &void_type)
         fail(p, where, "cannot combine a bare return with a value result");
+    if (type->slice && types->first->slice && type->slice_layout == types->first->slice_layout &&
+        !types->alternatives) {
+        if (type->slice->pointer_access == READ_POINTER) types->first = type;
+        return;
+    }
     if (!types->alternatives)
         collect_alternatives(p, &types->alternatives, types->first, where);
     collect_alternatives(p, &types->alternatives, type, where);
@@ -5640,6 +5762,67 @@ static Type *refined_type(Parser *p, Expr *expr, Type *source)
     return remaining ? remaining : fallback;
 }
 
+/* Read the pointer or count of a slice. The new node shares the slice's own evaluation. */
+static Expr *slice_field(Parser *p, Expr *slice, Member *field)
+{
+    Expr *value = node(p, FIELD, field->name);
+    value->token.line = slice->token.line;
+    include_child(p, value, slice);
+    value->file = slice->file;
+    value->module_init = slice->module_init;
+    value->unevaluated = slice->unevaluated;
+    value->operands.left = slice;
+    value->operands.field = field;
+    value->type = field->type.resolved;
+    value->type_known = true;
+    return value;
+}
+
+static Expr *slice_items(Parser *p, Expr *slice)
+{
+    return slice_field(p, slice, slice->type->record->fields);
+}
+
+static Type *evaluate_slice(Parser *p, Expr *expr, Type *type)
+{
+    Expr *source = expr->operands.left;
+    PointerAccess access = source->writable ? WRITE_POINTER : READ_POINTER;
+    int64_t start, stop, limit = INT64_MAX, least = 0;
+    if (type->element) {
+        limit = type->length;
+        type = type->element;
+        if (is_ordinal(type)) access = READ_POINTER;
+        /* Borrow the array with the ordinary array-to-pointer conversion. */
+        source->expected = pointer_type(p, type, access, expr->token);
+        if (!expr->operands.stop) {
+            Expr *end = expr->operands.stop = node(p, LITERAL, expr->token);
+            end->file = expr->file;
+            end->type = &i64_type;
+            end->value = limit;
+            end->type_known = end->c_constant = true;
+        }
+    } else if (type->slice || type->pointee) {
+        if (!expr->operands.stop) {
+            if (!type->slice)
+                fail(p, expr->token, "a pointer has no count, so its slice needs an end");
+            expr->operands.stop = slice_field(p, source, type->record->fields->next);
+        }
+        if (type->slice) source = expr->operands.left = slice_items(p, source);
+        else least = INT64_MIN;
+        access = source->type->pointer_access;
+        type = source->type->pointee;
+    } else {
+        fail(p, expr->token, "slicing requires an array, pointer, or slice");
+    }
+    bool from = known_integer(expr->operands.right, &start), to = known_integer(expr->operands.stop, &stop);
+    if ((from && (start < least || start > limit)) || (to && (stop < least || stop > limit)))
+        fail(p, (from && (start < least || start > limit) ? expr->operands.right : expr->operands.stop)->token,
+             "slice bounds are outside the array");
+    if (from && to && start > stop)
+        fail(p, expr->operands.stop->token, "slice end comes before its start");
+    return slice_type(p, type, access, expr->token);
+}
+
 static Type *evaluate_type(Parser *p, Expr *expr)
 {
     p->file = expr->file;
@@ -5675,6 +5858,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = common_scalar_type(p, expr->token, body_result(&expr->branch->yes), alternative_value(expr));
     } else if (expr->kind == ARRAY_LITERAL) {
         type = array_type(p, type, expr->array.length, expr->token);
+    } else if (expr->kind == SLICE) {
+        type = evaluate_slice(p, expr, type);
     } else if (expr->kind == ADDRESS_OF) {
         Expr *target = expr->operands.right;
         Expr *base = storage_base(target);
@@ -5684,6 +5869,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
             fail(p, expr->token, "cannot take the address of an enum lookup");
         if (base->kind != NAME_REF && base->kind != DEREFERENCE && base->kind != INDEX)
             fail(p, expr->token, "taking the address of a temporary is not supported yet");
+        if (target->kind == FIELD && target->operands.left->type->slice)
+            fail(p, expr->token, "cannot take the address of a slice's field");
         if (type->element)
             fail(p, expr->token, "pointers to whole arrays are not supported yet");
         type = pointer_type(p, type, target->writable ? WRITE_POINTER : READ_POINTER, expr->token);
@@ -5710,11 +5897,18 @@ static Type *evaluate_type(Parser *p, Expr *expr)
             }
         }
     } else if (expr->kind == ITER_ELEMENT) {
-        if (!type->element)
-            fail(p, expr->token, expr->expected ? "reference iteration requires an array" :
-                                                  "'in' iteration requires an array or enum table");
-        type = expr->expected ? expr->expected : type->element;
-    } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && type->pointee)) {
+        if (!type->element && !type->slice)
+            fail(p, expr->token, expr->expected ? "reference iteration requires an array or slice" :
+                                                  "'in' iteration requires an array, slice, or enum table");
+        type = expr->expected ? expr->expected : type->slice ? type->slice->pointee : type->element;
+    } else if (expr->kind == DEREFERENCE || (expr->kind == INDEX && borrows_items(type))) {
+        if (expr->kind == INDEX && type->slice) {
+            int64_t index;
+            if (known_integer(expr->operands.right, &index) && index < 0)
+                fail(p, expr->operands.right->token, "slice index cannot be negative");
+            expr->operands.left = slice_items(p, expr->operands.left);
+            type = type->slice;
+        }
         if (!type->pointee)
             fail(p, expr->token, "dereference requires a pointer");
         if (opaque_type(type->pointee))
@@ -5727,7 +5921,7 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         type = expr->expected;
     } else if (expr->kind == INDEX) {
         if (!type->element)
-            fail(p, expr->token, "indexing requires an array, pointer, or enum table");
+            fail(p, expr->token, "indexing requires an array, slice, pointer, or enum table");
         int64_t index;
         if (known_integer(expr->operands.right, &index) && (index < 0 || index >= type->length)) {
             char message[96];
@@ -5743,7 +5937,8 @@ static Type *evaluate_type(Parser *p, Expr *expr)
         if (type->record->positional) fail(p, expr->token, "positional structure fields have no labels");
         Member *field = find_member(type->record->fields, expr->token);
         if (!field)
-            fail(p, expr->token, "unknown structure field");
+            fail(p, expr->token, type->slice ? "a slice has only the fields 'count' and 'items'" :
+                                               "unknown structure field");
         expr->writable = expr->operands.left->writable && field->writable;
         type = field_type(p, type->record, field);
     }
@@ -5955,7 +6150,7 @@ static void resolve_field_loop(Parser *p, const Scope *scope, Loop *loop)
     Expr *source = iterator->expr->operands.left->memory.operand;
     resolve(p, scope, source, NULL);
     Type *type = reflection_type(p, source);
-    if (!type->record) fail(p, source->token, "fieldsof requires a structure value");
+    if (!structure_type(type)) fail(p, source->token, "fieldsof requires a structure value");
 
     Statement *storage = append_statement(p, &fields->storage);
     storage->name = iterator->name;
@@ -6168,12 +6363,13 @@ static void record_conversion(Parser *p, Type *from, Type *to)
 /* Spell a resolved type from the base out, including each pointer's permissions. */
 static void describe_type(char *buf, size_t size, const Type *type, bool writable)
 {
-    if (!type->pointee) {
+    if (!borrows_items(type)) {
         snprintf(buf, size, "%s%.*s", writable ? "~" : "",
                  (int)(type->name.length < size ? type->name.length : size), type->name.text);
         return;
     }
-    const char *suffix = writable ? "~@" : "@";
+    const char *suffix = type->slice ? (writable ? "[]~@" : "[]@") : writable ? "~@" : "@";
+    if (type->slice) type = type->slice;
     size_t length = strlen(suffix);
     if (size <= length + 3) {
         snprintf(buf, size, "...");
@@ -6219,6 +6415,22 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
                 fail(p, where, "destination variant does not admit every source alternative");
         record_conversion(p, found, wanted);
         return;
+    }
+    if (wanted->slice || found->slice) {
+        if (wanted->slice_layout == found->slice_layout) {
+            if (wanted->slice->pointer_access == WRITE_POINTER)
+                fail(p, where, "writable slice requires writable storage");
+            return;
+        }
+        if (wanted->slice && found->pointee == wanted->slice->pointee)
+            fail(p, where, "a pointer has no count (make a slice with 'pointer[0 to count]')");
+        if (found->slice && accepts_pointee(wanted, found->slice->pointee))
+            fail(p, where, "a slice does not convert to a pointer (pass its 'items' field)");
+        char expected[96], actual[96], message[240];
+        describe_type(expected, sizeof expected, wanted, false);
+        describe_type(actual, sizeof actual, found, false);
+        snprintf(message, sizeof message, "expected type '%s', got '%s'", expected, found->element ? "an array" : actual);
+        fail(p, where, message);
     }
     if (wanted->pointee) {
         if (accepts_pointee(wanted, found->pointee)) {
@@ -6290,6 +6502,8 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
         }
         if (!member && expr->type->element)
             member = variant_pointer(wanted, expr->type->element, expr->writable ? WRITE_POINTER : READ_POINTER);
+        if (!member && expr->type->element)
+            member = variant_slice(wanted, expr->type->element, expr->writable ? WRITE_POINTER : READ_POINTER);
         if (!member && is_zero_literal(expr)) {
             for (Alternative *a = wanted->alternatives; a; a = a->next) {
                 if (!a->type->pointee && !a->type->call_result) continue;
@@ -6321,6 +6535,13 @@ static void check_value_type(Parser *p, Expr *expr, Type *wanted)
     if (wanted->keys && is_ordinal(expr->type) && known_integer(expr, &key) &&
         range_slot(wanted->keys, key, NULL))
         return;
+    if (wanted->slice && expr->type->element) {
+        if (wanted->slice->pointee != expr->type->element)
+            fail(p, expr->token, "array element type does not match the slice");
+        if (wanted->slice->pointer_access == WRITE_POINTER && !expr->writable)
+            fail(p, expr->token, "writable slice requires writable storage");
+        return;
+    }
     if (accepts_pointee(wanted, expr->type->element)) {
         if (wanted->pointer_access == WRITE_POINTER && !expr->writable)
             fail(p, expr->token, "writable pointer requires writable storage");
@@ -6467,7 +6688,7 @@ static void check_spread(Parser *p, Expr *call)
 {
     Token where = call->call.spread;
     Expr *source = call->call.arguments;
-    if (!source->type->record)
+    if (!structure_type(source->type))
         fail(p, where, "argument spread requires a structure");
     call->call.spread_source = source;
     call->call.arguments = NULL; /* No argument survives a zero-field spread. */
@@ -6494,9 +6715,9 @@ static void check_spread(Parser *p, Expr *call)
 
 static bool carries_pointer(const Type *type)
 {
-    if (type->pointee || type->closure) return true;
+    if (borrows_items(type) || type->closure) return true;
     for (Alternative *a = type->alternatives; a; a = a->next)
-        if (a->type->pointee) return true;
+        if (borrows_items(a->type)) return true;
     return false;
 }
 
@@ -6542,7 +6763,7 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
                     queue_pointer_source(p, &pending, item, 0);
         }
         Type *destination = e->injection ? e->injection : e->expected;
-        if (e->type->element && !loads && (kind == RETURN_VALUE || (destination && destination->pointee))) {
+        if (e->type->element && !loads && (kind == RETURN_VALUE || borrows_items(destination))) {
             Expr *base = storage_base(e);
             if (kind == HANDLER_RESULT && outlives_handler(base, outer_local_id))
                 continue;
@@ -6595,6 +6816,8 @@ static void check_pointer_escape(Parser *p, Expr *result, EscapeKind kind, size_
             queue_pointer_source(p, &pending, e->memory.operand, loads);
         } else if (e->kind == INDEX && e->operands.left->type->pointee) {
             queue_pointer_source(p, &pending, e->operands.left, loads + 1);
+        } else if (e->kind == SLICE || (e->kind == FIELD && e->operands.left->type->slice)) {
+            queue_pointer_source(p, &pending, e->operands.left, loads);
         } else if (e->kind == NAME_REF && e->binding && e->binding->placeholder) {
             for (Expr *fill = e->binding->fills; fill; fill = fill->operands.next_fill)
                 queue_pointer_source(p, &pending, fill->operands.right, loads);
@@ -6713,7 +6936,7 @@ static void check_match(Parser *p, Expr *expr)
         /* Context can widen scalars and weaken pointers. Array temporaries still
            need one concrete storage type across all arms before any decay. */
         if (!expr->discarded && !infers_branch_type(expr) && value->type != expr->type &&
-            (!expr->expected || (value->type->element && !expr->type->alternatives) || expr->type->element))
+            (!expr->expected || (value->type->element && !expr->type->alternatives && !expr->type->slice) || expr->type->element))
             fail(p, value->token, "match arms with different result types need an explicit common result type");
     }
     if (subject->alternatives) {
@@ -6802,6 +7025,55 @@ static Expr *static_zero(Parser *p, Type *type)
     return e;
 }
 
+static Expr *static_integer(Parser *p, int64_t value)
+{
+    Expr *e = static_zero(p, &i64_type);
+    e->value = value;
+    e->c_constant = e->type_known = true;
+    return e;
+}
+
+/* Find the array behind a constant slice's pointer, adding up its offsets. */
+static Expr *static_items(Expr *items, int64_t *offset)
+{
+    for (;;) {
+        Expr *source = items->operands.right;
+        if (items->kind == POINTER_CAST && source->type->pointee == items->type->pointee) {
+            items = source;
+        } else if (items->kind == ARITHMETIC && items->token.kind == '+' && items->type->pointee &&
+                   items->operands.left->type->pointee && source->kind == LITERAL &&
+                   *offset >= 0 && source->value >= 0 && *offset <= INT64_MAX - source->value) {
+            *offset += source->value;
+            items = items->operands.left;
+        } else return items;
+    }
+}
+
+/* Build the pointer and count as C address and integer constants. */
+static Expr *static_slice(Parser *p, Type *type, Expr *items, int64_t start, int64_t count)
+{
+    items = static_items(items, &start);
+    if (start) {
+        Expr *sum = &allocate(p)->expr;
+        *sum = (Expr){.kind = ARITHMETIC, .token = {.kind = '+', .text = "+", .length = 1}, .type = items->type};
+        sum->operands.left = items;
+        sum->operands.right = static_integer(p, start);
+        static_child(p, sum, items);
+        items = sum;
+    }
+    Expr *cast = &allocate(p)->expr;
+    cast->kind = POINTER_CAST;
+    cast->type = type->slice_layout->slice;
+    cast->operands.right = items;
+    static_child(p, cast, items);
+    cast->next_argument = static_integer(p, count);
+    Expr *slice = static_zero(p, type);
+    slice->construct.items = cast;
+    static_child(p, slice, cast);
+    static_child(p, slice, cast->next_argument);
+    return slice;
+}
+
 static Expr *static_convert(Parser *p, Expr *value, Type *to)
 {
     if (!value) runtime_initializer(p);
@@ -6813,6 +7085,13 @@ static Expr *static_convert(Parser *p, Expr *value, Type *to)
     }
     if (value->kind == STATIC_VARIANT && to->alternatives)
         value = value->operands.right;
+    if (to->slice && value->type->slice) {
+        Expr *view = static_copy(p, value);
+        view->type = to;
+        return view;
+    }
+    if (to->slice)
+        return static_slice(p, to, static_convert(p, value, to->slice), 0, value->type->length);
     Expr *cast = &allocate(p)->expr;
     cast->type = to;
     cast->operands.right = value;
@@ -6892,7 +7171,7 @@ static Expr *static_as(Parser *p, Expr *e, Type *to, StaticFrame *frame, unsigne
 {
     Type *target = e->injection ? e->injection : to;
     Expr *base = storage_base(e);
-    bool decay = target && target->pointee && e->type->element && base->kind == NAME_REF &&
+    bool decay = borrows_items(target) && e->type->element && base->kind == NAME_REF &&
                  base->binding && base->binding->module_storage;
     Expr *value = decay ? static_lvalue(p, e, frame, depth) : static_expr(p, e, frame, depth);
     if (frame->returned) return frame->returned;
@@ -7073,6 +7352,16 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
         if (array->kind == STATIC_DECAY) array = static_expr(p, array->operands.right, frame, depth);
         int64_t i;
         if (!known_integer(index, &i)) runtime_initializer(p);
+        const Expr *base = e->operands.left;
+        if (base->kind == FIELD && base->operands.left->type->slice) {
+            Expr *slice = static_expr(p, base->operands.left, frame, depth);
+            if (slice->kind != CONSTRUCT) runtime_initializer(p);
+            const Expr *items = slice->construct.items;
+            if (i < 0 || i >= (items ? items->next_argument->value : 0))
+                fail(p, p->static_site, "slice index out of bounds");
+            array = static_items(array, &i);
+            if (array->kind == STATIC_DECAY) array = static_expr(p, array->operands.right, frame, depth);
+        }
         if (array->kind == TABLE_REF) {
             size_t slot;
             if (!range_slot(array->range, i, &slot)) fail(p, p->static_site, "enum index out of bounds");
@@ -7089,6 +7378,14 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
         Expr *item = array->array.items;
         while (i-- && item) item = item->next_argument;
         return item ? item : static_zero(p, e->type);
+    }
+    case SLICE: {
+        Expr *items = static_as(p, e->operands.left, e->operands.left->expected, frame, depth);
+        int64_t start, stop;
+        if (!known_integer(static_expr(p, e->operands.right, frame, depth), &start) ||
+            !known_integer(static_expr(p, e->operands.stop, frame, depth), &stop) || start > stop)
+            runtime_initializer(p);
+        return static_slice(p, e->type, items, start, stop - start);
     }
     case CONDITIONAL: {
         Conditional *branch = e->branch;
@@ -7206,7 +7503,7 @@ static void check_escaping_failures(Parser *p)
                 infer_type(p, e->raised.payload);
                 p->file = file;
                 Type *type = e->raised.payload->type;
-                if (!type->record) fail(p, e->token, "exception requires a structure payload");
+                if (!structure_type(type)) fail(p, e->token, "exception requires a structure payload");
                 if (!e->unevaluated) {
                     record_failure(p, e->raised.scope, type, e->token.kind == TOK_PANIC, e->token);
                     register_exception(p, type);
@@ -7477,6 +7774,9 @@ static bool init_expr(Parser *p, InitFlow flow, Expr *e)
         return init_expr(p, flow, e->operands.left);
     case NUMERIC_CAST: case POINTER_CAST: case LOGICAL_NOT: case ADDRESS_OF: case DEREFERENCE:
         return init_expr(p, flow, e->operands.right);
+    case SLICE:
+        return init_expr(p, flow, e->operands.left) && init_expr(p, flow, e->operands.right) &&
+               init_expr(p, flow, e->operands.stop);
     case INDEX: case ARITHMETIC: case BITWISE: case COMPARE: case ASSIGN:
         return init_expr(p, flow, e->operands.left) && init_expr(p, flow, e->operands.right);
     default:
@@ -7693,6 +7993,13 @@ static bool check_files(Parser *p) {
         /* Header declarations have their actual function and field ABI verified
            by the native compiler. Unchecked linker declarations cannot carry
            At exception pointers, including through nested callback types. */
+        for (Function *f = file->functions; f; f = f->next) {
+            if (!is_external(f) || f->interface_decl) continue;
+            static const char message[] = "a C function cannot use a slice; pass the pointer and count separately";
+            if (f->result.resolved->slice) fail(p, f->result.name, message);
+            for (Member *m = f->parameters; m; m = m->next)
+                if (m->type.resolved->slice) fail(p, m->type.name, message);
+        }
         if (!has_header(file)) {
             for (Function *f = file->functions; f; f = f->next) {
                 if (!is_external(f) || f->interface_decl) continue;
@@ -7754,7 +8061,9 @@ static bool check_files(Parser *p) {
                     fail(p, arg->token, "writable pointer requires writable storage");
             }
             if (e->truth_test) check_condition(p, e);
-            if (e->expected)
+            if (e->loop_source && e->expected && e->type->slice)
+                check_type(p, e->token, e->expected, e->type->slice);
+            else if (e->expected)
                 check_value_type(p, e, e->expected);
             if (e->kind == NUMERIC_CAST) {
                 Expr *arg = e->operands.right;
@@ -7801,7 +8110,7 @@ static bool check_files(Parser *p) {
             if (e->kind == TYPE_TEST && !accepts_subject_pattern(e->operands.left->type, e->operands.right))
                 fail(p, e->operands.right->token, "type test cannot match the subject's type");
             if (e->kind == ASSIGN) {
-                if (e->type->record || e->type->element)
+                if (structure_type(e->type) || e->type->element)
                     fail(p, e->token, "assignment requires a scalar target");
                 if (is_ordinal(e->type))
                     fail(p, e->token, "ordinals are read-only");
