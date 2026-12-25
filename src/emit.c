@@ -98,7 +98,7 @@ static void binding_name(FILE *out, const Statement *s)
     } else variable_name(out, s->local_id, s->name);
 }
 
-static void parameters(FILE *out, Member *first, bool names, Type *result_out, Type *environment)
+static void parameters(FILE *out, Member *first, bool names, Type *result_out, Type *environment, bool variadic)
 {
     fputc('(', out);
     if (result_out == &void_type) result_out = NULL;
@@ -122,6 +122,7 @@ static void parameters(FILE *out, Member *first, bool names, Type *result_out, T
         emit_type(out, result_out);
         fputs(" *at_result", out);
     }
+    if (variadic) fputs(", ...", out);
     fputc(')', out);
 }
 
@@ -139,7 +140,7 @@ static void signature(FILE *out, const Function *f)
     callable_result(out, f->result.resolved, f->errors);
     fputc(' ', out);
     function_name(out, f);
-    parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, f->closure_type);
+    parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, f->closure_type, f->c_variadic);
 }
 
 static bool array_decays(const Expr *expr)
@@ -303,8 +304,16 @@ static void emit_call(FILE *out, const Expr *expr, size_t result)
         emit_expr(out, expr->call.callee);
         if (expr->call.arguments || result) fputs(", ", out);
     }
+    const Member *param = target && target->c_variadic ? target->parameters : NULL;
     for (Expr *arg = expr->call.arguments; arg; arg = arg->next_argument) {
         if (arg->native_callback) fprintf(out, "at_bind_%zu(", arg->native_callback->id);
+        /* C has no prototype to convert a variadic number to its At type. */
+        if (param) param = param->next;
+        else if (target && target->c_variadic && !arg->type->pointee && !arg->type->element) {
+            fputc('(', out);
+            emit_type(out, arg->type);
+            fputc(')', out);
+        }
         emit_value(out, arg);
         if (arg->native_callback) fputc(')', out);
         if (arg->next_argument)
@@ -979,6 +988,10 @@ static void emit_argument_inputs(Writer *w, Expr *expr)
     for (Expr *arg = first; arg; arg = arg->next_argument) {
         if (arg == last_write)
             last_write = NULL;
+        /* A format string stays literal, so the C compiler can check it. */
+        if (expr->kind == CALL && expr->call.target && expr->call.target->c_variadic &&
+            arg->kind == TEXT_LITERAL && !arg->type->element)
+            continue;
         if (array_decays(arg))
             emit_access_inputs(w, arg, last_write != NULL);
         else
@@ -1882,7 +1895,7 @@ static void emit_callable_types(FILE *out, const Program *program)
         fputs("typedef ", out);
         callable_result(out, t->call_result, t->errors);
         fprintf(out, " (*at_callable_%zu)", t->callable_id);
-        parameters(out, t->parameters, false, t->errors ? t->call_result : NULL, NULL);
+        parameters(out, t->parameters, false, t->errors ? t->call_result : NULL, NULL, false);
         fputs(";\n", out);
     }
 }
@@ -2097,7 +2110,7 @@ static void emit_native_callback(FILE *out, const NativeCallback *cb)
         fputs("static ", out);
         callable_result(out, f->result.resolved, f->errors);
         fprintf(out, " at_callback_%zu_%zu", id, i);
-        parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, NULL);
+        parameters(out, f->parameters, true, f->errors ? f->result.resolved : NULL, NULL, false);
         fputs(" { ", out);
         if (f->result.resolved != &void_type || f->errors) fputs("return ", out);
         function_name(out, f);
@@ -2343,7 +2356,7 @@ void emit_program(FILE *out, Program *program) {
                 fputs(", ", out);
                 callable_result(out, f->result.resolved, f->errors);
                 fputs(" (*)", out);
-                parameters(out, f->parameters, false, f->errors ? f->result.resolved : NULL, NULL);
+                parameters(out, f->parameters, false, f->errors ? f->result.resolved : NULL, NULL, f->c_variadic);
                 name(out, ": 1, default: 0), \"incompatible C binding for ", f->name);
                 fputs("\");\n", out);
             }

@@ -212,9 +212,9 @@ with TemporaryDirectory() as temp:
         ("pack(..One{4})", "too few arguments from structure spread"),
         ("none(..Pair{4, 2})", "too many arguments from structure spread"),
         ("pack(..Nested{4, {2}})", "main.at:4:6: error: expected type 'I64', got 'One'"),
-        ("pack(..p, 2)", "spread must supply the entire argument list"),
-        ("pack(4, ..p)", "spread must supply the entire argument list"),
-        ("pack(..p, ..p)", "spread must supply the entire argument list"),
+        ("pack(..p, 2)", "a spread must be the last argument"),
+        ("pack(4, ..p)", "structure spread must supply the entire argument list"),
+        ("pack(..p, ..p)", "a spread must be the last argument"),
         ("pack(. .p)", "expected an expression"),
     ]:
         build(pair + pack + "p := Pair{4, 2}\n" + call +

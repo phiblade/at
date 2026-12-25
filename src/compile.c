@@ -595,8 +595,7 @@ static Expr *items(Parser *p, Expr *parent, int close, unsigned depth)
     if (!accept(p, close)) {
         do {
             if (parent->kind == CALL) {
-                if (first && (parent->call.spread.kind || p->token.kind == TOK_SPREAD))
-                    fail(p, p->token, "spread must supply the entire argument list");
+                if (parent->call.spread.kind) fail(p, p->token, "a spread must be the last argument");
                 if (p->token.kind == TOK_SPREAD)
                     parent->call.spread = take(p);
             }
@@ -1948,7 +1947,7 @@ static bool starts_lambda(Token first, Lexer peek)
     Token t = next_token(&peek);
     while (t.kind == TOK_NEWLINE)
         t = next_token(&peek);
-    if (t.kind == ')') return true;
+    if (t.kind == ')' || t.kind == TOK_SPREAD) return true;
     if (t.kind != TOK_NAME) return false;
     t = next_token(&peek);
     if (t.kind == ':' || t.kind == ',') return true;
@@ -2174,6 +2173,18 @@ static void parse_parameters(Parser *p, Function *f)
     newlines(p);
     if (!accept(p, ')')) {
         do {
+            if (p->token.kind == TOK_SPREAD) {
+                Token dots = take(p);
+                expect(p, '.', "expected '...'");
+                if (f->name.kind != TOK_NAME || !f->parameters)
+                    fail(p, dots, "'...' follows the named parameters of an external C function");
+                f->c_variadic = true;
+                accept(p, ',');
+                newlines(p);
+                expect(p, ')', "'...' must end the parameter list");
+                return;
+            }
+            if (f->variadic) fail(p, p->token, "a variadic parameter must be the last one");
             Token param = expect(p, TOK_NAME, "expected a parameter name");
             if (find_member(f->parameters, param))
                 fail(p, param, "duplicate parameter name");
@@ -2188,6 +2199,20 @@ static void parse_parameters(Parser *p, Function *f)
             } else if (f->name.kind != '(')
                 fail(p, param, "expected ':' after parameter name");
             TypeRef *type = &(*tail)->type;
+            if (p->token.kind == TOK_SPREAD) {
+                Token dots = take(p);
+                expect(p, '.', "expected '...'");
+                if (f->name.kind != TOK_NAME) fail(p, dots, "a variadic parameter requires a named function");
+                if ((*tail)->callback) fail(p, dots, "a variadic parameter needs a type alias for its function type");
+                if (type->next) fail(p, dots, "a variadic parameter needs a type alias for its variant type");
+                if ((*tail)->writable) fail(p, dots, "a variadic parameter is read-only");
+                PointerLayer **layers = &type->pointers;
+                while (*layers) layers = &(*layers)->next;
+                *layers = &allocate(p)->pointer_layer;
+                (*layers)->access = READ_POINTER;
+                (*layers)->slice = true;
+                f->variadic = (*tail)->variadic = true;
+            }
             if (!type->qualifiers && (token_is(type->name, "Type") || token_is(type->name, "Structure")) && !type->pointers && !type->next) {
                 if (f->name.kind != TOK_NAME)
                     fail(p, param, "Type and Structure parameters require a named function");
@@ -2300,11 +2325,15 @@ static Function *function_definition(Parser *p, ptrdiff_t top_indent) {
         if (f->generic) fail(p, name, "a generic function requires an At body");
         if (f->errors && !has_header(p->file))
             fail(p, name, "a native function declaring throws requires a checked C header");
+        if (f->variadic)
+            fail(p, name, "an external C function ends its parameters with '...', without a name or type");
         if (token_is(name, "main"))
             fail(p, name, "external symbol 'main' is the executable entry point");
         p->parsing_types = outer_types;
         return f;
     }
+    if (f->c_variadic)
+        fail(p, name, "only an external C function can end with '...'; write a last parameter such as 'args: I64...'");
     f->arrow = expect(p, TOK_ARROW, "expected '=>' before function body").text;
     if (p->file->interface_file && accept(p, TOK_SPREAD)) {
         expect(p, '.', "expected '...' in interface declaration");
@@ -3387,6 +3416,7 @@ static void bind_callable_result(Parser *p, Function *f)
 static void function_reference(Parser *p, Expr *expr, Function *f)
 {
     if (f->generic) fail(p, expr->token, "a function with Type parameters requires a direct call");
+    if (f->c_variadic) fail(p, expr->token, "a variadic C function requires a direct call");
     bind_callable_result(p, f);
     if (!p->unevaluated && !f->captures) f->unbounded_entry = expr;
     expr->kind = FUNCTION_REF;
@@ -4409,6 +4439,55 @@ static Type *checked_callable(Parser *p, const Expr *callee)
     fail(p, callee->token, "call requires a function value");
 }
 
+/* Replace the arguments of a variadic parameter with one array literal, before
+   inference and conversions see the call. '..items' passes an existing slice. */
+static void pack_arguments(Parser *p, Expr *call, Function *f)
+{
+    if (f->c_variadic && call->call.spread.kind)
+        fail(p, call->call.spread, "a variadic C function does not accept a spread");
+    if (!f->variadic) return;
+    Expr **tail = &call->call.arguments;
+    for (Member *m = f->parameters; m->next; m = m->next) {
+        if (!*tail) fail(p, call->token, "too few arguments");
+        tail = &(*tail)->next_argument;
+    }
+    if (call->call.spread.kind) {
+        if (!*tail || (*tail)->next_argument)
+            fail(p, call->call.spread, "a spread must supply every variadic argument");
+        call->call.spread = (Token){0};
+        return;
+    }
+    Expr *first = *tail;
+    Expr *pack = node(p, ARRAY_LITERAL, first ? first->token : call->token);
+    pack->array.items = first;
+    for (Expr *arg = first; arg; arg = arg->next_argument) {
+        include_child(p, pack, arg);
+        ++pack->array.length;
+    }
+    include_child(p, call, pack);
+    *tail = pack;
+}
+
+/* C receives these after its default promotions, without a declared type. */
+static void check_c_variadic(Parser *p, Expr *call)
+{
+    Function *f = call->call.target;
+    if (!f || !f->c_variadic) return;
+    Expr *arg = call->call.arguments;
+    for (Member *m = f->parameters; m; m = m->next) arg = arg->next_argument;
+    for (; arg; arg = arg->next_argument) {
+        Type *t = arg->type;
+        if (t->element) {
+            arg->expected = pointer_type(p, t->element, arg->writable ? WRITE_POINTER : READ_POINTER, arg->token);
+            continue;
+        }
+        bool number = integer_type(t) || is_float(t) || is_ordinal(t) || t == &bool_type || t == &rune_type;
+        if (arg->kind == WIDE_INTEGER) fail(p, arg->token, "integer literal exceeds I64 range");
+        if (!number && (!t->pointee || t->slice))
+            fail(p, arg->token, "a variadic C argument must be a number, Bool, Rune, pointer or array");
+    }
+}
+
 static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member *param)
 {
     if (call->call.spread.kind) {
@@ -4416,7 +4495,11 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member 
         return;
     }
     for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument) {
-        if (!param) fail(p, arg->token, "too many arguments");
+        if (!param) {
+            if (!call->call.target || !call->call.target->c_variadic) fail(p, arg->token, "too many arguments");
+            resolve(p, scope, arg, NULL);
+            continue;
+        }
         if (!param->structure_parameter) {
             if (!arg->file) resolve(p, scope, arg, param->type.resolved);
             /* Inference already resolved this argument. Check the entire
@@ -4738,8 +4821,9 @@ static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Exp
         TypeRef *formal = &m->type;
         if (!m->callback && (!formal->type_argument || formal->next ||
             !find_member(slots, formal->type_argument->name))) continue;
-        /* A literal null needs the type provided by another argument. */
+        /* A literal null or empty array needs the type provided by another argument. */
         if ((m->callback || formal->pointers) && is_zero_literal(arg)) continue;
+        if (formal->pointers && arg->kind == ARRAY_LITERAL && !arg->array.items) continue;
         resolve(p, scope, arg, NULL);
         Type *actual = reflection_type(p, arg);
         if (m->callback) {
@@ -5710,6 +5794,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->contains_call = arg->contains_call;
             break;
         }
+        if (f) pack_arguments(p, expr, f);
+        if (expr->call.spread.kind && expr->call.arguments->next_argument)
+            fail(p, expr->call.spread, "a structure spread must supply the entire argument list");
         expr->call.owner = execution_owner(scope);
         expr->call.loop = enclosing_loop(scope);
         FailureScope *outer = p->failures;
@@ -5730,6 +5817,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
                 p->failures = outer;
             }
             p->failures = expr->call.failure_scope;
+            expr->call.target = f;
             resolve_arguments(p, scope, expr, f->parameters);
             f = specialize_callbacks(p, f, expr);
             p->failures = outer;
@@ -8214,7 +8302,7 @@ static bool check_files(Parser *p) {
             Function *f = native_receiver(call);
             if (!f) continue;
             Member *param = f->parameters;
-            for (Expr *arg = call->call.arguments; arg; arg = arg->next_argument, param = param->next) {
+            for (Expr *arg = call->call.arguments; arg && param; arg = arg->next_argument, param = param->next) {
                 p->file = file;
                 native_callback_argument(p, call, arg, param);
             }
@@ -8285,6 +8373,7 @@ static bool check_files(Parser *p) {
             }
             if (e->kind == CALL && e->call.spread.kind)
                 check_spread(p, e);
+            if (e->kind == CALL) check_c_variadic(p, e);
             if (e->kind == CONSTRUCT)
                 check_omitted_fields(p, e);
             if (e->kind == NAME_REF && e->unrefined) {
@@ -8328,7 +8417,8 @@ static bool check_files(Parser *p) {
                 } else if (!e->operands.right->expected)
                     check_type(p, e->operands.right->token, e->type, e->operands.right->type);
             }
-            if (e->kind == ARRAY_LITERAL && (!e->expected || e->expected->alternatives)) {
+            /* Items without a context were inferred, even if the array has since gained one. */
+            if (e->kind == ARRAY_LITERAL && (!e->expected || e->expected->alternatives || !e->array.items->expected)) {
                 Type *element = e->type->element;
                 for (Expr *item = e->array.items; item; item = item->next_argument) {
                     if (element->element && item->type->element && element->length != item->type->length)

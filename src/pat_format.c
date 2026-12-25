@@ -83,6 +83,11 @@ static size_t span(const Layout *l, size_t a, size_t b, FILE *out, size_t col)
             if ((l->parts[i].generic_angle && (t.kind == '>' || prev.kind == TOK_NAME)) ||
                 (l->parts[i - 1].generic_angle && (prev.kind == '<' || t.kind == '('))) {
                 len = 0;
+            } else if ((t.kind == TOK_SPREAD &&
+                        ((prev.kind == TOK_NAME && !token_is(prev, "from")) || prev.kind == '@' || prev.kind == '>')) ||
+                       (prev.kind == TOK_SPREAD && i > a + 1 &&
+                        (l->parts[i - 2].token.kind == ',' || opening(l->parts[i - 2].token.kind)))) {
+                len = 0; /* 'T...' and '..items' */
             } else if (closing(t.kind) || t.kind == ',' || t.kind == ':' || opening(prev.kind)) {
                 len = 0;
             } else if (prev.kind == ',' || prev.kind == ':' || binary(l->parts, i) ||
