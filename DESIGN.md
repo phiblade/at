@@ -218,7 +218,7 @@ Rules:
 - Dependency cycles are errors.
 - A binding inside a loop is accepted only if the compiler proves it executes exactly once.
 - A concrete context such as a declared type, field or function parameter constrains the placeholder. Otherwise the compiler uses the type of its first binding. Other bindings must be compatible.
-- Branches that continue past a join must agree on which placeholders are bound. The compiler checks each explicit return, throw and panic before it leaves the scope.
+- Branches that continue past a join must agree on which placeholders are bound. The compiler checks each explicit return, throw, panic, break and continue before it leaves the scope.
 
 Branch-dependent initialization is supported:
 
@@ -687,6 +687,8 @@ active := 5 if enabled else 0
 fallback := 10 unless enabled else 0
 ```
 
+`elif condition:` aligns with an earlier block `if` or `unless`. It means an `if` nested in that conditional’s `else`, with the same rules for bindings, narrowing and results.
+
 Whenever a caller uses the result of a conditional, both block and postfix forms require an explicit `else`. This applies to initializers, assignments, operands, arguments, conditions, returns, single-expression results and the exit status of `main.at`. The same rule applies to a branch whose final expression supplies a result to an enclosing expression. It holds even when the condition is constant.
 
 When the result is discarded, `else` is optional. For example, `if ready: return 1` falls through when `ready` is false. In `return 1 if ready else 0` the return runs on either path. Match guards and short-circuit operators keep their own rules.
@@ -711,6 +713,8 @@ A type annotation such as `key: Foo` restricts an ordinal to the declared keys o
 ## Loops
 
 `while` checks its condition before each iteration. `do` checks after each iteration, so its body runs at least once. The trailing `while` aligns with `do` and can read bindings from that iteration's body. Both loops stop when the condition is false. Each iteration has a fresh local scope, and neither loop produces a value.
+
+`break` leaves the innermost loop, and `continue` proceeds to its next iteration. After `continue`, a numeric loop advances and `do` evaluates its trailing condition. A `continue` cannot skip a body binding that this condition reads. Both are statements and, like `return`, can end a branch that would otherwise supply a value. They run each enclosing `*:` cleanup inside the loop and release a caught exception. The loop must belong to the same function or lambda, so a lambda arm cannot jump out of the loop around its `match`. A jump cannot appear in a loop header. There are no labels. Deferred initializers inside the loop must resolve before a jump leaves their scope. In a `fieldsof` loop, both apply to the expanded copies in order.
 
 ```text
 while condition:
@@ -969,12 +973,10 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
-- Revisit `continue` and `break` after porting more Warlock loops. Compare concrete cases with the early-return forms before deciding whether either keyword belongs in At.
 - **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.
 - Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
-- Consider `elif condition:` for successive branches aligned with a block `if`.
 - Consider bindings inside compound conditions, such as `if enabled and (found := hasItem()):`. Short-circuiting can skip the initializer. Which branches and later operands can read the name when initialization is guaranteed?
 - Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
 - The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
@@ -987,7 +989,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
 
-The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on arrays and slices, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits named function arguments, labeled loop exits, `defer`, increment and decrement operators, runtime bounds checks on arrays and slices, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 

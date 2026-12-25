@@ -509,7 +509,7 @@ static void statement(const Layout *l, const char *end, bool keep, bool table)
     raw(l->out, l->start, l->indent);
     if (declaration_list(l, base) || signature(l, base)) return;
     int head = p[0].token.kind;
-    if (head == TOK_IF || head == TOK_UNLESS || head == TOK_ELSE ||
+    if (head == TOK_IF || head == TOK_UNLESS || head == TOK_ELSE || head == TOK_ELIF ||
         head == TOK_WHILE || head == TOK_FOR) {
         for (size_t i = 1; i + 1 < l->count; ++i) {
             if (opening(p[i].token.kind)) i = p[i].mate;

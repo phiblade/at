@@ -227,6 +227,12 @@ result - 42
         "=>\n"
         "    current\n")
 
+    assert layout("f := (n: I64): I64 =>\n    if n==1: return 1\n    elif n==2: return 2\n    else: return 3\n") == (
+        "f := (n: I64): I64 =>\n"
+        "    if n == 1:\n        return 1\n"
+        "    elif n == 2:\n        return 2\n"
+        "    else:\n        return 3\n")
+
     # Imports break after the colon. Union aliases keep their first member on
     # the header. Exactly 100 columns stays compact, regardless of item count.
     for prefix, sep, flag in [("import zoo: ", ", ", "--vertical-imports"),

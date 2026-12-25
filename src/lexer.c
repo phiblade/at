@@ -182,6 +182,12 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_MATCH;
         else if (token_is(token, "else"))
             token.kind = TOK_ELSE;
+        else if (token_is(token, "elif"))
+            token.kind = TOK_ELIF;
+        else if (token_is(token, "break"))
+            token.kind = TOK_BREAK;
+        else if (token_is(token, "continue"))
+            token.kind = TOK_CONTINUE;
         else if (token_is(token, "while"))
             token.kind = TOK_WHILE;
         else if (token_is(token, "do"))

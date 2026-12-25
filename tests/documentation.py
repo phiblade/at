@@ -57,6 +57,8 @@ with TemporaryDirectory() as tmp:
     example(snippet(manual, "double := (values: ~I64[]@"), 42)
     example(snippet(manual, "values := [10, 20, 12]\nrest:"), 42)
     example(snippet(manual, "struct Missing: id:"), 42)
+    example(snippet(manual, "grade := (score"), 42)
+    example(snippet(manual, "evens: ~I64"), 42)
     example(snippet(manual, "square :=") + "\ndistanceSquared(3, 4)\n", 25)
     log = snippet(manual, 'import * as stdio from "stdio"\n\nlog :=')
     assert example(log + '\nlog("logged")\n0\n', 0).stdout == "logged\n"

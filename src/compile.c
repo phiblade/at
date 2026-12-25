@@ -191,6 +191,7 @@ typedef struct {
     Lexer lexer;
     Token token;
     ReturnBlock *return_block;
+    Loop *loop; /* Target of break and continue while parsing. */
     Function *lambdas; /* Appended after the named functions of the current file. */
     size_t next_local_id, escape_check;
     Type *pointers;
@@ -327,6 +328,7 @@ static void include_child(Parser *p, Expr *parent, const Expr *child)
         parent->contains_assignment |= child->contains_assignment;
         parent->contains_call |= child->contains_call;
         if (parent->kind != RESULT_BLOCK) parent->contains_return |= child->contains_return;
+        parent->contains_jump |= child->contains_jump;
     }
     if (child->height >= MAX_DEPTH)
         fail(p, parent->token, "expression is too deeply nested");
@@ -801,6 +803,8 @@ static Expr *primary(Parser *p, unsigned depth)
         return block_match(p, t, depth);
     if (t.kind == TOK_ELSE)
         fail(p, t, "unexpected else");
+    if (t.kind == TOK_ELIF)
+        fail(p, t, "elif must align with an earlier if or unless block");
     if (accept(p, '[')) {
         Expr *array = node(p, ARRAY_LITERAL, t);
         array->array.items = items(p, array, ']', depth);
@@ -1380,6 +1384,17 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         }
         return;
     }
+    if (accept(p, TOK_BREAK) || accept(p, TOK_CONTINUE)) {
+        bool leaves = keyword.kind == TOK_BREAK;
+        if (!p->loop)
+            fail(p, keyword, leaves ? "break requires a loop in the same function or lambda" :
+                                      "continue requires a loop in the same function or lambda");
+        s->expr = node(p, JUMP, keyword);
+        s->expr->contains_jump = true;
+        if (leaves) p->loop->breaks = true;
+        else if (!p->loop->first_continue.text) p->loop->first_continue = keyword;
+        return;
+    }
     if (accept(p, TOK_THROW) || accept(p, TOK_PANIC)) {
         s->expr = node(p, RAISE, keyword);
         s->expr->raised.payload = parse_context_expression(p, depth + 1, false);
@@ -1695,9 +1710,34 @@ static void parse_suite(Parser *p, Body *body, ptrdiff_t header_indent,
         p->return_block->needs_result_annotation = true;
 }
 
+/* The trailing condition can read the body's bindings, so no path may skip
+   the ones it names. */
+static void check_skipped_bindings(Parser *p, const Loop *loop, Token first, Lexer after)
+{
+    if (!loop->first_continue.text) return;
+    bool member = false;
+    for (Token t = first; t.text < p->token.text; t = next_token(&after)) {
+        if (t.kind == TOK_NAME && !member)
+            for (const Statement *s = loop->body.first; s; s = s->next)
+                if (s->name.text > loop->first_continue.text && same_name(s->name, t))
+                    fail(p, t, "continue can skip this binding before the trailing condition reads it");
+        member = t.kind == '.';
+    }
+}
+
+static void parse_loop_body(Parser *p, Loop *loop, ptrdiff_t indent, unsigned depth, const char *missing)
+{
+    p->loop = loop;
+    parse_suite(p, &loop->body, indent, depth, missing);
+    p->loop = NULL;
+}
+
 static Loop *parse_loop(Parser *p, unsigned depth)
 {
     Loop *loop = &allocate(p)->loop;
+    /* A header belongs to neither its own loop nor the one around it. */
+    Loop *outer = p->loop;
+    p->loop = NULL;
     loop->keyword = take(p);
     if (depth > MAX_DEPTH)
         fail(p, loop->keyword, "loop is too deeply nested");
@@ -1760,7 +1800,7 @@ static Loop *parse_loop(Parser *p, unsigned depth)
         /* A field loop over a zero-argument signature has no body to emit. */
         Function *outer_lambdas = p->lambdas;
         if (loop->fields) p->lambdas = NULL;
-        parse_suite(p, &loop->body, indent, depth, "expected an indented for body");
+        parse_loop_body(p, loop, indent, depth, "expected an indented for body");
         if (loop->fields) {
             loop->fields->lambdas = p->lambdas;
             p->lambdas = outer_lambdas;
@@ -1768,18 +1808,23 @@ static Loop *parse_loop(Parser *p, unsigned depth)
     } else if (loop->keyword.kind == TOK_WHILE) {
         loop->precondition = parse_context_expression(p, depth, true);
         expect(p, ':', "expected ':' after while condition");
-        parse_suite(p, &loop->body, indent, depth, "expected an indented while body");
+        parse_loop_body(p, loop, indent, depth, "expected an indented while body");
     } else {
         expect(p, ':', "expected ':' after do");
-        parse_suite(p, &loop->body, indent, depth, "expected an indented do body");
+        parse_loop_body(p, loop, indent, depth, "expected an indented do body");
         newlines(p);
         if (p->token.kind != TOK_WHILE || column(p->token) != indent)
             fail(p, p->token, "expected trailing 'while' aligned with 'do'");
         take(p);
-        append_statement(p, &loop->body)->expr = expression(p, 1, depth);
+        Token first = p->token;
+        Lexer after = p->lexer;
+        Expr *test = expression(p, 1, depth);
+        check_skipped_bindings(p, loop, first, after);
+        append_statement(p, &loop->body)->expr = test;
         if (p->token.kind == ':')
             fail(p, p->token, "unexpected ':' after trailing while condition");
     }
+    p->loop = outer;
     return loop;
 }
 
@@ -1797,7 +1842,10 @@ static void include_body(Parser *p, Expr *parent, const Body *body)
             }
             if (s->loop->precondition)
                 include_child(p, parent, s->loop->precondition);
+            /* Jumps in the body stay within that loop. */
+            bool jumps = parent->contains_jump;
             include_body(p, parent, &s->loop->body);
+            parent->contains_jump = jumps;
         } else {
             include_child(p, parent, s->expr);
         }
@@ -1829,7 +1877,13 @@ static Expr *block_if(Parser *p, Token header, unsigned depth)
     parse_suite(p, &branch->yes, indent, depth + 1,
                 unless ? "expected an indented unless body" : "expected an indented if body");
     Token next = after_newlines(p);
-    if (next.kind == TOK_ELSE && column(next) == indent) {
+    if (next.kind == TOK_ELIF && column(next) == indent) {
+        newlines(p);
+        Token nested = take(p);
+        if (depth >= MAX_DEPTH) fail(p, nested, "too many elif branches");
+        nested.kind = TOK_IF; /* An elif is an if in the else branch. */
+        append_statement(p, &branch->no)->expr = block_if(p, nested, depth + 1);
+    } else if (next.kind == TOK_ELSE && column(next) == indent) {
         newlines(p);
         take(p);
         expect(p, ':', "expected ':' after else");
@@ -1938,10 +1992,13 @@ static void parse_callable_body(Parser *p, Body *body, Token name, ptrdiff_t ind
     ReturnBlock *outer = p->return_block;
     ReturnBlock block = {0};
     p->return_block = &block;
+    Loop *loop = p->loop;
+    p->loop = NULL;
     Statement *initializer = p->initializer;
     if (!arm) p->initializer = NULL;
     parse_suite(p, body, indent, depth, missing);
     p->initializer = initializer;
+    p->loop = loop;
     p->return_block = outer;
     bool needs_result = block.sites || block.needs_result_annotation;
     if (arm && outer && needs_result) outer->needs_result_annotation = true;
@@ -5143,6 +5200,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = expected ? expected : &never_type;
         break;
     }
+    case JUMP:
+        expr->type = expected ? expected : &never_type;
+        break;
     case RAISE:
         if (!expr->raised.wrapper)
             for (FailureScope *s = p->failures; s; s = s->outer)
@@ -6122,8 +6182,9 @@ static void warn_unused_local(Parser *p, Statement *binding, const char *message
 
 /* Each copy has fresh locals, lambdas and inferred types. Reuse the parsed
    body for the first field, including any returns already linked to its owner. */
-static Body repeat_field_body(Parser *p, FieldLoop *fields)
+static Body repeat_field_body(Parser *p, Loop *loop)
 {
+    FieldLoop *fields = loop->fields;
     p->token = fields->first;
     p->lexer = fields->lexer;
     p->parsing_types = fields->type_arguments;
@@ -6131,7 +6192,9 @@ static Body repeat_field_body(Parser *p, FieldLoop *fields)
     ReturnBlock *owner = p->return_block;
     p->return_block = owner ? &extra : NULL;
     Body body = {0};
+    p->loop = loop;
     parse_suite(p, &body, fields->indent, 1, "expected an indented for body");
+    p->loop = NULL;
     p->return_block = owner;
     p->parsing_types = NULL;
     while (extra.sites) {
@@ -6194,7 +6257,7 @@ static void resolve_field_loop(Parser *p, const Scope *scope, Loop *loop)
         alias->expr->operands.left = base;
         alias->expr->type = alias->type.resolved;
         FieldBody *copy = *tail = &allocate(p)->field_body;
-        copy->body = m == type->record->fields ? loop->body : repeat_field_body(p, fields);
+        copy->body = m == type->record->fields ? loop->body : repeat_field_body(p, loop);
         Scope nested = {.parent = scope, .function = scope->function};
         if (value && !token_is(iterator->name, "_")) {
             /* Each expanded body gets a constant, never a runtime counter. */
@@ -7617,8 +7680,17 @@ static size_t loop_iterations(const Loop *loop)
 typedef struct {
     InitState *locals;
     InitState *return_boundary;
+    InitState *loop_boundary; /* Outer locals of the innermost loop. */
+    struct LoopExits *exits;
     unsigned depth;
 } InitFlow;
+
+/* The state of the outer locals on every path that jumps out of a loop body. */
+typedef struct LoopExits {
+    InitFlow merged;
+    bool live;
+    const char *message;
+} LoopExits;
 
 static InitState *init_state(InitFlow flow, const Statement *binding)
 {
@@ -7652,6 +7724,7 @@ static InitFlow fork_init(Parser *p, InitFlow flow)
         InitState *copy = &allocate(p)->init_state;
         *copy = *s;
         if (flow.return_boundary == s) flow.return_boundary = copy;
+        if (flow.loop_boundary == s) flow.loop_boundary = copy;
         *tail = copy;
         tail = &copy->next;
     }
@@ -7756,6 +7829,12 @@ static bool init_expr(Parser *p, InitFlow flow, Expr *e)
         init_expr(p, flow, e->kind == RETURN ? e->returned.value : e->raised.payload);
         require_initialized(p, flow.locals, e->kind == RETURN ? flow.return_boundary : NULL);
         return false;
+    case JUMP:
+        require_initialized(p, flow.locals, flow.loop_boundary);
+        join_init(p, flow.exits->merged, (InitFlow){.locals = flow.loop_boundary},
+                  flow.exits->live, flow.exits->message);
+        flow.exits->live = true;
+        return false;
     case CONDITIONAL: {
         Conditional *b = e->branch;
         if (!init_body(p, flow, b->binding) || !init_expr(p, flow, b->condition)) return false;
@@ -7799,12 +7878,25 @@ static bool init_expr(Parser *p, InitFlow flow, Expr *e)
     return true;
 }
 
+static const char loop_binding_error[] = "binding an outer placeholder requires exactly one loop iteration";
+
 static bool init_loop(Parser *p, InitFlow flow, Loop *loop)
 {
+    bool jumps = loop->breaks || loop->first_continue.text;
+    LoopExits exits = {.merged = flow, .live = true, .message = loop_binding_error};
     if (loop->fields) {
         if (!init_body(p, flow, loop->fields->storage)) return false;
-        for (FieldBody *field = loop->fields->bodies; field; field = field->next)
-            if (!init_body(p, flow, field->body)) return false;
+        for (FieldBody *field = loop->fields->bodies; field; field = field->next) {
+            if (!jumps) {
+                if (!init_body(p, flow, field->body)) return false;
+                continue;
+            }
+            /* A jump can skip some of the copies, so none may bind outer names. */
+            InitFlow path = fork_init(p, flow);
+            path.exits = &exits;
+            path.loop_boundary = path.locals;
+            if (init_body(p, path, field->body)) join_init(p, flow, path, true, loop_binding_error);
+        }
         return true;
     }
     ForLoop *it = loop->iteration;
@@ -7812,11 +7904,24 @@ static bool init_loop(Parser *p, InitFlow flow, Loop *loop)
                !init_expr(p, flow, it->step))) return false;
     int64_t again;
     if ((it && loop_iterations(loop) == 1) ||
-        (loop->keyword.kind == TOK_DO && known_truth(body_result(&loop->body), &again) && !again))
-        return init_body(p, flow, loop->body);
+        (loop->keyword.kind == TOK_DO && known_truth(body_result(&loop->body), &again) && !again)) {
+        if (!jumps) return init_body(p, flow, loop->body);
+        exits = (LoopExits){.merged = fork_init(p, flow), .message = branch_binding_error};
+        InitFlow path = fork_init(p, flow);
+        path.exits = &exits;
+        path.loop_boundary = path.locals;
+        if (init_body(p, path, loop->body)) {
+            join_init(p, exits.merged, path, exits.live, branch_binding_error);
+            exits.live = true;
+        }
+        if (exits.live) join_init(p, flow, exits.merged, false, NULL);
+        return exits.live;
+    }
     InitFlow path = fork_init(p, flow);
+    path.exits = &exits;
+    path.loop_boundary = path.locals;
     if (init_expr(p, path, loop->precondition) && init_body(p, path, loop->body))
-        join_init(p, flow, path, true, "binding an outer placeholder requires exactly one loop iteration");
+        join_init(p, flow, path, true, loop_binding_error);
     return true;
 }
 

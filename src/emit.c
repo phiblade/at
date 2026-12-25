@@ -379,7 +379,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case PARAMS_OF: case NAME_OF: case FIELDS_OF:
+    case RETURN: case JUMP: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case PARAMS_OF: case NAME_OF: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -599,8 +599,19 @@ typedef struct {
 } ReturnTarget;
 
 typedef struct {
+    size_t label;
+    bool used;
+} JumpTarget;
+
+/* Destinations of break and continue in the innermost loop. */
+typedef struct {
+    JumpTarget stop, next;
+} LoopTarget;
+
+typedef struct {
     FILE *out;
     ReturnTarget *on_return;
+    LoopTarget *on_jump;
     ErrorTarget *on_failure;
     size_t caught_exception;
     bool fallible, entry, exceptions, separate;
@@ -659,6 +670,19 @@ static void emit_body_result(Writer *w, const Body *arm, const Expr *choice)
             emit_expr(w->out, value);
         fputs(";\n", w->out);
     }
+}
+
+static void jump_to(Writer *w, JumpTarget *target)
+{
+    target->used = true;
+    fprintf(w->out, "goto at_jump_%zu;\n", target->label);
+}
+
+static LoopTarget loop_target(Writer *w)
+{
+    LoopTarget target = {.stop.label = ++w->counter};
+    target.next.label = ++w->counter;
+    return target;
 }
 
 static void emit_arm(Writer *w, const Body *arm, const Expr *choice)
@@ -1107,6 +1131,12 @@ static void emit_fallible_call(Writer *w, Expr *expr)
             leaving.used = false;
             w->on_return = &leaving;
         }
+        LoopTarget *loop = w->on_jump;
+        LoopTarget jumping = {0};
+        if (loop && expr->contains_jump) {
+            jumping = loop_target(w);
+            w->on_jump = &jumping;
+        }
         Expr *value = emit_statements(w, &arm->body, !expr->discarded);
         if (value) {
             emit_inputs(w, value);
@@ -1119,6 +1149,7 @@ static void emit_fallible_call(Writer *w, Expr *expr)
         }
         w->caught_exception = outer_caught;
         w->on_return = dest;
+        w->on_jump = loop;
         Expr *outcome = body_result(&arm->body);
         if (!outcome || outcome->kind != RAISE || !outcome->raised.wrapper) {
             indent_line(w);
@@ -1130,6 +1161,12 @@ static void emit_fallible_call(Writer *w, Expr *expr)
             dest->used = true;
             fprintf(out, "at_return_%zu: at_release(at_err_%zu); goto at_return_%zu;\n",
                     leaving.label, caught.id, dest->label);
+        }
+        for (int next = 0; next < 2; ++next) {
+            JumpTarget *from = next ? &jumping.next : &jumping.stop;
+            if (!from->used) continue;
+            fprintf(out, "at_jump_%zu: at_release(at_err_%zu); ", from->label, caught.id);
+            jump_to(w, next ? &loop->next : &loop->stop);
         }
         --w->indent;
         indent_line(w);
@@ -1191,9 +1228,19 @@ static void emit_result_block(Writer *w, Expr *expr)
 }
 
 /* Ordinary completion and a pending exception both enter cleanup here.
-   A return adds one more incoming edge, carrying its saved result. */
-static void returning_edge(Writer *w, ReturnTarget *target, size_t flag)
+   A return adds one more incoming edge, carrying its saved result. Break
+   and continue each add another. */
+static void returning_edge(Writer *w, ReturnTarget *target, LoopTarget *jumps, size_t flag)
 {
+    if (jumps->stop.used || jumps->next.used) {
+        fprintf(w->out, "goto at_landed_%zu;\n", target->label);
+        if (jumps->stop.used)
+            fprintf(w->out, "at_jump_%zu: at_leaving_%zu = 2; goto at_landed_%zu;\n",
+                    jumps->stop.label, flag, target->label);
+        if (jumps->next.used)
+            fprintf(w->out, "at_jump_%zu: at_leaving_%zu = 3;\n", jumps->next.label, flag);
+        fprintf(w->out, "at_landed_%zu: ;\n", target->label);
+    }
     if (target->used)
         fprintf(w->out, "goto at_next_%zu;\nat_return_%zu: at_leaving_%zu = 1;\nat_next_%zu: ;\n",
                 target->label, target->label, flag, target->label);
@@ -1206,12 +1253,21 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
     ErrorTarget *outer = w->on_failure;
     ReturnTarget *dest = w->on_return;
     bool clean = cleanup && cleanup->first;
-    bool unwind = clean && dest && expr->contains_return;
+    LoopTarget *loop = w->on_jump;
+    bool returns = clean && dest && expr->contains_return;
+    bool jumps = clean && loop && expr->contains_jump;
+    bool unwind = returns || jumps;
     ReturnTarget leaving = {0};
+    LoopTarget jumping = {0};
     if (unwind) {
-        leaving = return_target(w, dest->type, dest->value != 0);
+        if (returns) leaving = return_target(w, dest->type, dest->value != 0);
+        else leaving.label = ++w->counter;
         fprintf(w->out, "int at_leaving_%zu = 0;\n", leaving.label);
-        w->on_return = &leaving;
+        if (returns) w->on_return = &leaving;
+        if (jumps) {
+            jumping = loop_target(w);
+            w->on_jump = &jumping;
+        }
     }
     ErrorTarget pending = {0};
     if (clean && w->exceptions) {
@@ -1226,11 +1282,16 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
     landing(w->out, pending);
     if (pending.id && !pending.used) fprintf(w->out, "(void)at_err_%zu;\n", pending.id);
     ReturnTarget done = leaving;
+    LoopTarget jumped = {0};
     if (unwind) {
-        returning_edge(w, &leaving, leaving.label);
+        returning_edge(w, &leaving, &jumping, leaving.label);
         done.label = ++w->counter;
         done.used = false;
-        w->on_return = &done;
+        if (returns) w->on_return = &done;
+        if (jumps) {
+            jumped = loop_target(w);
+            w->on_jump = &jumped;
+        }
     }
     ErrorTarget secondary = {0};
     if (pending.used) {
@@ -1240,7 +1301,8 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
     emit_statements(w, cleanup, false);
     w->on_failure = outer;
     w->on_return = dest;
-    if (unwind) returning_edge(w, &done, leaving.label);
+    w->on_jump = loop;
+    if (unwind) returning_edge(w, &done, &jumped, leaving.label);
     if (pending.used) {
         landing(w->out, secondary);
         indent_line(w);
@@ -1250,7 +1312,12 @@ static void emit_protected(Writer *w, Expr *expr, Body *cleanup)
         fprintf(w->out, "if (at_err_%zu) ", pending.id);
         forward_failure(w, pending.id);
     }
-    if (unwind) {
+    for (int next = 0; next < 2; ++next) {
+        if (!(next ? jumping.next.used || jumped.next.used : jumping.stop.used || jumped.stop.used)) continue;
+        fprintf(w->out, "if (at_leaving_%zu == %d) ", leaving.label, 2 + next);
+        jump_to(w, next ? &loop->next : &loop->stop);
+    }
+    if (returns) {
         fprintf(w->out, "if (at_leaving_%zu) { ", leaving.label);
         if (dest->value) fprintf(w->out, "at_tmp_%zu = at_tmp_%zu; ", dest->value, leaving.value);
         jump_to_return(w);
@@ -1297,6 +1364,9 @@ static void emit_inputs(Writer *w, Expr *expr) {
         store_return_value(w, expr->returned.value);
         indent_line(w);
         jump_to_return(w);
+    } else if (expr->kind == JUMP) {
+        statement_line(w, expr->token);
+        jump_to(w, expr->token.kind == TOK_BREAK ? &w->on_jump->stop : &w->on_jump->next);
     } else if (expr->kind == RAISE) {
         emit_raise(w, expr);
     } else if (expr->kind == CALL && expr->call.failure_suffix) {
@@ -1389,7 +1459,19 @@ static void emit_range_advance(Writer *w, Token keyword)
     fputs("at_cursor += at_step;\n", out);
 }
 
-static void emit_for(Writer *w, const Loop *loop)
+/* Emit a loop body and the point where 'continue' rejoins it. A do loop
+   returns its trailing condition, which still runs after a continue. */
+static Expr *emit_loop_body(Writer *w, const Body *body, LoopTarget *target, bool use_result)
+{
+    LoopTarget *outer = w->on_jump;
+    w->on_jump = target;
+    Expr *result = emit_statements(w, body, use_result);
+    w->on_jump = outer;
+    if (target->next.used) fprintf(w->out, "at_jump_%zu: ;\n", target->next.label);
+    return result;
+}
+
+static void emit_for(Writer *w, const Loop *loop, LoopTarget *target)
 {
     const ForLoop *iteration = loop->iteration;
     const Statement *variable = &iteration->variable;
@@ -1457,7 +1539,7 @@ static void emit_for(Writer *w, const Loop *loop)
         emit_expr(out, value->expr);
         fputs(";\n", out);
     }
-    emit_statements(w, &loop->body, false);
+    emit_loop_body(w, &loop->body, target, false);
     if (table && variable->used) {
         indent_line(w);
         fputs("if (at_cursor + 1 < at_iter.count) at_key += at_iter.step;\n", out);
@@ -1472,22 +1554,24 @@ static void emit_for(Writer *w, const Loop *loop)
     fputs("}\n", out);
 }
 
-static void emit_loop(Writer *w, const Loop *loop)
+static void emit_loop_code(Writer *w, const Loop *loop, LoopTarget *target)
 {
     if (loop->fields) {
         statement_line(w, loop->keyword);
         fputs("{\n", w->out);
         ++w->indent;
         emit_statements(w, &loop->fields->storage, false);
-        for (FieldBody *field = loop->fields->bodies; field; field = field->next)
-            emit_statements(w, &field->body, false);
+        for (FieldBody *field = loop->fields->bodies; field; field = field->next) {
+            emit_loop_body(w, &field->body, target, false);
+            if (target->next.used) target->next = (JumpTarget){.label = ++w->counter};
+        }
         --w->indent;
         indent_line(w);
         fputs("}\n", w->out);
         return;
     }
     if (loop->iteration) {
-        emit_for(w, loop);
+        emit_for(w, loop, target);
         return;
     }
     statement_line(w, loop->keyword);
@@ -1495,7 +1579,7 @@ static void emit_loop(Writer *w, const Loop *loop)
     ++w->indent;
     Expr *test = loop->precondition;
     if (!test)
-        test = emit_statements(w, &loop->body, true);
+        test = emit_loop_body(w, &loop->body, target, true);
     emit_inputs(w, test);
     if (!transfers_control(test)) {
         statement_line(w, test->token);
@@ -1504,10 +1588,18 @@ static void emit_loop(Writer *w, const Loop *loop)
         fputs(")) break;\n", w->out);
     }
     if (loop->precondition)
-        emit_statements(w, &loop->body, false);
+        emit_loop_body(w, &loop->body, target, false);
     --w->indent;
     indent_line(w);
     fputs("}\n", w->out);
+}
+
+static void emit_loop(Writer *w, const Loop *loop)
+{
+    LoopTarget target = {0};
+    if (loop->breaks || loop->first_continue.text) target = loop_target(w);
+    emit_loop_code(w, loop, &target);
+    if (target.stop.used) fprintf(w->out, "at_jump_%zu: ;\n", target.stop.label);
 }
 
 static void binding_declaration(FILE *out, const Statement *s)

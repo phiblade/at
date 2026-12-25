@@ -338,3 +338,14 @@ Same machine, workloads and method as [Slices](#slices). Generated line counts a
 | Constant bounds | Point Demo | 2,449 | 11.48 | 55.31 | 80.19 |
 | `c3608ae` | Warlock | 46,610 | 75.19 | 447.30 | 1651.93 |
 | Constant bounds | Warlock | 46,610 | 72.84 | 436.73 | 1623.12 |
+
+## `elif`, `break` and `continue`
+
+Same machine, workloads and method as [Slices](#slices). The Warlock C is identical apart from the library paths in `#line`, so the differences in C compile time are noise from the later run. Alternating the two compilers over 30 runs gave At-to-C medians of 80.45 ms before and 81.57 ms after on Warlock.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `d19f862` | Point Demo | 2,449 | 10.49 | 51.56 | 75.56 |
+| Loop control | Point Demo | 2,449 | 13.71 | 60.73 | 87.83 |
+| `d19f862` | Warlock | 46,610 | 77.07 | 454.51 | 1707.04 |
+| Loop control | Warlock | 46,610 | 85.85 | 502.00 | 1869.47 |
