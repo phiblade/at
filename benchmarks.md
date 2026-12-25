@@ -327,3 +327,16 @@ Release compiler builds on arm64 macOS with Apple Clang 21, using the bundled po
 | Slices | Point Demo | 2,449 | 10.30 | 53.47 | 76.31 |
 | `128a034` | Warlock | 46,610 | 76.40 | 437.31 | 1662.82 |
 | Slices | Warlock | 46,610 | 76.64 | 453.99 | 1651.46 |
+
+## Bounds checks
+
+Release compiler builds on arm64 macOS with Apple Clang 21, using the bundled point demo and the pinned Warlock workload (`0078230`). Medians of eleven measured runs, with linking excluded. `tools/time-compile.py` now compiles each object from the C of its own profile and times At to C for the debug profile, which contains the checks. Release C is unchanged. Warlock has 60 checked accesses.
+
+| Compiler | Workload | Debug C lines | Release C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `c3608ae` | Point Demo | 2,449 | 2,449 | 10.65 | 54.10 | 79.28 |
+| Bounds checks | Point Demo | 2,459 | 2,449 | 11.81 | 56.45 | 81.64 |
+| `c3608ae` | Warlock | 46,610 | 46,610 | 84.57 | 500.74 | 1890.85 |
+| Bounds checks | Warlock | 46,620 | 46,610 | 83.31 | 511.80 | 1882.81 |
+
+A loop doing two reads and one write per element of a 1,024-item slice, 100,000 times, took 480 ms in a debug build without checks and 729 ms with them. In a release build it took 68 ms, or 70 ms with `--bounds-checks` (medians of seven runs).

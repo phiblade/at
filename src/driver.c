@@ -218,6 +218,10 @@ OptionResult parse_build_option(int argc, char **argv, int *index, BuildOptions 
         options->exclude_c_runtime = true;
         return OPTION_PARSED;
     }
+    if (!strcmp(arg, "--bounds-checks")) {
+        options->bounds_checks = true;
+        return OPTION_PARSED;
+    }
     if (strcmp(arg, "--exception-slots") == 0) {
         (*index)++;
         if (*index >= argc || !parse_exception_slots(argv[*index], &options->exception_slots)) {
@@ -302,7 +306,7 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
     }
     bool libm = at_needs_libm(unit);
     AT_TIMER(timer);
-    bool translated = at_write_c(unit, generated);
+    bool translated = at_write_c(unit, generated, options.bounds_checks || options.profile != PROFILE_RELEASE);
     if (fclose(generated) != 0) {
         perror(c_file);
         goto done;

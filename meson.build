@@ -47,6 +47,7 @@ test('generated C11 bindings', python, args: [files('tools/generate-libc.py'), '
 test('C interop', python, args: [files('tests/interop.py'), atc])
 test('local arrays', python, args: [files('tests/arrays.py'), atc])
 test('slices', python, args: [files('tests/slices.py'), atc, pat])
+test('bounds checks', python, args: [files('tests/bounds.py'), atc])
 test('heap allocation and sizeof', python, args: [files('tests/memory.py'), atc])
 test('checked exceptions', python, args: [files('tests/exceptions.py'), atc])
 test('text and buffers', python, args: [files('tests/text.py'), atc])

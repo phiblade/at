@@ -53,7 +53,7 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 | Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. One implementation handles the calls. | Calls are positional. Each function name has one signature. Pass a structure when you want field names at the call site. |
 | Choose among cases | A `match` statement can unpack sequences, mappings, and class instances. A subject may match no case. | A `match` expression produces a value. Its arms must cover the subject, so adding an enum member can reveal a missing case at compile time. |
 | Handle failure and cleanup | `try`, `except`, `finally`, and `with` can cover a block of operations. Python manages object lifetimes. | Mark a fallible call where it happens. Recover or propagate there, and use `*:` for cleanup. The caller can see where a buffer or file gets released. |
-| Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
+| Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Debug builds check runtime indices, and release builds do not. |
 | Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Closures capture locals by value and can be returned or passed to At functions. Named functions and noncapturing lambdas also fit C callback pointers. |
 
 </details>
@@ -306,7 +306,7 @@ The point demo walks from `(3, 4)` to `(4, 7)` and back. On the way out it recor
 <details>
 <summary>Arrays, pointers, and loops</summary>
 
-> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is unchecked. [main.at](examples/point-demo/src/main.at#L18-L19)
+> **Fixed arrays.** Each route has two legs, and each leg stores two read-only point addresses. Both dimensions live inline. At checks a known index against its dimension at compile time. A runtime index is checked in debug builds. [main.at](examples/point-demo/src/main.at#L18-L19)
 >
 > ```julia
 > struct Route:
@@ -669,7 +669,7 @@ An ordinary At build also catches these mistakes. C compilers can warn about the
 | `samples[last]` for a three-element array with `last := 1 + 2` | `array index out of bounds (index 3, length 3)` |
 | `&reading` as a function’s result when `reading` is a local | `cannot return the address of a local` |
 
-The array check applies when the compiler can work out the index. Runtime indices still use C’s unchecked indexing rules.
+The array check applies when the compiler can work out the index. Debug builds check runtime indices and stop at the bad access. Release builds use C’s unchecked indexing rules.
 
 ### Make a C failure visible to every caller
 

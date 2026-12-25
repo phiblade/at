@@ -89,6 +89,14 @@ echo $?    # 25
 
 `atc` and `ap build` default to `-O0 -g` for debugging. Select `--debug` explicitly or use `--release` for `-O2 -g0`. An explicit profile takes precedence over optimization and debug flags in dependency `pkg-config` Cflags. The profile applies to the program you build. For example, use `atc --release -o hello` for a standalone executable or `ap build --release` for a package’s `bin/main`.
 
+Debug builds check every array and slice access whose index or bounds are only known at run time. A bad access prints its source line, index and count, then aborts so a debugger stops there.
+
+```text
+main.at:4: index out of bounds (index 3, count 3)
+```
+
+Release builds leave the checks out. Add `--bounds-checks` to `atc --release` to keep them. In an [index-heavy loop](benchmarks.md#bounds-checks), the checks cost about 50% in a debug build and 2% in a release build. With separate compilation, each object follows the options it was compiled with. Pointer indexing is never checked, because a pointer has no count. `ap build --release` always leaves the checks out.
+
 On macOS, a debug build that compiles and links in one step also writes `OUTPUT.dSYM`, such as `hello.dSYM`. Keep it beside the executable so a debugger can find `.at` source lines. The next successful build replaces it, and a release build removes it. When you link separately compiled objects, the debug information stays in the `.o` files.
 
 The compiler also accepts a package graph on the command line. Each `--package ID DIR` names a source directory. The first package owns the input file. Each `--dep OWNER NAME TARGET` lets the owner import from `"NAME"`. Pass native compiler and linker arguments individually with `--cc-arg` and `--link-arg`.
@@ -838,7 +846,7 @@ total
 
 This program exits with `42`. The loop visits elements in index order. Each iteration binds `value` to a read-only copy of the current element. A write to an upcoming element of `values` is visible when the loop reaches it. A computed array such as `[first(), second()]` is evaluated once before the loop starts.
 
-Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
+Array indices start at zero. The compiler rejects `values[3]` here. Indices known only at run time are [checked in debug builds](#compile-a-program) and unchecked in release builds. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
 Fixed-size arrays store their elements inline, including numbers, structures, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
 
@@ -955,7 +963,7 @@ while rest.count > 0:
 total  # 42
 ```
 
-The compiler rejects a slice that is known to leave its array, a negative constant index, and returning a slice of a local array. It does not check a slice’s bounds or indices at run time, so keep them within `0` and `count`.
+The compiler rejects a slice that is known to leave its array, a negative constant index, and returning a slice of a local array. Other bounds and indices are [checked in debug builds](#compile-a-program). In a release build, an access outside the slice is undefined behavior.
 
 `I64[]` without the `@` still declares an array whose length comes from its initializer. A generic function can write `T[]@` and infer `T` from an array or slice argument. Slices can be stored in structures, arrays, variants, and module bindings. A slice parameter cannot be rebound. Copy it to a local first.
 

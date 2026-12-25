@@ -291,6 +291,38 @@ static void begin_slice(FILE *out, const Type *type)
     fputc(')', out);
 }
 
+/* The number of items reachable through an array or slice access. */
+static void emit_count(FILE *out, const Expr *access)
+{
+    const Expr *source = access->operands.left;
+    if (access->through_slice) {
+        emit_expr(out, source->operands.left);
+        fputs(".at_field_count", out);
+    } else {
+        fprintf(out, "%" PRId64, source->type->length);
+    }
+}
+
+/* Checks on constant arrays already ran, except for values known only now. */
+static bool needs_bounds_check(const Expr *expr)
+{
+    if (expr->unevaluated || (expr->kind != INDEX && expr->kind != SLICE)) return false;
+    const Expr *source = expr->operands.left;
+    int64_t start, stop;
+    bool known = known_integer(expr->operands.right, &start);
+    if (expr->kind == INDEX) {
+        if (!expr->through_slice && !source->type->element) return false;
+        return expr->through_slice || !known || start < 0 || start >= source->type->length;
+    }
+    if (expr->through_slice) {
+        const Expr *end = expr->operands.stop;
+        bool whole = end->kind == FIELD && end->operands.left == source->operands.left;
+        return !(whole && known && !start);
+    }
+    if (!known || !known_integer(expr->operands.stop, &stop) || start > stop) return true;
+    return source->type->element && (start < 0 || stop > source->type->length);
+}
+
 static void emit_call(FILE *out, const Expr *expr, size_t result)
 {
     Function *target = expr->call.target ? expr->call.target : expr->call.callee->type->closure;
@@ -438,19 +470,31 @@ static void emit_expr(FILE *out, const Expr *expr)
         emit_expr(out, expr->operands.left);
         break;
     case SLICE: {
-        int64_t start;
+        const Expr *source = expr->operands.left, *start = expr->operands.right, *stop = expr->operands.stop;
+        int64_t known;
+        bool offset = !known_integer(start, &known) || known;
         begin_slice(out, expr->type);
-        emit_value(out, expr->operands.left);
-        if (!known_integer(expr->operands.right, &start) || start) {
-            fputs(" + ", out);
-            emit_expr(out, expr->operands.right);
-            fputs(", (int64_t)", out);
-            emit_expr(out, expr->operands.stop);
-            fputs(" - ", out);
-            emit_expr(out, expr->operands.right);
-        } else {
+        emit_value(out, source);
+        if (expr->bounds_check) {
+            fputs(" + at_slice(", out);
+            emit_expr(out, start);
             fputs(", ", out);
-            emit_expr(out, expr->operands.stop);
+            emit_expr(out, stop);
+            fputs(", ", out);
+            if (source->type->element || expr->through_slice) {
+                fputs("0, ", out);
+                emit_count(out, expr);
+            } else fputs("INT64_MIN, INT64_MAX", out);
+            fprintf(out, ", __FILE__, %zu)", expr->token.line);
+        } else if (offset) {
+            fputs(" + ", out);
+            emit_expr(out, start);
+        }
+        fputs(offset ? ", (int64_t)" : ", ", out);
+        emit_expr(out, stop);
+        if (offset) {
+            fputs(" - ", out);
+            emit_expr(out, start);
         }
         fputc('}', out);
         break;
@@ -522,10 +566,16 @@ static void emit_expr(FILE *out, const Expr *expr)
         }
         emit_expr(out, expr->operands.left);
         fputs(expr->operands.left->type->pointee ? "[" : ".items[", out);
+        if (expr->bounds_check) fputs("at_index(", out);
         if (expr->kind == ITER_ELEMENT)
             fputs("at_cursor", out);
         else
             emit_expr(out, expr->operands.right);
+        if (expr->bounds_check) {
+            fputs(", ", out);
+            emit_count(out, expr);
+            fprintf(out, ", __FILE__, %zu)", expr->token.line);
+        }
         fputc(']', out);
         break;
     case ARRAY_LITERAL:
@@ -922,8 +972,8 @@ static void emit_access_inputs(Writer *w, Expr *expr, bool before_write)
         bool capture = before_write || may_write(expr->operands.right);
         if (base->type->element)
             emit_access_inputs(w, base, capture);
-        else
-            emit_temporary(w, base, capture);
+        else /* Keep a slice's pointer and count together. */
+            emit_temporary(w, expr->through_slice ? base->operands.left : base, capture);
         emit_temporary(w, expr->operands.right, true);
     } else {
         emit_temporary(w, expr, false);
@@ -1336,10 +1386,13 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == SLICE) {
         Expr *source = expr->operands.left, *start = expr->operands.right, *stop = expr->operands.stop;
         bool capture = may_write(start) || may_write(stop);
-        if (source->kind == FIELD && stop->kind == FIELD && source->operands.left == stop->operands.left) {
-            /* An open end reads the pointer and count from one evaluation. */
-            emit_temporary(w, source->operands.left, may_write(start));
-            emit_temporary(w, start, false);
+        if (expr->through_slice) {
+            source = source->operands.left;
+            emit_temporary(w, source, capture);
+            /* An open end is the count of the same evaluation. */
+            bool open = stop->kind == FIELD && stop->operands.left == source;
+            emit_temporary(w, start, !open && may_write(stop));
+            if (!open) emit_temporary(w, stop, false);
             return;
         }
         if (source->type->element) emit_access_inputs(w, source, capture);
@@ -1967,14 +2020,18 @@ static void emit_native_callback(FILE *out, const NativeCallback *cb)
 }
 
 void emit_program(FILE *out, Program *program) {
-    bool signed_shift_helper = false;
+    bool signed_shift_helper = false, index_helper = false, slice_helper = false;
     for (SourceFile *file = program->files; file; file = file->next)
         for (Expr *e = file->checks; e; e = e->next_check) {
             e->temporary = 0;
             e->array_backing = 0;
+            e->bounds_check = program->bounds_checks && needs_bounds_check(e);
+            index_helper |= e->bounds_check && e->kind == INDEX;
+            slice_helper |= e->bounds_check && e->kind == SLICE;
             if (shift_operator(e->token) && *e->token.text == '<' && !unsigned_integer(e->type) && !e->c_constant)
                 signed_shift_helper = true;
         }
+    if (index_helper || slice_helper) fputs("#include <inttypes.h>\n", out);
     fputs("#include <stdint.h>\n#include <stddef.h>\n#include <float.h>\n#include <limits.h>\n", out);
     /* Shift unsigned bits. For a representable negative result the complement
        fits intmax_t, allowing reconstruction without an out-of-range cast. */
@@ -2002,7 +2059,8 @@ void emit_program(FILE *out, Program *program) {
     }
     if (program->conversions || program->uses_realloc)
         program->c_headers[C_STDLIB] = true;
-    if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
+    if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type ||
+        index_helper || slice_helper)
         program->c_headers[C_STDIO] = program->c_headers[C_STDLIB] = true;
     for (SourceFile *file = program->files; file; file = file->next) {
         Token h = file->native_header;
@@ -2021,6 +2079,22 @@ void emit_program(FILE *out, Program *program) {
         fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; uint32_t rune; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
         emit_tables(out, program);
+    /* Stop in place, so a debugger or core dump shows the faulting access. */
+    if (index_helper)
+        fputs("static inline int64_t at_index(int64_t i, int64_t count, const char *file, int line)\n{\n"
+              "    if (i < 0 || i >= count) {\n"
+              "        fflush(NULL);\n"
+              "        fprintf(stderr, \"%s:%d: index out of bounds (index %\" PRId64 \", count %\" PRId64 \")\\n\", file, line, i, count);\n"
+              "        abort();\n    }\n    return i;\n}\n", out);
+    if (slice_helper)
+        fputs("static inline int64_t at_slice(int64_t start, int64_t stop, int64_t least, int64_t count, const char *file, int line)\n{\n"
+              "    if (start < least || start > stop || stop > count) {\n"
+              "        fflush(NULL);\n"
+              "        if (start > stop)\n"
+              "            fprintf(stderr, \"%s:%d: slice end comes before its start (%\" PRId64 \" to %\" PRId64 \")\\n\", file, line, start, stop);\n"
+              "        else\n"
+              "            fprintf(stderr, \"%s:%d: slice bounds out of range (%\" PRId64 \" to %\" PRId64 \", count %\" PRId64 \")\\n\", file, line, start, stop, count);\n"
+              "        abort();\n    }\n    return start;\n}\n", out);
     if (program->runtime_step_check)
         fputs("\nstatic void at_zero_step(const char *file, int line)\n{\n"
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"

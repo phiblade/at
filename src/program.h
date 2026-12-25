@@ -226,6 +226,8 @@ typedef struct Expr {
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
+    bool through_slice; /* An index or slice of a slice, whose pointer and count are read together. */
+    bool bounds_check; /* The emitted access verifies its index or slice bounds. */
     bool loop_source; /* A reference loop checks its permissions against this value. */
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
@@ -577,6 +579,7 @@ typedef struct {
     uint32_t widen_to_i64; /* Native types whose full range must fit I64 on the target. */
     bool runtime_exit_check;
     bool runtime_step_check;
+    bool bounds_checks; /* Selected by the build profile. */
 } Program;
 
 bool write_interface(FILE *out, const SourceFile *file);

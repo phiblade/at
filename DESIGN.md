@@ -762,7 +762,7 @@ An omitted array length is inferred from the initializer; it does not mean a dyn
 
 Zero-length arrays are allowed when the element type is known. Their C11 representation and interaction with C-compatible layouts need special treatment.
 
-Arrays are zero-indexed. Known out-of-bounds accesses are compile errors. There are no runtime bounds checks; invalid accesses have C-style undefined behavior.
+Arrays are zero-indexed. Known out-of-bounds accesses are compile errors. Debug builds check accesses that depend on runtime values. Release builds omit the checks, and an invalid access has C-style undefined behavior.
 
 There is no built-in array-length operation. sizeof(array) reports byte size, not element count. A slice of the array reports its element count.
 
@@ -803,7 +803,13 @@ Dropping write access is implicit for the immediate items. Deeper layers must ma
 
 In C, both permissions of a slice type share one structure containing a writable element pointer and an `int64_t`. Slices pass and return by value. A C declaration cannot use a slice, since no C header defines a matching type. Pass `items` and `count` separately.
 
-Known-invalid slice bounds and negative indices are compile errors. Run-time checks of array and slice indices in debug builds are planned.
+Known-invalid slice bounds and negative indices are compile errors.
+
+### Bounds checks
+
+Debug builds check runtime array indices, slice indices and slice bounds. A failure flushes output, reports the source line with the index and count, and aborts. It is a programming error rather than a panic, so it adds nothing to a function’s `throws` contract and cannot be handled. Release builds omit the checks unless `--bounds-checks` retains them. Each separately compiled object follows its own options.
+
+Accesses proven valid at compile time and `for` loops need no check. Pointer indexing stays unchecked, including through a slice’s `items`. Slicing a pointer checks only that the end does not precede the start.
 
 ## Pointers and cursors
 
@@ -955,7 +961,7 @@ For [separate compilation](manual.md#compile-and-link-separately), `atc -c geome
 
 For a local package, `ap build` reads `ap.yml` and invokes `atc` to produce `bin/main`.
 
-Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Both profiles use the same indexing rules and omit lifetime tracking.
+Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Debug builds also include [bounds checks](#bounds-checks), which `--bounds-checks` keeps in a release build. Both profiles omit lifetime tracking.
 
 The proposed `assert(condition)` would run in debug builds. Release builds would omit the assertion and evaluation of its condition.
 
@@ -987,7 +993,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
 
-The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 

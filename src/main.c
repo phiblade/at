@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char usage[] = "Usage: atc [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
+static const char usage[] = "Usage: atc [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--bounds-checks] [--exception-slots N] [--link-object FILE]...\n"
                             "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--dep-dir OWNER NAME TARGET DIR]... [--module-file OWNER NAME FILE]... [--dep-file OWNER NAME TARGET FILE]... [--cc-arg ARG]... [--link-arg ARG]...\n"
-                            "       atc -c FILE.at [-o FILE.o] [--emit-c] [--debug | --release]\n"
+                            "       atc -c FILE.at [-o FILE.o] [--emit-c] [--debug | --release] [--bounds-checks]\n"
                             "       atc FILE.o [FILE.o ...] [-o OUTPUT] [--link-arg ARG]...\n"
                             "       atc --help\n";
 
@@ -18,6 +18,7 @@ int main(int argc, char **argv)
               "-c compiles one file to an object. Library files also produce a sibling .ati interface.\n"
               "Pass object files without a source to link them. Only main.at defines the entry point.\n"
               "--debug builds with -O0 -g (default). --release builds with -O2 -g0.\n"
+              "--bounds-checks keeps the array and slice checks of a debug build in a release build.\n"
               "-I DIR adds a standalone import root after the entry directory. Repeat in search order.\n"
               "--exclude-c-runtime disables the bundled import aliases (such as stdio).\n"
               "--exception-slots N sets the static exception pool capacity (default 1024).\n"

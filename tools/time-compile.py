@@ -42,18 +42,27 @@ done
 exit 1
 """)
         stub.chmod(0o700)
-        emit = [args.at, args.entry, *args.at_args, "--emit-c", "-o", root / "program"]
-        source = root / "program.c"
+        # Debug C includes bounds checks. Time that translation, and compile each object from its own C.
+        sources = {}
+        emit = {}
+        for stage, flag in {"C to debug object": "--debug", "C to release object": "--release"}.items():
+            name = root / flag.strip("-")
+            sources[stage] = name.with_suffix(".c")
+            emit[stage] = [args.at, args.entry, *args.at_args, flag, "--emit-c", "-o", name]
+        env = {**os.environ, "CC": str(stub)}
+        subprocess.run(emit["C to release object"], env=env, check=True)
         for run in range(12):  # One warm-up followed by eleven measured runs.
-            front = timed(emit, env={**os.environ, "CC": str(stub)})
+            front = timed(emit["C to debug object"], env=env)
             if run:
                 samples["At to C"].append(front)
             for stage, flags in profiles.items():
                 elapsed = timed([cc, "-std=c11", *cppflags, *flags,
-                                 "-c", source, "-o", root / "program.o"])
+                                 "-c", sources[stage], "-o", root / "program.o"])
                 if run:
                     samples[stage].append(elapsed)
-        print(f"Generated C: {len(source.read_bytes().splitlines())} lines")
+        for stage, source in sources.items():
+            profile = stage.split()[2]
+            print(f"Generated {profile} C: {len(source.read_bytes().splitlines())} lines")
     for stage, times in samples.items():
         print(f"{stage}: {statistics.median(times):.2f} ms median "
               f"({min(times):.2f}–{max(times):.2f} ms)")
