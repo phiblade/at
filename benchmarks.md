@@ -2,10 +2,12 @@
 
 How long does At take to produce one C11 translation unit, and how long does a C compiler take to turn that exact file into a relocatable object? Each timing column measures a separate compiler invocation. All times are wall-clock milliseconds, reported as the median of 11 warm runs with the observed minimum and maximum in parentheses.
 
-Use point-demo as the stable compiler performance workload. Warlock is actively changing, so use it as a full-project compile regression check when its source and compiler revisions are compatible, not as a performance data point. The older Warlock timing rows below are historical measurements of specific snapshots and are not a comparable ongoing series.
+Use point-demo for every compiler change. Also use the [pinned Warlock workload](#pinned-warlock-workload) for changes to parsing, resolution, specialization or C emission. Compare rows only when the workload revision, host, native compiler and flags match. Warlock's `main` branch keeps changing, so use it only to check that a full project compiles. Warlock rows from before December 25 measure earlier snapshots.
 
 | Date | At revision | Workload and revision | Generated C lines | At → C | C → debug object | C → release object |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 2026-12-25 | `dacb106` | warlock-at · `0078230`, new pinned baseline⁶ | 46,610 | 78.24 (73.80–82.70) | 456.79 (436.81–504.13) | 1,751.20 (1,642.14–1,849.88) |
+| 2026-12-25 | `dacb106` | point-demo · `dacb106`⁶ | 2,449 | 10.46 (10.00–12.20) | 54.14 (50.53–58.56) | 76.53 (73.73–83.58) |
 | 2026-12-25 | `fd07751` | point-demo · `fd07751`, before publishing macOS debug symbols⁵ | 2,449 | 11.61 (10.12–12.57) | 56.18 (51.63–58.32) | 83.71 (75.69–85.66) |
 | 2026-12-25 | `fd07751` + #67 fix | point-demo · `fd07751`, with macOS debug symbols published⁵ | 2,449 | 12.03 (9.87–26.53) | 56.29 (50.80–58.04) | 81.92 (76.18–83.03) |
 | 2026-12-24 | `a4f4241` | point-demo · `a4f4241`, before deferring callback registration | 2,449 | 6.16 (4.60–9.08) | 88.28 (76.91–135.98) | 181.50 (139.97–231.79) |
@@ -134,6 +136,8 @@ The reflection comparison keeps both inputs fixed. The Warlock translation units
 
 ⁵ Measured on arm64 macOS with Apple Clang 21, so these rows are not comparable with the Linux rows below them. Both compilers emitted identical C after normalizing library checkout paths in line directives. The change affects the driver after native compilation.
 
+⁶ Measured on arm64 macOS with Apple Clang 21, Flecs 4.2.0, SDL 3.4.20, SDL_ttf 3.2.2 and Box2D 3.1.1 headers. These are single baselines, not a comparison between compilers.
+
 For argument-count overloads (`ac11076`), the fixed Warlock workload emitted identical C after normalizing the compiler checkout in line directives. The median new-minus-old difference was +0.22 ms across 40 paired front-end runs in alternating order after two warm-up pairs.
 
 For same-count overloads (`4b3691f`), the baseline and new compiler built the same pinned sources. These workloads measure the cost to existing code. On Warlock, the independent front-end medians differed by 5.14 ms. Alternating the compilers for 40 pairs gave a median paired difference of +0.23 ms. Both emitted byte-identical C for Warlock.
@@ -179,7 +183,20 @@ compiler_repo=$(pwd)
 python3 tools/time-compile.py ./build-bench/atc examples/point-demo/src/main.at
 ```
 
-For Warlock, build the checkout with its matching compiler and dependencies as a regression check. Because its source is in flight, do not append Warlock timing or generated-C-size rows or compare them across revisions.
+### Pinned Warlock workload
+
+[tools/time-warlock.py](tools/time-warlock.py) records the Warlock revision and refuses any other checkout. That revision's `ap.lock` pins the bindings (Flecs `e6fdae9`, SDL3 `2de880d`, Box2D `46be495`). Install `ap` and the native SDKs [listed by Warlock](https://github.com/phiblade/warlock#run), and set `PKG_CONFIG_PATH` so that Box2D 3.1.1 is selected.
+
+```sh
+git clone https://github.com/phiblade/warlock.git build-warlock
+git -C build-warlock checkout 007823077d0a19c712db55bfe18d5e89052c7f4e
+(cd build-warlock && ap install)
+python3 tools/time-warlock.py ./build-bench/atc build-warlock
+```
+
+Run it with the compiler from before the change and again with the new one, against the same checkout.
+
+If a language change stops the pinned revision from compiling, migrate Warlock and its bindings, then update the revision in the script and here. Measure the old compiler on the old revision and the new compiler on the migrated one. Record both rows and say that the workload changed. Add a fresh baseline for later comparisons.
 
 The runner can also time an older compiler when you pass its executable as the first argument. Append point-demo rows when remeasuring. To compare compiler revisions, keep the workload checkout, host, native compiler, and flags fixed. Record changes to those conditions alongside the new rows.
 
@@ -189,7 +206,7 @@ The value-alias comparison used the same host, C flags, and alias-spelling input
 
 ## Compiler changes
 
-The standard compiler check pairs the test suite with a point-demo release benchmark. Warlock can serve as a larger compile regression check when its source is compatible with the compiler under test. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
+The standard compiler check pairs the test suite with a point-demo release benchmark. Changes to parsing, resolution, specialization or C emission also need the pinned Warlock workload. Meson can run the bundled workload directly. Its benchmark log includes the three medians and generated line count.
 
 ```sh
 meson test -C build-bench --benchmark --verbose
