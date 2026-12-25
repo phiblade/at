@@ -327,3 +327,14 @@ Release compiler builds on arm64 macOS with Apple Clang 21, using the bundled po
 | Slices | Point Demo | 2,449 | 10.30 | 53.47 | 76.31 |
 | `128a034` | Warlock | 46,610 | 76.40 | 437.31 | 1662.82 |
 | Slices | Warlock | 46,610 | 76.64 | 453.99 | 1651.46 |
+
+## Constant bounds in module initializers
+
+Same machine, workloads and method as [Slices](#slices). Generated line counts are unchanged.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `c3608ae` | Point Demo | 2,449 | 10.23 | 50.90 | 74.32 |
+| Constant bounds | Point Demo | 2,449 | 11.48 | 55.31 | 80.19 |
+| `c3608ae` | Warlock | 46,610 | 75.19 | 447.30 | 1651.93 |
+| Constant bounds | Warlock | 46,610 | 72.84 | 436.73 | 1623.12 |
