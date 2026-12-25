@@ -360,3 +360,14 @@ Same machine, workloads and method as [Slices](#slices), compared with the compi
 | Tests | Point Demo | 2,449 | 13.04 | 56.97 | 82.60 |
 | `d19f862` | Warlock | 46,610 | 80.28 | 479.43 | 1758.00 |
 | Tests | Warlock | 46,610 | 83.40 | 492.17 | 1817.06 |
+
+## Variadic arguments
+
+Same machine, workloads and method as [Slices](#slices), compared with the compiler before loop control and tests. Neither workload uses the new syntax. The generated C is 12 lines longer because `stdio` now declares six variadic functions, each checked against the header. Alternating the two compilers over 30 runs gave At-to-C medians of 81.56 ms before and 81.98 ms after on Warlock.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `d19f862` | Point Demo | 2,449 | 11.02 | 53.48 | 78.17 |
+| Variadic | Point Demo | 2,461 | 10.90 | 52.93 | 77.32 |
+| `d19f862` | Warlock | 46,610 | 76.93 | 466.73 | 1735.97 |
+| Variadic | Warlock | 46,622 | 78.63 | 462.85 | 1731.95 |

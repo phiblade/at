@@ -31,6 +31,12 @@ ungetc := (value: CInt, stream: ~FILE@): CInt
 fgets := (buffer: ~CChar@, size: CInt, stream: ~FILE@): ~CChar@
 fputs := (s: CChar@, stream: ~FILE@): CInt
 puts := (s: CChar@): CInt
+printf := (format: CChar@, ...): CInt
+fprintf := (stream: ~FILE@, format: CChar@, ...): CInt
+snprintf := (buffer: ~CChar@, size: CSize, format: CChar@, ...): CInt
+scanf := (format: CChar@, ...): CInt
+fscanf := (stream: ~FILE@, format: CChar@, ...): CInt
+sscanf := (s: CChar@, format: CChar@, ...): CInt
 fread := (data: ~Void@, size: CSize, count: CSize, stream: ~FILE@): CSize
 fwrite := (data: Void@, size: CSize, count: CSize, stream: ~FILE@): CSize
 

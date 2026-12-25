@@ -158,6 +158,7 @@ typedef struct Member {
     };
     ArrayDimension *dimensions;
     bool writable, compile_time, structure_parameter;
+    bool variadic; /* Written 'T...': a slice of the remaining arguments. */
     struct Member *next;
 } Member;
 
@@ -503,6 +504,8 @@ struct Function {
     bool deferred; /* No emitted caller in this translation unit. */
     bool unevaluated_lambda;
     bool has_placeholders;
+    bool variadic; /* The last parameter is variadic. */
+    bool c_variadic; /* An external declaration ending in '...'. */
     bool interface_decl, used_in_initializer;
     const char *result_site, *arrow, *body_end; /* Preserve source signatures in .ati files. */
 };

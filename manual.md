@@ -1021,6 +1021,48 @@ The compiler rejects a slice that is known to leave its array, a negative consta
 
 `I64[]` without the `@` still declares an array whose length comes from its initializer. A generic function can write `T[]@` and infer `T` from an array or slice argument. Slices can be stored in structures, arrays, variants, and module bindings. A slice parameter cannot be rebound. Copy it to a local first.
 
+## Accept any number of arguments
+
+Write `...` after the type of the last parameter to collect the remaining arguments.
+
+```text
+sum := (values: I64...): I64 =>
+	total: ~I64 := 0
+	for value in values:
+		total += value
+	return total
+
+sum(10, 20, 12)  # 42
+```
+
+Inside the function, `values` is an ordinary read-only `I64[]@` [slice](#pass-an-array-with-its-count), so `values.count` gives the number of arguments. `sum()` passes an empty slice. Each argument is checked and converted to the declared type, and is evaluated once from left to right. The items live in temporary storage in the caller, so do not keep the slice after the call returns.
+
+Put `..` before an array or slice to pass its items instead of listing them. It must supply all of the variadic arguments.
+
+```text
+total := (label: U8@, values: I64...): I64 => sum(..values)
+numbers := [10, 20, 12]
+total("points", ..numbers)  # 42
+```
+
+To accept several types, name a variant with an alias. The function can then match on each item.
+
+```text
+alias Arg = U8@ | I64
+
+width := (args: Arg...): I64 =>
+	n: ~I64 := 0
+	for arg in args:
+		n += match arg:
+			U8@: 10
+			I64: (value) => value
+	return n
+
+width("score", 32)  # 42
+```
+
+A generic function infers `T` from the arguments of a `T...` parameter, which must then all have the same type. A variadic parameter needs a named function and cannot be writable. A function value for `sum` takes one `I64[]@` argument.
+
 ## Write through a pointer
 
 ```text
@@ -1322,6 +1364,21 @@ numbers[1]  # 42
 ```
 
 A cast from `~Void@` can recover a writable or read-only pointer. A cast from `Void@` grants read access only. The caller supplies the original object type and keeps its storage alive.
+
+### Call a variadic C function
+
+End the declaration of an external C function with `...` to pass it further arguments. The bundled `stdio` binding declares `printf`, `fprintf`, `snprintf`, `scanf`, `fscanf` and `sscanf` this way.
+
+```text
+import * as stdio from "stdio"
+
+points := 1200
+stdio.printf("%s: %lld, %.1f%%\n", "score", CLongLong(points), 99.5)
+```
+
+This prints `score: 1200, 99.5%`. Arguments in place of the `...` can be numbers, `Bool`, `Rune`, pointers, C strings and arrays, which pass the address of their first item. C receives no type information, so the function relies on its format to read them. An integer literal is an `I64`, so write `CInt(3)` for `%d` and `CLongLong(3)` for `%lld`. The native compiler checks a literal format and warns about a mismatch. Pass a null pointer as `Void@(0)`. A variadic C function must be called directly. It cannot be stored in a function value.
+
+At functions use a [typed variadic parameter](#accept-any-number-of-arguments) instead.
 
 ## Open a file with libc
 

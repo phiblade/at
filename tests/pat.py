@@ -457,6 +457,8 @@ shape := {
 '''
     assert layout(preserved) == preserved
     assert layout('if ready:\n    perform()\n') == 'if ready:\n    perform()\n'
+    assert layout('sum := ( xs:I64 ... ):I64=>add(1,.. xs )\nprintf := (format: CChar@ ,...):CInt\n') == (
+        'sum := (xs: I64...): I64 => add(1, ..xs)\nprintf := (format: CChar@, ...): CInt\n')
     for bad in (b'call(1, 2]\n', b'unclosed(\n', b'x := "unterminated\n', b'code\0after'):
         main.write_bytes(bad)
         run(pat, "main.at", success=False)

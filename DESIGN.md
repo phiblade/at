@@ -367,6 +367,16 @@ g: Bar := {0, 1}
 foo(..g)  # Same arguments as foo(g.a, g.b).
 ```
 
+### Variadic arguments
+
+`name: T...` as the last parameter of a named function accepts zero or more arguments of type `T`. The parameter is a read-only `T[]@` slice. The caller builds the array in temporary storage, so each argument has the usual conversions and type errors, evaluation stays left to right, and there is no separate calling convention. A variant element type accepts several types and keeps a tag with each item.
+
+`f(..items)` passes an array or slice as the whole variadic list, after any earlier arguments. In a call to a function without a variadic parameter, `..` still expands a structure and must supply the entire list.
+
+A function value drops the notation and takes the slice. Supporting `T...` in callback types would make two spellings of one signature.
+
+An external C function can end its parameters with an unnamed `...`. At passes numbers, `Bool`, `Rune` and pointers there with their own type and leaves C’s default promotions to the native compiler. At cannot define such a function, because C variadic arguments carry neither a count nor types.
+
 ## Functions and callable values
 
 Bind a lambda directly to a file-scope name with `:=` to declare a function. A result annotation follows the parameter list. The body starts at `=>` and can be inline or indented. Other files can import the function, and calls can precede its definition.
