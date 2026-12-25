@@ -182,7 +182,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, SLICE, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               FILL, RETURN, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
+               FILL, RETURN, JUMP, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Capture {
     struct Expr *source;
@@ -204,6 +204,7 @@ typedef struct Expr {
     unsigned static_nodes; /* Descendants when a reduced module value is expanded inline. */
     bool contains_assignment;
     bool contains_call, contains_return;
+    bool contains_jump; /* A break or continue can leave this expression. */
     bool missing_return; /* This callable tail is only valid for Void. */
     bool grouped;
     bool handles_failure; /* This handler label matches an escaping exception. */
@@ -392,7 +393,7 @@ typedef struct ReturnBlock {
 } ReturnBlock;
 
 static inline bool transfers_control(const Expr *expr) {
-    return expr->kind == RAISE || expr->kind == RETURN;
+    return expr->kind == RAISE || expr->kind == RETURN || expr->kind == JUMP;
 }
 
 typedef struct {
@@ -425,6 +426,8 @@ typedef struct Loop {
     ForLoop *iteration;
     FieldLoop *fields;
     Body body;
+    Token first_continue; /* Absent when no path skips the rest of the body. */
+    bool breaks;
 } Loop;
 
 typedef struct Conditional {

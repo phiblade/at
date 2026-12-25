@@ -697,6 +697,19 @@ Only the selected branch runs. Each branch has its own locals, and its final exp
 
 `unless` runs its first branch when the whole condition is false. Both `unless hidden or paused: draw()` and `draw() unless hidden or paused` mean `if not (hidden or paused): draw()`. The `else` branch runs when the condition is true. For example, `port unless port < 1 else 8080` returns the configured port or its fallback.
 
+Use `elif` to test another condition when the earlier ones did not hold. Align it with the `if` or `unless`. Only the first matching branch runs, and `elif` can introduce a local just as `if` can.
+
+```text
+grade := (score: I64): I64 =>
+    if score >= 90: return 4
+    elif score >= 80: return 3
+    elif score >= 70:
+        return 2
+    else: return 0
+
+grade(75) + 40
+```
+
 A guard can return early and let execution continue when the condition is false. A conditional inside `return` must supply a value either way.
 
 ```text
@@ -787,6 +800,23 @@ digits := (n: ~I64): I64 =>
 ```
 
 `digits(0)` returns `1` and `digits(420)` returns `3`. The binding `more` goes out of scope after each test.
+
+## Leave a loop or skip an iteration
+
+`break` leaves the innermost loop. `continue` skips the rest of the body and goes on to the next iteration. Both work in every kind of loop.
+
+```text
+evens: ~I64 := 0
+for n from 1 to 100:
+    if n % 2: continue
+    if n > 12: break
+    evens += n
+evens
+```
+
+This sums the even numbers from 2 through 12 and exits with `42`. After `continue`, a numeric loop still advances by its step, and `do` still tests its trailing condition. The compiler rejects a `continue` that would skip a binding which that condition reads.
+
+A `*:` cleanup runs when a jump leaves its `match` or handled call. A lambda cannot jump out of a loop around it. To leave two loops at once, put them in a function and use `return`.
 
 ## Iterate over an integer range
 
