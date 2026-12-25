@@ -127,6 +127,38 @@ The interface records inferred results, contracts and declarations. It can conta
 
 Build dependencies first after an edit. If an ordinary body changes and its interface stays identical, relink the new object with existing callers. Recompile dependents when an interface changes, including transitive changes to layouts, constants or specializations. The linker cannot check At type compatibility. Use the same compiler version and target ABI for all objects. For standalone source builds, moving the source changes its symbol identity. Configured packages use the package ID and path within the package, so keep IDs consistent across commands.
 
+## Write tests
+
+A `test` block names a check and holds the code that runs it. Put it at the top level of any file, next to the code it covers.
+
+```text
+add := (a: I64, b: I64) => a + b
+
+test "adds two numbers":
+    assert add(2, 3) == 5
+```
+
+Run `ap test` in a package to find and run every test, or build the tests in one file yourself.
+
+```sh
+atc --test math.at
+./math-test
+```
+
+`assert` stops the test when its condition is false. It reports the line and the condition, and a comparison also shows both values.
+
+```text
+math.at:4: assertion failed: add(2, 3) == 6
+  left: 5
+  right: 6
+```
+
+A test passes when it reaches its end. It can call `read()?` or `read()!` without declaring a contract, and an uncaught failure fails the test. Share setup through ordinary functions, and use a `*:` handler for cleanup. A test cannot read the locals of `main.at`, only declarations.
+
+Ordinary builds check the types in an `assert` and then leave it out in every profile, so its condition is never evaluated and cannot assign. They skip the contents of `test` blocks apart from their syntax. A test build also checks assertions in the functions that a test calls.
+
+The program built by `--test` runs the tests in order and stops at the first failure. Pass `--list` to print their names, or a number to run one of them. `--test` accepts the same package, profile and native options as an ordinary build. Tests in imported files belong to those files and do not run.
+
 ## Build a local package
 
 Install [the At package manager](https://github.com/phiblade/ap) and put `atc` and `ap` on your path, then run `ap build` in the directory containing `ap.yml`. It compiles the source root's `main.at`, creates `bin/` if needed, and writes `bin/main`. Start in the repository root to run the point demo.
