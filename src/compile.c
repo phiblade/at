@@ -5807,8 +5807,10 @@ static Type *evaluate_slice(Parser *p, Expr *expr, Type *type)
                 fail(p, expr->token, "a pointer has no count, so its slice needs an end");
             expr->operands.stop = slice_field(p, source, type->record->fields->next);
         }
-        if (type->slice) source = expr->operands.left = slice_items(p, source);
-        else least = INT64_MIN;
+        if (type->slice) {
+            source = expr->operands.left = slice_items(p, source);
+            expr->through_slice = true;
+        } else least = INT64_MIN;
         access = source->type->pointer_access;
         type = source->type->pointee;
     } else {
@@ -7163,6 +7165,9 @@ static Expr *static_lvalue(Parser *p, Expr *e, StaticFrame *frame, unsigned dept
     if (e->kind == INDEX) {
         if (!e->operands.left->type->element) runtime_initializer(p);
         ref->operands.right = static_expr(p, e->operands.right, frame, depth + 1);
+        int64_t i;
+        if (known_integer(ref->operands.right, &i) && (i < 0 || i >= e->operands.left->type->length))
+            fail(p, p->static_site, "array index out of bounds");
     }
     return ref;
 }
@@ -7385,6 +7390,15 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
         if (!known_integer(static_expr(p, e->operands.right, frame, depth), &start) ||
             !known_integer(static_expr(p, e->operands.stop, frame, depth), &stop) || start > stop)
             runtime_initializer(p);
+        const Expr *source = e->operands.left;
+        int64_t count = source->type->element ? source->type->length : INT64_MAX;
+        if (e->through_slice) {
+            const Expr *slice = static_expr(p, source->operands.left, frame, depth);
+            if (slice->kind != CONSTRUCT) runtime_initializer(p);
+            count = slice->construct.items ? slice->construct.items->next_argument->value : 0;
+        }
+        if ((count != INT64_MAX && start < 0) || stop > count)
+            fail(p, p->static_site, "slice bounds are outside the array");
         return static_slice(p, e->type, items, start, stop - start);
     }
     case CONDITIONAL: {

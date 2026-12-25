@@ -192,6 +192,15 @@ with TemporaryDirectory() as temp:
     (root / "data.at").write_text("a := [1, 2, 3]\nb := a[0 to 1]\nc := b[1]\n")
     check("import data\ndata.c", "slice index out of bounds")
 
+    # Constant evaluation finds bad bounds that depend on a function's argument.
+    for source, error in [
+        ("a := [1, 2]\nat := (n: I64): I64@ => &a[n]\nb := at(2)\n", "array index out of bounds"),
+        ("a := [1, 2]\ncut := (n: I64): I64[]@ => a[0 to n]\nb := cut(3)\n", "slice bounds are outside the array"),
+        ("a := [1, 2]\nb: I64[]@ := a\nc := b[1 to 3]\n", "slice bounds are outside the array"),
+    ]:
+        (root / "data.at").write_text(source)
+        check("import data\ndata.a[0]", error)
+
     # Generic functions infer the item type from arrays and slices.
     check("""
         index := <T>(xs: T[]@, wanted: T): I64 =>

@@ -803,7 +803,7 @@ Dropping write access is implicit for the immediate items. Deeper layers must ma
 
 In C, both permissions of a slice type share one structure containing a writable element pointer and an `int64_t`. Slices pass and return by value. A C declaration cannot use a slice, since no C header defines a matching type. Pass `items` and `count` separately.
 
-Known-invalid slice bounds and negative indices are compile errors. Run-time checks of array and slice indices in debug builds are planned.
+Known-invalid slice bounds and negative indices are compile errors, including those found while evaluating a module initializer. There are no runtime checks in any build profile.
 
 ## Pointers and cursors
 
@@ -987,7 +987,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Initialization effects of callbacks invoked from foreign code remain open.
 - General static range proofs for entry-file exit conversion remain open.
 
-The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on ordinary arrays, built-in dynamic containers, and implicit dot-call rewriting.
+The current design omits named function arguments, `break`, `continue`, `defer`, increment and decrement operators, runtime bounds checks on arrays and slices, built-in dynamic containers, and implicit dot-call rewriting.
 
 ## Implementation targets
 

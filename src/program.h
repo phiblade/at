@@ -226,6 +226,7 @@ typedef struct Expr {
     bool type_known;
     bool c_constant; /* Can be emitted as a C constant expression. */
     bool truth_test, i64_operands;
+    bool through_slice; /* This slice expression reads its pointer and count from another slice. */
     bool loop_source; /* A reference loop checks its permissions against this value. */
     bool writable;
     Token label; /* Field label when this expression initializes a named member. */
