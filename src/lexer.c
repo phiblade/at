@@ -168,6 +168,8 @@ Token next_token(Lexer *lexer)
             token.kind = TOK_THROWS;
         else if (token_is(token, "panic"))
             token.kind = TOK_PANIC;
+        else if (token_is(token, "assert"))
+            token.kind = TOK_ASSERT;
         else if (token_is(token, "struct"))
             token.kind = TOK_STRUCT;
         else if (token_is(token, "import"))

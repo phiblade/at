@@ -7,6 +7,7 @@
 static const char usage[] = "Usage: atc [main.at] [--debug | --release] [-o OUTPUT] [-I DIR]... [--exclude-c-runtime] [--emit-c] [--exception-slots N] [--link-object FILE]...\n"
                             "          [--package ID DIR [--as NAME]]... [--dep OWNER NAME TARGET]... [--module-dir OWNER NAME DIR]... [--dep-dir OWNER NAME TARGET DIR]... [--module-file OWNER NAME FILE]... [--dep-file OWNER NAME TARGET FILE]... [--cc-arg ARG]... [--link-arg ARG]...\n"
                             "       atc -c FILE.at [-o FILE.o] [--emit-c] [--debug | --release]\n"
+                            "       atc --test FILE.at [-o OUTPUT] [other build options]\n"
                             "       atc FILE.o [FILE.o ...] [-o OUTPUT] [--link-arg ARG]...\n"
                             "       atc --help\n";
 
@@ -16,6 +17,8 @@ int main(int argc, char **argv)
         fputs(usage, stdout);
         fputs("\nDefaults: read ./main.at and write ./main.\n"
               "-c compiles one file to an object. Library files also produce a sibling .ati interface.\n"
+              "--test builds a program that runs the tests in one file. The default output is FILE-test.\n"
+              "  Run it with --list to print the test names, or with a number to run one test.\n"
               "Pass object files without a source to link them. Only main.at defines the entry point.\n"
               "--debug builds with -O0 -g (default). --release builds with -O2 -g0.\n"
               "-I DIR adds a standalone import root after the entry directory. Repeat in search order.\n"
@@ -62,6 +65,8 @@ int main(int argc, char **argv)
         if (parsed == OPTION_PARSED) continue;
         if (!strcmp(arg, "-c")) {
             options.compile_only = true;
+        } else if (!strcmp(arg, "--test")) {
+            options.test = true;
         } else if (strcmp(arg, "-o") == 0 && !output && i + 1 < argc && *argv[i + 1]) {
             output = argv[++i];
         } else if (strcmp(arg, "-I") == 0 && i + 1 < argc && *argv[i + 1]) {
@@ -118,19 +123,23 @@ int main(int argc, char **argv)
         fputs("at: -c needs one At source and no link inputs\n", stderr);
         goto done;
     }
+    if (options.test && (options.compile_only || !input)) {
+        fputs("at: --test needs one At source and cannot be combined with -c\n", stderr);
+        goto done;
+    }
     if (!input) input = "main.at";
     const char *slash = strrchr(input, '/');
-    if (options.compile_only) {
+    if (options.compile_only || options.test) {
         size_t n = strlen(input);
         if (n <= 3 || strcmp(input + n - 3, ".at")) {
-            fputs("at: -c expects an .at file\n", stderr);
+            fprintf(stderr, "at: %s expects an .at file\n", options.test ? "--test" : "-c");
             goto done;
         }
         if (!output) {
-            derived = malloc(n + 1);
+            derived = malloc(n + sizeof "-test");
             if (!derived) { perror("at"); goto done; }
             memcpy(derived, input, n - 3);
-            strcpy(derived + n - 3, ".o");
+            strcpy(derived + n - 3, options.test ? "-test" : ".o");
             output = derived;
         }
     } else if (strcmp(slash ? slash + 1 : input, "main.at") != 0) {

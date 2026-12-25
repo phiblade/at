@@ -349,3 +349,14 @@ Same machine, workloads and method as [Slices](#slices). The Warlock C is identi
 | Loop control | Point Demo | 2,449 | 13.71 | 60.73 | 87.83 |
 | `d19f862` | Warlock | 46,610 | 77.07 | 454.51 | 1707.04 |
 | Loop control | Warlock | 46,610 | 85.85 | 502.00 | 1869.47 |
+
+## Test blocks and assertions
+
+Same machine, workloads and method as [Slices](#slices), compared with the compiler before loop control. Neither workload uses the new syntax, and the Warlock C is identical apart from the library paths in `#line`. Alternating the two compilers over 30 runs gave At-to-C medians of 75.68 ms before and 75.89 ms after on Warlock.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `d19f862` | Point Demo | 2,449 | 11.61 | 55.66 | 82.90 |
+| Tests | Point Demo | 2,449 | 13.04 | 56.97 | 82.60 |
+| `d19f862` | Warlock | 46,610 | 80.28 | 479.43 | 1758.00 |
+| Tests | Warlock | 46,610 | 83.40 | 492.17 | 1817.06 |

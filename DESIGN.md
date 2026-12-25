@@ -961,7 +961,13 @@ For a local package, `ap build` reads `ap.yml` and invokes `atc` to produce `bin
 
 Both drivers accept `--debug` (`-O0 -g`, the default) and `--release` (`-O2 -g0`). Both profiles use the same indexing rules and omit lifetime tracking.
 
-The proposed `assert(condition)` would run in debug builds. Release builds would omit the assertion and evaluation of its condition.
+### Tests
+
+`test "name":` declares a test at file scope in any file. `atc --test FILE.at` builds a program that runs the tests declared in that file. Names are unique within a file. The body has its own scope, sees the file’s declarations, and handles an uncaught failure as the entry file does. `ap test` runs each test in its own process, so tests cannot affect each other’s module storage and one crash does not hide later results.
+
+`assert condition` is a statement. A test build evaluates it wherever it appears, including in imported functions, and exits with the source line, condition and compared values if it is false. Ordinary debug and release builds type-check the condition but never evaluate it. A condition containing an assignment is an error because the program would behave differently without it. A test build also checks assertions while evaluating module initializers.
+
+`assert` is a reserved word. `test` is special only before a quoted name at file scope. Fixtures, mocks and expected-failure syntax are left to ordinary functions, handlers and libraries.
 
 Unused locals and imports produce warnings, not build failures by default. Ordinary unused function results are allowed. Explicit _ := expression discard syntax is tentative.
 
@@ -970,7 +976,6 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - C macros, native bit-fields, and projections of native array fields.
 - Reflection is compile-time. `typeof` yields a static type, `nameof` emits a string literal, `paramsof` yields a callable’s positional input structure type, and `fieldsof` expands a loop over the direct fields of a concrete structure with an optional zero-based index.
 - `Type` and `Structure` parameters on named functions specialize direct calls. Dependent parameter and return annotations and explicit generic structures are deferred.
-- Test declarations and runner behavior. Ordinary builds exclude kebab-case test files matching `*test.at`.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
 - **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.

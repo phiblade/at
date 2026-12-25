@@ -182,7 +182,7 @@ struct Structure {
 typedef enum { LITERAL, WIDE_INTEGER, REAL_LITERAL, NAME_REF, FUNCTION_REF, CALL, NUMERIC_CAST, POINTER_CAST, ARITHMETIC, BITWISE, COMPARE, LOGICAL_NOT, ASSIGN, CONSTRUCT, FIELD, CONDITIONAL,
                ARRAY_LITERAL, INDEX, SLICE, ITER_ELEMENT, DEREFERENCE, ADDRESS_OF, MATCH,
                TABLE_REF, ASSOCIATED, TEXT_LITERAL, TYPE_PATTERN, TYPE_TEST, ITER_VALUE,
-               FILL, RETURN, JUMP, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
+               FILL, RETURN, JUMP, ASSERT, RESULT_BLOCK, RAISE, REALLOCATE, SIZE_OF, ALIGN_OF, TYPE_OF, PARAMS_OF, NAME_OF, FIELDS_OF, HEADER_VALUE, STATIC_DECAY, STATIC_VARIANT } ExprKind;
 
 typedef struct Capture {
     struct Expr *source;
@@ -230,7 +230,7 @@ typedef struct Expr {
     bool through_slice; /* This slice expression reads its pointer and count from another slice. */
     bool loop_source; /* A reference loop checks its permissions against this value. */
     bool writable;
-    Token label; /* Field label when this expression initializes a named member. */
+    Token label; /* Field label of a named member, or the source text of an assertion. */
     Member *generic_arguments; /* Explicit type arguments on a function call or reference. */
     struct Expr *next_argument;
     union {
@@ -466,8 +466,18 @@ static inline bool retains_condition(const Expr *expr) {
 /* A declaration's expression is its initializer. Only an expression statement has a value. */
 static inline Expr *body_result(const Body *body) {
     Statement *last = body->last;
-    return last && !last->name.text && last->expr ? last->expr : NULL;
+    return last && !last->name.text && last->expr && last->expr->kind != ASSERT ? last->expr : NULL;
 }
+
+/* A named block that only a test build of its own file compiles. */
+typedef struct Test {
+    Token name; /* Quoted text. */
+    Token first; /* The body's tokens run from here to the end pointer. */
+    Lexer lexer;
+    const char *end;
+    Body body;
+    struct Test *next;
+} Test;
 
 struct Function {
     Token name; /* The opening parenthesis for an anonymous function. */
@@ -542,6 +552,7 @@ struct SourceFile {
     Structure *structures;
     TypeAlias *aliases;
     Expr *checks;
+    Test *tests;
     Import *imports;
     Import *last_import;
     Body bindings;
@@ -560,6 +571,8 @@ typedef struct {
     SourceFile *files; /* The entry file is first. */
     SourceFile *last_file;
     bool separate, library;
+    bool testing; /* Run the first file's tests and check assertions. */
+    bool entry_module; /* The first file holds declarations, as an imported file does. */
     Body entry;
     SourceFile *initializers;
     Body static_backings; /* Storage for array literals borrowed by module pointers. */

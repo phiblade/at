@@ -168,6 +168,7 @@ typedef union {
     Placeholder placeholder;
     Initialization initialization;
     InitState init_state;
+    Test test;
 } Node;
 typedef struct Block {
     struct Block *next;
@@ -1393,6 +1394,19 @@ static void parse_statement(Parser *p, Body *body, unsigned depth) {
         s->expr->contains_jump = true;
         if (leaves) p->loop->breaks = true;
         else if (!p->loop->first_continue.text) p->loop->first_continue = keyword;
+        return;
+    }
+    if (accept(p, TOK_ASSERT)) {
+        s->expr = node(p, ASSERT, keyword);
+        Token first = p->token, last = first;
+        Lexer scan = p->lexer;
+        Expr *condition = s->expr->operands.right = parse_context_expression(p, depth + 1, false);
+        if (condition->contains_assignment)
+            fail(p, condition->token, "an assertion cannot assign, because only test builds evaluate it");
+        for (Token t = first; t.text < p->token.text; t = next_token(&scan))
+            if (t.kind != TOK_NEWLINE) last = t;
+        s->expr->label = (Token){.text = first.text, .length = (size_t)(last.text + last.length - first.text)};
+        include_child(p, s->expr, condition);
         return;
     }
     if (accept(p, TOK_THROW) || accept(p, TOK_PANIC)) {
@@ -2813,7 +2827,7 @@ static SourceFile *load_path_import(Parser *p, Token literal)
             fail(p, literal, "import requires exception storage (--exception-slots is zero)");
         const char *name = strrchr(file->path, '/');
         name = name ? name + 1 : file->path;
-        if ((file == p->unit->program.files && !p->unit->program.library) || file == p->file ||
+        if ((file == p->unit->program.files && !p->unit->program.library && !p->unit->program.entry_module) || file == p->file ||
             !strcmp(name, "main.at") || !strcmp(name, "main.ati"))
             fail(p, literal, "cannot import the entry file or the importing file itself");
         return file;
@@ -2998,6 +3012,42 @@ static bool starts_named_function(Token name, Lexer peek)
     return opening.kind == '(' && starts_lambda(opening, peek);
 }
 
+/* Every build parses each test. Only a test build of the entry file keeps it. */
+static void test_definition(Parser *p, ptrdiff_t indent)
+{
+    Program *program = &p->unit->program;
+    take(p);
+    Test *test = &allocate(p)->test;
+    test->name = take(p);
+    if (test->name.length == 2) fail(p, test->name, "a test needs a name");
+    if (memchr(test->name.text, '\\', test->name.length))
+        fail(p, test->name, "a test name cannot contain escapes");
+    Test **tail = &p->file->tests;
+    for (; *tail; tail = &(*tail)->next)
+        if (same_name((*tail)->name, test->name)) fail(p, test->name, "duplicate test name");
+    *tail = test;
+    expect(p, ':', "expected ':' after the test name");
+    test->first = p->token;
+    test->lexer = p->lexer;
+    bool keep = program->testing && p->file == program->files;
+    Function *lambdas = p->lambdas;
+    if (!keep) p->lambdas = NULL;
+    parse_suite(p, &test->body, indent, 1, "expected an indented test body");
+    if (!keep) p->lambdas = lambdas;
+    test->end = p->token.text;
+}
+
+/* An import that only a skipped test reads is still in use. */
+static void mark_test_imports(SourceFile *file)
+{
+    for (const Test *test = file->tests; test; test = test->next) {
+        Lexer lexer = test->lexer;
+        for (Token t = test->first; t.text < test->end; t = next_token(&lexer))
+            for (Import *i = t.kind == TOK_NAME ? file->imports : NULL; i; i = i->next)
+                if (same_name(i->name, t)) i->used = true;
+    }
+}
+
 static void parse_file(Parser *p)
 {
     if (p->file->text && strstr(p->file->text, "import")) {
@@ -3030,7 +3080,11 @@ static void parse_file(Parser *p)
         if (line_start && column(p->token) != top_indent)
             fail(p, p->token, "unexpected indentation at file scope");
         Lexer peek = p->lexer;
-        if (token_is(p->token, "type") && next_token(&peek).kind == TOK_NAME) {
+        Lexer after = p->lexer;
+        if (token_is(p->token, "test") && next_token(&after).kind == TOK_TEXT) {
+            test_definition(p, top_indent);
+            line_start = end_statement(p);
+        } else if (token_is(p->token, "type") && next_token(&peek).kind == TOK_NAME) {
             if (next_token(&peek).kind == ':') {
                 Structure *s = structure_definition(p, top_indent, true);
                 s->next = p->file->structures;
@@ -3058,7 +3112,7 @@ static void parse_file(Parser *p)
         } else {
             if (p->token.kind == TOK_IMPORT)
                 import_files(p, top_indent);
-            else if (p->file == p->unit->program.files && !p->unit->program.library)
+            else if (p->file == p->unit->program.files && !p->unit->program.library && !p->unit->program.entry_module)
                 parse_statement(p, &p->unit->program.entry, 1);
             else if (starts_binding(p)) {
                 if (file_name_taken(p->file, p->token) || builtin_type(p->token))
@@ -5203,6 +5257,10 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
     case JUMP:
         expr->type = expected ? expected : &never_type;
         break;
+    case ASSERT:
+        resolve(p, scope, expr->operands.right, &condition_context);
+        expr->type = &void_type;
+        break;
     case RAISE:
         if (!expr->raised.wrapper)
             for (FailureScope *s = p->failures; s; s = s->outer)
@@ -7192,6 +7250,8 @@ static Expr *static_binding(Parser *p, Statement *s, unsigned depth);
 
 static Expr *static_as(Parser *, Expr *, Type *, StaticFrame *, unsigned);
 
+static bool static_truth(Parser *p, Expr *value);
+
 static void static_local(Parser *p, StaticFrame *frame, Token name, size_t id, Expr *value)
 {
     Statement *slot = &allocate(p)->statement;
@@ -7209,6 +7269,12 @@ static Expr *static_body(Parser *p, Body body, StaticFrame *frame, unsigned dept
         if (s->type_value) continue;
         if (s->loop) runtime_initializer(p);
         if (s->delayed) continue;
+        if (s->expr->kind == ASSERT) {
+            if (p->unit->program.testing &&
+                !static_truth(p, static_expr(p, s->expr->operands.right, frame, depth)))
+                fail(p, p->static_site, "assertion failed while evaluating this initializer");
+            continue;
+        }
         Type *to = s->name.text ? storage_type(s) : s->expr->expected;
         value = static_as(p, s->expr, to, frame, depth);
         if (s->name.text && !frame->returned)
@@ -7865,7 +7931,7 @@ static bool init_expr(Parser *p, InitFlow flow, Expr *e)
         return init_expr(p, flow, e->memory.operand) && init_expr(p, flow, e->memory.count);
     case FIELD: case TYPE_TEST: case ITER_ELEMENT: case ITER_VALUE:
         return init_expr(p, flow, e->operands.left);
-    case NUMERIC_CAST: case POINTER_CAST: case LOGICAL_NOT: case ADDRESS_OF: case DEREFERENCE:
+    case NUMERIC_CAST: case POINTER_CAST: case LOGICAL_NOT: case ADDRESS_OF: case DEREFERENCE: case ASSERT:
         return init_expr(p, flow, e->operands.right);
     case SLICE:
         return init_expr(p, flow, e->operands.left) && init_expr(p, flow, e->operands.right) &&
@@ -8048,6 +8114,10 @@ static bool check_files(Parser *p) {
         if (file->bindings.first) has_initializers = true;
     }
     AT_PHASE(timer, "parse and load imports");
+    if (program->testing && !program->files->tests) {
+        fprintf(stderr, "at: no tests in %s\n", program->files->path);
+        return false;
+    }
     for (SourceFile *file = program->files; file; file = file->next) {
         p->file = file;
         if (file->path_imports) {
@@ -8133,6 +8203,9 @@ static bool check_files(Parser *p) {
         p->init = false;
         if (file == program->files && !program->library)
             program->runtime_exit_check = resolve_body(p, &program->entry, (Scope){0}, &i64_type, true);
+        if (file == program->files && program->testing)
+            for (Test *t = file->tests; t; t = t->next)
+                resolve_body(p, &t->body, (Scope){0}, NULL, false);
     }
     finish_inputs(p, NULL);
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -8155,6 +8228,7 @@ static bool check_files(Parser *p) {
         if (!entry->binding->used)
             source_warning(entry->file->path, entry->binding->name, entry->message);
     for (SourceFile *file = program->files; file; file = file->next) {
+        if (!program->testing || file != program->files) mark_test_imports(file);
         for (Import *i = file->imports; i; i = i->next)
             if (!i->used && !file->package_root && !file->interface_file)
                 source_warning(file->path, i->name, "unused import");
@@ -8346,6 +8420,8 @@ static bool check_files(Parser *p) {
         p->file = file;
         if (p->entry_placeholders)
             init_body(p, (InitFlow){0}, file == program->files ? program->entry : file->bindings);
+        if (p->entry_placeholders && program->testing && file == program->files)
+            for (Test *t = file->tests; t; t = t->next) init_body(p, (InitFlow){0}, t->body);
         for (Function *f = file->functions; f; f = f->next)
             if (f->has_placeholders) init_body(p, (InitFlow){0}, f->body);
     }
@@ -8377,7 +8453,7 @@ static bool check_files(Parser *p) {
 }
 
 Compilation *at_compile(const char *entry_path, const char *const *import_dirs, const AtPackage *package,
-                        size_t exception_slots, bool exclude_c_runtime, bool separate) {
+                        size_t exception_slots, bool exclude_c_runtime, bool separate, bool testing) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
         perror("at: allocating compilation");
@@ -8387,7 +8463,10 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
     unit->program.exception_slots = exception_slots;
     unit->program.separate = separate;
     const char *base = strrchr(entry_path, '/');
-    unit->program.library = separate && strcmp(base ? base + 1 : entry_path, "main.at") != 0;
+    bool declarations = strcmp(base ? base + 1 : entry_path, "main.at") != 0;
+    unit->program.library = separate && declarations;
+    unit->program.testing = testing;
+    unit->program.entry_module = testing && declarations;
     char *path = strdup(entry_path);
     size_t dir = directory_length(entry_path);
     unit->entry_dir = dir ? strndup(entry_path, dir) : strdup(".");

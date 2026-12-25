@@ -379,7 +379,7 @@ static void emit_expr(FILE *out, const Expr *expr)
     case TYPE_TEST:
         emit_type_pattern(out, expr->operands.left, expr->operands.right->type);
         break;
-    case RETURN: case JUMP: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case PARAMS_OF: case NAME_OF: case FIELDS_OF:
+    case RETURN: case JUMP: case ASSERT: case RESULT_BLOCK: case RAISE: case TYPE_PATTERN: case TYPE_OF: case PARAMS_OF: case NAME_OF: case FIELDS_OF:
         abort(); /* Patterns and control flow have dedicated emitters. */
     case ITER_VALUE:
         fputs("at_iter.items[at_cursor]", out);
@@ -614,7 +614,7 @@ typedef struct {
     LoopTarget *on_jump;
     ErrorTarget *on_failure;
     size_t caught_exception;
-    bool fallible, entry, exceptions, separate;
+    bool fallible, entry, exceptions, separate, testing;
     size_t counter;
     unsigned indent;
 } Writer;
@@ -1664,6 +1664,71 @@ static void static_definition(FILE *out, const Statement *s)
     fputs(";\n", out);
 }
 
+/* Show an operand of a failed comparison, if C can format its type. */
+static void emit_assert_operand(Writer *w, const char *side, const Expr *operand)
+{
+    const Type *t = operand->type;
+    bool integer = t == &i64_type || t == &u8_type || is_ordinal(t) || (native_info(t) && !is_float(t));
+    if (!integer && t != &bool_type && t != &rune_type && !is_float(t) && !t->pointee) return;
+    FILE *out = w->out;
+    indent_line(w);
+    fprintf(out, "fprintf(stderr, \"  %s: ", side);
+    if (t == &bool_type) fputs("%s\\n\", ", out);
+    else if (t == &rune_type) fputs("U+%04jX\\n\", (uintmax_t)", out);
+    else if (t->pointee) fputs("%p\\n\", (const void *)", out);
+    else if (is_float(t)) fprintf(out, "%%.%dg\\n\", (double)", single_precision(t) ? 9 : 17);
+    else fputs(unsigned_integer(t) ? "%ju\\n\", (uintmax_t)" : "%jd\\n\", (intmax_t)", out);
+    fputc('(', out);
+    emit_expr(out, operand);
+    fputs(t == &bool_type ? ") ? \"true\" : \"false\");\n" : "));\n", out);
+}
+
+static void emit_assert(Writer *w, const Expr *assertion)
+{
+    FILE *out = w->out;
+    Expr *condition = assertion->operands.right;
+    indent_line(w);
+    fputs("{\n", out);
+    ++w->indent;
+    if (condition->kind == COMPARE) {
+        emit_temporary(w, condition->operands.left, true);
+        emit_temporary(w, condition->operands.right, true);
+    } else {
+        emit_inputs(w, condition);
+    }
+    statement_line(w, assertion->token);
+    fputs("if (!(", out);
+    emit_condition(out, condition);
+    fputs(")) {\n", out);
+    ++w->indent;
+    indent_line(w);
+    fprintf(out, "at_assert_failed(__FILE__, %zu, \"", assertion->token.line);
+    Token text = assertion->label;
+    for (size_t i = 0; i < text.length; ++i) {
+        unsigned char c = (unsigned char)text.text[i];
+        if (c == '\n' || c == '\r') {
+            /* Join a wrapped condition with single spaces. */
+            while (i + 1 < text.length && strchr(" \t\r\n", text.text[i + 1])) ++i;
+            c = ' ';
+        }
+        if (c < 32 || c > 126 || c == '"' || c == '\\' || c == '?') fprintf(out, "\\%03o", c);
+        else fputc(c, out);
+    }
+    fputs("\");\n", out);
+    if (condition->kind == COMPARE) {
+        emit_assert_operand(w, "left", condition->operands.left);
+        emit_assert_operand(w, "right", condition->operands.right);
+    }
+    indent_line(w);
+    fputs("exit(EXIT_FAILURE);\n", out);
+    --w->indent;
+    indent_line(w);
+    fputs("}\n", out);
+    --w->indent;
+    indent_line(w);
+    fputs("}\n", out);
+}
+
 /* The caller consumes the final expression when this body supplies a value. */
 static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
     FILE *out = w->out;
@@ -1688,6 +1753,10 @@ static Expr *emit_statements(Writer *w, const Body *body, bool use_result) {
             statement_line(w, s->name);
             binding_declaration(out, s);
             fputs(";\n", out);
+            continue;
+        }
+        if (s->expr->kind == ASSERT) {
+            if (w->testing) emit_assert(w, s->expr);
             continue;
         }
         emit_inputs(w, s->expr);
@@ -1722,11 +1791,12 @@ static void source_file(FILE *out, const char *path)
     fputs("\"\n", out);
 }
 
-static void emit_function(FILE *out, Function *f, bool exceptions, bool separate) {
+static void emit_function(FILE *out, Function *f, const Program *program) {
     fprintf(out, "\n#line %zu\n", f->name.line);
     signature(out, f);
     fputs("\n{\n", out);
-    Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL, .exceptions = exceptions, .separate = separate};
+    Writer w = {.out = out, .indent = 1, .fallible = f->errors != NULL,
+                .exceptions = program->exception_types != NULL, .separate = program->separate, .testing = program->testing};
     if (f->result.resolved == &void_type) {
         emit_statements(&w, &f->body, false);
         if (f->errors) fputs("    return NULL;\n", out);
@@ -2058,12 +2128,49 @@ static void emit_native_callback(FILE *out, const NativeCallback *cb)
     fputs("}\n", out);
 }
 
+/* Run one test by its number from --list, or every test until one fails.
+   An assertion exits, so a runner that needs all results starts a process per test. */
+static void emit_tests(FILE *out, const Program *program)
+{
+    size_t count = 0;
+    source_file(out, program->files->path);
+    for (Test *t = program->files->tests; t; t = t->next) {
+        fprintf(out, "#line %zu\nstatic int at_test_%zu(void)\n{\n", t->name.line, ++count);
+        Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL,
+                    .separate = program->separate, .testing = true};
+        emit_statements(&w, &t->body, false);
+        fputs("    return 0;\n}\n", out);
+    }
+    fputs("static const struct { const char *name; int (*run)(void); } at_tests[] = {\n", out);
+    size_t i = 0;
+    for (Test *t = program->files->tests; t; t = t->next) {
+        fputs("    {", out);
+        emit_text(out, t->name);
+        fprintf(out, ", at_test_%zu},\n", ++i);
+    }
+    fprintf(out, "};\n\nint main(int argc, char **argv)\n{\n"
+            "    size_t first = 0, stop = %zu;\n"
+            "    if (argc == 2 && argv[1][0] == '-') {\n"
+            "        for (size_t i = 0; i < stop; ++i) puts(at_tests[i].name);\n"
+            "        return 0;\n    }\n"
+            "    if (argc > 1) {\n"
+            "        first = strtoul(argv[1], NULL, 10) - 1;\n"
+            "        if (first >= stop) { fputs(\"expected --list or a test number\\n\", stderr); return 2; }\n"
+            "        return at_tests[first].run();\n    }\n"
+            "    for (size_t i = first; i < stop; ++i) {\n"
+            "        int status = at_tests[i].run();\n"
+            "        if (status) return status;\n"
+            "        printf(\"ok %%s\\n\", at_tests[i].name);\n"
+            "        fflush(stdout);\n    }\n    return 0;\n}\n", count);
+}
+
 void emit_program(FILE *out, Program *program) {
-    bool signed_shift_helper = false;
+    bool signed_shift_helper = false, asserts = false;
     for (SourceFile *file = program->files; file; file = file->next)
         for (Expr *e = file->checks; e; e = e->next_check) {
             e->temporary = 0;
             e->array_backing = 0;
+            asserts |= program->testing && e->kind == ASSERT;
             if (shift_operator(e->token) && *e->token.text == '<' && !unsigned_integer(e->type) && !e->c_constant)
                 signed_shift_helper = true;
         }
@@ -2094,7 +2201,8 @@ void emit_program(FILE *out, Program *program) {
     }
     if (program->conversions || program->uses_realloc)
         program->c_headers[C_STDLIB] = true;
-    if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type)
+    if (program->exception_types || program->runtime_exit_check || program->runtime_step_check || program->tables || program->uses_range_type ||
+        program->testing)
         program->c_headers[C_STDIO] = program->c_headers[C_STDLIB] = true;
     for (SourceFile *file = program->files; file; file = file->next) {
         Token h = file->native_header;
@@ -2113,6 +2221,10 @@ void emit_program(FILE *out, Program *program) {
         fputs("struct at_value { unsigned tag; union { int64_t number; _Bool boolean; uint8_t byte; uint32_t rune; const uint8_t *text; } data; };\n", out);
     if (program->tables || program->uses_range_type)
         emit_tables(out, program);
+    if (asserts)
+        fputs("static void at_assert_failed(const char *file, int line, const char *condition)\n{\n"
+              "    fflush(stdout);\n"
+              "    fprintf(stderr, \"%s:%d: assertion failed: %s\\n\", file, line, condition);\n}\n", out);
     if (program->runtime_step_check)
         fputs("\nstatic void at_zero_step(const char *file, int line)\n{\n"
               "    fprintf(stderr, \"%s:%d: range step must be nonzero\\n\", file, line);\n"
@@ -2278,10 +2390,14 @@ void emit_program(FILE *out, Program *program) {
         for (Function *f = file->functions; f; f = f->next)
             if (!is_external(f) && !f->generic && !f->unevaluated_lambda &&
                 !f->deferred && !(file->imported && linked_function(f)))
-                emit_function(out, f, program->exception_types != NULL, program->separate);
+                emit_function(out, f, program);
     }
 
     if (program->library) return;
+    if (program->testing) {
+        emit_tests(out, program);
+        return;
+    }
     source_file(out, program->files->path);
     fputs("\nint main(void)\n{\n", out);
     Writer w = {.out = out, .indent = 1, .entry = true, .exceptions = program->exception_types != NULL, .separate = program->separate};

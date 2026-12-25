@@ -117,7 +117,8 @@
       }
     },
     { "include": "#range-loop" },
-    { "name": "keyword.control.at", "match": "\\b(?:if|unless|elif|else|while|do|for|break|continue|match|return|throw|throws|panic)\\b" },
+    { "name": "keyword.control.at", "match": "\\btest\\b(?=[ \\t]*\")" },
+    { "name": "keyword.control.at", "match": "\\b(?:if|unless|elif|else|while|do|for|break|continue|match|return|throw|throws|panic|assert)\\b" },
     { "name": "keyword.control.at", "match": "\\*(?=[ \\t]*:)|\\b_(?=[ \\t]*(?:(?:if|unless)\\b|:(?!=)))" },
     { "name": "keyword.operator.exception.at", "match": "[?!][*_]:|(?<=\\))[ \\t]*\\K!(?!=)(?:[*_]:)?" },
     {

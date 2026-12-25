@@ -242,7 +242,7 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
                    const char *const *import_dirs, const AtPackage *package)
 {
     Compilation *unit = input ? at_compile(input, import_dirs, package, options.exception_slots,
-                                           options.exclude_c_runtime, options.compile_only) : NULL;
+                                           options.exclude_c_runtime, options.compile_only, options.test) : NULL;
     if (input && !unit) return false;
     bool success = false;
     char *dir = NULL, *c_file = NULL, *binary = NULL;
