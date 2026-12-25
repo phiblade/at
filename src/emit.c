@@ -39,6 +39,7 @@ static void function_name(FILE *out, const Function *f) {
 
 static void emit_type(FILE *out, const Type *type)
 {
+    if (type->slice) type = type->slice_layout;
     if (type->pointee) {
         bool read_only = type->pointer_access == READ_POINTER;
         if (read_only && !type->pointee->pointee)
@@ -144,7 +145,7 @@ static void signature(FILE *out, const Function *f)
 static bool array_decays(const Expr *expr)
 {
     Type *destination = expr->injection ? expr->injection : expr->expected;
-    return expr->type->element && destination && destination->pointee;
+    return expr->type->element && borrows_items(destination);
 }
 
 static void emit_expr(FILE *out, const Expr *expr);
@@ -278,6 +279,16 @@ static void emit_condition(FILE *out, const Expr *value)
     if (value->type->closure) fputs("((void)(", out);
     emit_expr(out, value);
     if (value->type->closure) fputs("), 1)", out);
+}
+
+/* Both permissions share a C structure, which stores a writable pointer. */
+static void begin_slice(FILE *out, const Type *type)
+{
+    fputc('(', out);
+    emit_type(out, type);
+    fputs("){(", out);
+    emit_type(out, type->slice_layout->slice);
+    fputc(')', out);
 }
 
 static void emit_call(FILE *out, const Expr *expr, size_t result)
@@ -426,6 +437,24 @@ static void emit_expr(FILE *out, const Expr *expr)
     case FILL:
         emit_expr(out, expr->operands.left);
         break;
+    case SLICE: {
+        int64_t start;
+        begin_slice(out, expr->type);
+        emit_value(out, expr->operands.left);
+        if (!known_integer(expr->operands.right, &start) || start) {
+            fputs(" + ", out);
+            emit_expr(out, expr->operands.right);
+            fputs(", (int64_t)", out);
+            emit_expr(out, expr->operands.stop);
+            fputs(" - ", out);
+            emit_expr(out, expr->operands.right);
+        } else {
+            fputs(", ", out);
+            emit_expr(out, expr->operands.stop);
+        }
+        fputc('}', out);
+        break;
+    }
     case ASSIGN:
     case COMPARE:
     case BITWISE:
@@ -487,6 +516,10 @@ static void emit_expr(FILE *out, const Expr *expr)
         }
         if (expr->kind == ITER_ELEMENT && expr->expected)
             fputc('&', out);
+        if (expr->operands.left->type->slice) {
+            fputs("at_iter.at_field_items[at_cursor]", out);
+            break;
+        }
         emit_expr(out, expr->operands.left);
         fputs(expr->operands.left->type->pointee ? "[" : ".items[", out);
         if (expr->kind == ITER_ELEMENT)
@@ -533,15 +566,19 @@ static void emit_as(FILE *out, const Expr *expr, const Type *destination)
 {
     Type *source = expr->injection && destination && destination->alternatives ? expr->injection : expr->type;
     const char *end = begin_conversion(out, destination, source);
+    const Type *slice = source->slice ? source : destination && destination->slice ? destination : NULL;
+    bool view = slice && expr->type->element;
+    if (view) begin_slice(out, slice);
     if (expr->array_backing) {
         fprintf(out, "((at_backing_%zu = ", expr->array_backing);
         emit_expr(out, expr);
         fprintf(out, "), at_backing_%zu.items)", expr->array_backing);
     } else {
         emit_expr(out, expr);
-        if (expr->type->element && ((destination && destination->pointee) || source->pointee))
+        if (expr->type->element && (borrows_items(destination) || borrows_items(source)))
             fputs(".items", out);
     }
+    if (view) fprintf(out, ", %" PRId64 "}", expr->type->length);
     fputs(end, out);
 }
 
@@ -590,7 +627,9 @@ static void emit_temporary(Writer *w, Expr *expr, bool capture_names)
 {
     if (expr->kind == LITERAL || expr->kind == WIDE_INTEGER || expr->kind == REAL_LITERAL ||
         (expr->kind == FUNCTION_REF && !expr->function->captures) ||
-        (expr->kind == NAME_REF && (!capture_names || !expr->writable)))
+        (expr->kind == NAME_REF && (!capture_names || !expr->writable)) ||
+        (expr->kind == FIELD && expr->operands.left->type->slice && expr->operands.left->kind == NAME_REF &&
+         !expr->operands.left->temporary && (!capture_names || !expr->operands.left->writable)))
         return;
     expr->temporary = 0;
     emit_inputs(w, expr);
@@ -614,7 +653,7 @@ static void emit_body_result(Writer *w, const Body *arm, const Expr *choice)
         if (transfers_control(value) || value->type == &never_type) return;
         statement_line(w, value->token);
         fprintf(w->out, "at_tmp_%zu = ", result);
-        if (choice->type->alternatives)
+        if (choice->type->alternatives || choice->type->slice)
             emit_as(w->out, value, choice->type);
         else
             emit_expr(w->out, value);
@@ -846,7 +885,9 @@ static void reserve_branch_arrays(Writer *w, Expr *expr)
         reserve_array_backing(w, expr);
     } else if (expr->kind == POINTER_CAST) {
         reserve_branch_arrays(w, expr->operands.right);
-    } else if (expr->type->alternatives || expr->type->pointee) {
+    } else if (expr->kind == SLICE) {
+        reserve_branch_arrays(w, expr->operands.left);
+    } else if (expr->type->alternatives || borrows_items(expr->type)) {
         if (expr->kind == CONDITIONAL) {
             reserve_branch_arrays(w, body_result(&expr->branch->yes));
             reserve_branch_arrays(w, body_result(&expr->branch->no));
@@ -1292,6 +1333,19 @@ static void emit_inputs(Writer *w, Expr *expr) {
     } else if (expr->kind == ADDRESS_OF) {
         /* Prepare indices in place so the address refers to the original object. */
         emit_inputs(w, expr->operands.right);
+    } else if (expr->kind == SLICE) {
+        Expr *source = expr->operands.left, *start = expr->operands.right, *stop = expr->operands.stop;
+        bool capture = may_write(start) || may_write(stop);
+        if (source->kind == FIELD && stop->kind == FIELD && source->operands.left == stop->operands.left) {
+            /* An open end reads the pointer and count from one evaluation. */
+            emit_temporary(w, source->operands.left, may_write(start));
+            emit_temporary(w, start, false);
+            return;
+        }
+        if (source->type->element) emit_access_inputs(w, source, capture);
+        else emit_temporary(w, source, capture);
+        emit_temporary(w, start, may_write(stop));
+        emit_temporary(w, stop, false);
     } else if (expr->kind == FIELD || expr->kind == INDEX || expr->kind == DEREFERENCE) {
         emit_access_inputs(w, expr, false);
     } else if (expr->kind == CALL || expr->kind == CONSTRUCT || expr->kind == ARRAY_LITERAL) {
@@ -1359,6 +1413,16 @@ static void emit_for(Writer *w, const Loop *loop)
         }
         indent_line(w);
         fputs("for (uint64_t at_cursor = 0; at_cursor < at_iter.count; ++at_cursor) {\n", out);
+    } else if (variable->expr->operands.left->type->slice) {
+        Expr *source = variable->expr->operands.left;
+        emit_inputs(w, source);
+        statement_line(w, loop->keyword);
+        emit_type(out, source->type);
+        fputs(" const at_iter = ", out);
+        emit_expr(out, source);
+        fputs(";\n", out);
+        indent_line(w);
+        fputs("for (int64_t at_cursor = 0; at_cursor < at_iter.at_field_count; ++at_cursor) {\n", out);
     } else {
         Expr *array = variable->expr->operands.left;
         /* Keep named storage live and capture a computed array before the loop. */

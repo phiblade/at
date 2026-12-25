@@ -72,8 +72,21 @@ Type *variant_pointer(const Type *variant, const Type *element, PointerAccess ac
     return best;
 }
 
+Type *variant_slice(const Type *variant, const Type *element, PointerAccess access)
+{
+    Type *best = NULL;
+    for (Alternative *a = variant->alternatives; a; a = a->next) {
+        const Type *items = a->type->slice;
+        if (!items || items->pointee != element ||
+            (items->pointer_access == WRITE_POINTER && access == READ_POINTER)) continue;
+        if (!best || items->pointer_access == access) best = a->type;
+    }
+    return best;
+}
+
 Type *variant_member(const Type *variant, const Type *value)
 {
+    if (value->slice) return variant_slice(variant, value->slice->pointee, value->slice->pointer_access);
     if (value->pointee) return variant_pointer(variant, value->pointee, value->pointer_access);
     Type *same_tag = NULL, *widened = NULL;
     Type *fixed = NULL;

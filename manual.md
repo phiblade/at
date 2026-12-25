@@ -6,7 +6,7 @@ At is a statically typed language with explicit memory management. Its compiler 
 
 **Getting started** · [Build the compiler](#build-the-compiler) · [Compile a program](#compile-a-program) · [Compile and link separately](#compile-and-link-separately) · [Build a package](#build-a-local-package) · [Format source](#format-at-source-with-pat)
 
-**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Idiomatic At](#idiomatic-at) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
+**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Idiomatic At](#idiomatic-at) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Slices](#pass-an-array-with-its-count) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
 
 ## Build the compiler
 
@@ -906,9 +906,58 @@ numbers: ~I64[3] := [10, 20, 12]
 sum(numbers, 3)
 ```
 
-This returns `42`. Passing a named array to a `T@` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Pointer indexing is unchecked.
+This returns `42`. Passing a named array to a `T@` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Use a [slice](#pass-an-array-with-its-count) to pass both together. Pointer indexing is unchecked.
 
 `@values` reads the first element. The function can forward the pointer to another `I64@` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+
+## Pass an array with its count
+
+A slice holds the address of the first element and a count, so a function can accept arrays of any length.
+
+```text
+sum := (values: I64[]@): I64 =>
+	total: ~I64 := 0
+	for value in values:
+		total += value
+	return total
+
+numbers := [10, 20, 12]
+sum(numbers)  # 42
+```
+
+`I64[]@` reads its items and `~I64[]@` can also write them. A slice refers to storage that belongs to something else, which must stay alive while the slice is used. Copying or passing a slice copies the address and count. The items stay where they are.
+
+An array converts to a slice wherever a slice type is expected, and the compiler supplies the count. A writable slice needs a writable array. A writable slice also passes to an `I64[]@` parameter. An array literal such as `sum([10, 32])` supplies temporary storage for the call, and `[]` gives an empty slice.
+
+Read the length with `values.count` and an item with `values[i]`. Use `for p: ~I64@ in values` to change items in place. `values[2 to 5]` is a slice of items 2, 3 and 4. Leave out the end, as in `values[2 to]`, to take everything from item 2. Both forms evaluate each part once. A pointer can also be sliced, but it needs an explicit end.
+
+```text
+double := (values: ~I64[]@): Void =>
+	for p: ~I64@ in values:
+		@p *= 2
+
+numbers: ~I64[4] := [1, 2, 9, 10]
+double(numbers[2 to 4])
+numbers[2] + numbers[3] + numbers[0 to 4].count  # 42
+```
+
+A `T@` pointer has no count of its own, so provide one, as in `items[0 to count]`. In the other direction, `values.items` is the pointer to the first item. Pass `values.items` and `values.count` as separate arguments to a C function. A string literal is a `U8@` and also needs an explicit count.
+
+To move a slice along its items, put `~` before the `@`.
+
+```text
+values := [10, 20, 12]
+rest: I64[]~@ := values
+total: ~I64 := 0
+while rest.count > 0:
+	total += rest[0]
+	rest = rest[1 to]
+total  # 42
+```
+
+The compiler rejects a slice that is known to leave its array, a negative constant index, and returning a slice of a local array. It does not check a slice’s bounds or indices at run time, so keep them within `0` and `count`.
+
+`I64[]` without the `@` still declares an array whose length comes from its initializer. A generic function can write `T[]@` and infer `T` from an array or slice argument. Slices can be stored in structures, arrays, variants, and module bindings. A slice parameter cannot be rebound. Copy it to a local first.
 
 ## Write through a pointer
 

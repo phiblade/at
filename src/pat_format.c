@@ -347,7 +347,8 @@ static size_t signature_end(const Layout *l, size_t open)
     for (; i < l->count; ++i) {
         int k = l->parts[i].token.kind;
         if (k != ':' && k != TOK_NAME && k != TOK_THROWS && k != '.' && k != ',' &&
-            k != '!' && k != '@' && k != '~' && k != '|' && k != '$') break;
+            k != '!' && k != '@' && k != '~' && k != '|' && k != '$' &&
+            k != '[' && k != ']') break;
     }
     return i;
 }

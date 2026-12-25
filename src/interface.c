@@ -79,6 +79,7 @@ static uint64_t type_id(Type *type);
 /* Stop at a named record. That also breaks cycles through pointers. */
 static uint64_t layout_id(const Type *type)
 {
+    if (type->slice) return combine(type_id(type->slice) ^ '[', '@');
     if (type->record && type->record->shape_id) {
         uint64_t id = SEED;
         for (Member *m = type->record->fields; m; m = m->next)
