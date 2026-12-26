@@ -123,6 +123,23 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 > p.x + p.y  # 10
 > ```
 
+### Optional settings without overloads
+
+> **Name only what you change.** A structure member can declare a default. A function that takes the structure gets optional, named settings, and every value still has a type.
+>
+> ```julia
+> struct Window:
+>     width: I64 = 640
+>     height: I64 = 480
+>
+> area := (window: Window): I64 => window.width * window.height
+>
+> area({})              # 307200
+> area({width = 800})   # 384000
+> ```
+>
+> A member without a default starts at zero. [Default values](manual.md#give-members-default-values)
+
 ### Named functions, lambdas, and structure expansion
 
 > **Choose a distance function.** Pass `manhattan` from the first example or an inline lambda to `measure`. The callback receives the two fields of `step` in declaration order.

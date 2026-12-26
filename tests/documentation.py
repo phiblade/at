@@ -57,6 +57,11 @@ with TemporaryDirectory() as tmp:
     example(snippet(manual, "double := (values: ~I64[]@"), 42)
     example(snippet(manual, "values := [10, 20, 12]\nrest:"), 42)
     example(snippet(manual, "struct Missing: id:"), 42)
+    example(snippet(manual, "struct Window:"), 42)
+    window = snippet(glance, "struct Window:")
+    example(window.replace("\narea({}) ", "\nstandard := area({}) ").replace(
+        "\narea({width", "\n0 if standard == 307200 and 384000 == area({width"
+    ).replace("800})  ", "800}) else 1  "), 0)
     example(snippet(manual, "grade := (score"), 42)
     example(snippet(manual, "evens: ~I64"), 42)
     example(snippet(manual, "square :=") + "\ndistanceSquared(3, 4)\n", 25)

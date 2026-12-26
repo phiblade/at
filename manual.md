@@ -1173,6 +1173,32 @@ multiply(..makeSize(6, 7))
 
 `makeSize` runs once. Its `width` field supplies `a` and its `height` field supplies `b`.
 
+## Give members default values
+
+Write `= value` after a member’s type to set what it holds when an initializer leaves it out.
+
+```text
+struct Window:
+	title: CChar@ = "At"
+	width: I64 = 640
+	height: I64 = 480
+	fullscreen: Bool
+
+area := (window: Window): I64 => window.width * window.height
+
+area({width = 2, height = 21}) if area({}) == 640 * 480 else 1
+```
+
+This exits with `42`. `{}` uses every default, and `{width = 800}` keeps the other three. A member without a default is still zero, so `fullscreen` starts as `false`. A positional list such as `Window{"Map", 800, 600, true}` supplies every member.
+
+This is also how to write a function with optional arguments. Take one structure and let callers name the settings they want to change. Function parameters have no defaults of their own.
+
+A default must be known at compile time. It can use constants, `sizeof`, and calls that the compiler can evaluate, under the same rules as a [module initializer](#shared-storage-and-initialization). Names in it refer to the file that declares the structure.
+
+Defaults also apply to structures and arrays stored inside another structure. If `Player` has a `spawn: Point` member and you omit it, `spawn` gets the defaults of `Point`. A type with no valid zero, such as an enum that starts at 1, can be omitted once it has a default. A pointer default gives every value the same address.
+
+Only initializers fill in defaults. Memory from `stdlib.alloc` starts uninitialized, and a record that a C header declares cannot have them.
+
 ## Keep a pointer in a structure
 
 ```text

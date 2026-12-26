@@ -554,38 +554,6 @@ The build option `--exception-slots N` on both `atc` and `ap build` sets the slo
 
 `--exception-slots 0` explicitly requests zero exception storage. The compiler diagnoses any generated operation that needs to create an exception node in that configuration, including failures handled within the same function. A throw or panic that exhausts the pool reports its source location and exception type to standard error and terminates with failure. Supporting extra nodes on the heap is a low-priority follow-up.
 
-## Proposed default arguments
-
-The proposed default-argument syntax uses an empty slot to request a parameter's default.
-
-```text
-foo := (a: I64 = 1, b: I64 = 2, c: I64 = 3, d: I64) =>
-	a + b + c + d
-
-foo(,,,5)
-foo(1, 2, 3, 5)
-```
-
-An omitted argument requires a default. Positional calls have one slot per parameter. Each empty slot at the end requires an extra comma before the closing parenthesis.
-
-```text
-f()        # Zero slots.
-f(,)       # One empty slot.
-f(5,)      # One supplied slot.
-f(5,,,)    # Three slots, two requesting defaults.
-```
-
-Default expressions:
-
-- Are type-checked and resolve names in the declaration's context.
-- Cannot refer to other parameters initially.
-- Execute once per requested omission at the call site.
-- Execute after supplied arguments, in parameter declaration order.
-- Follow ordinary lifetime rules.
-- May call functions and have side effects.
-
-The availability of declaration defaults through callable values remains open.
-
 ## Structures and untagged unions
 
 `struct` defines a type with C-compatible field order, alignment, and padding.
@@ -604,7 +572,11 @@ b := Point{y = 4.0, x = 3.0}
 c: Point := {x = 3.0}
 ```
 
-A positional list supplies one slot per field in declaration order, with an empty slot requesting the field's default. A labeled list can omit fields. Omitted fields use declared defaults, otherwise zero initialization when valid. A type without a valid zero requires an explicit initializer or field default, including a permitted deferred initializer.
+A positional list supplies every field in declaration order. A labeled list or `{}` can omit fields. Omitted fields use declared defaults, otherwise zero initialization when valid. A type without a valid zero requires an explicit initializer or field default, including a permitted deferred initializer.
+
+A field default follows the rules for a module initializer. It resolves names in the file that declares the structure and must reduce to static data at compile time. The compiler evaluates it once, even if no value uses it. Defaults reach into structures and arrays stored by value, so omitting a `Point` field fills in the defaults of `Point`. A default holding a pointer gives every value the same address. Records declared by a C header cannot have defaults, and neither can storage that C allocates.
+
+Functions have no default arguments. A function with optional settings takes a structure, which also names them at the call site, as in `openWindow({width = 800})`.
 
 Distinct structure declarations create distinct types. Explicit value conversion is allowed between structures with matching field names, regardless of declaration order. Corresponding types must match or permit lossless field conversions.
 
@@ -994,9 +966,9 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
 - Consider bindings inside compound conditions, such as `if enabled and (found := hasItem()):`. Short-circuiting can skip the initializer. Which branches and later operands can read the name when initialization is guaranteed?
 - Block-comment syntax, detailed documentation-tag syntax and lint rules, debug documentation metadata, and escape details remain open.
-- The formal grammar still needs productions for logical lines, inline blocks, and callable/default-slot edge cases.
+- The formal grammar still needs productions for logical lines, inline blocks, and callable edge cases.
 - Initialization analysis must define proofs through pointer aliases and foreign calls, plus ordering when deferred dependencies resolve transitively.
-- Read-only declarations, field defaults, zero initialization, and deferred construction need one unified initialization model.
+- Read-only declarations, zero initialization, and deferred construction need one unified initialization model.
 - Common numeric type ranking and the set of operations supported during compile-time evaluation remain open.
 - Cursor construction from larger arrays, raw pointers, and runtime allocations needs a precise proof rule.
 - Zero-length arrays need a C11 representation policy, especially when embedded in C-compatible structures.
