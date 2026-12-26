@@ -51,10 +51,39 @@ with TemporaryDirectory() as tmp:
 
     glance = readme.split("## at, at a glance\n")[1].split("## more at\n")[0]
     example(snippet(glance, "identity :="), 42)
+    slices = snippet(glance, "sum := (values: I64[]@")
+    example(slices, 33)
+    miles = "miles := [3, 9, 12, 21]\n"
+    longest = snippet(glance, "longest := (values: I64...")
+    example(longest.replace("\nlongest(9", "\n" + miles + "assertSame := longest(9").replace(
+        "\nlongest(..miles)", "\n(assertSame + longest(..miles))"), 63)
+    example(snippet(glance, "firstStop :="), 2)
+
+    # Both guides show the same test and the message it prints when it fails.
+    def failing_test(doc, code):
+        (work / "math.at").write_text(code)
+        run(atc, "--test", "math.at")
+        error = run(work / "math-test", status=1).stderr
+        assert snippet(doc, "math.at:4:") == error, error
+
+    checked = snippet(glance, "add := (a: I64, b: I64)")
+    failing_test(glance, checked)
+    passing = snippet(manual, "add := (a: I64, b: I64)")
+    failing_test(manual, passing.replace("== 5", "== 6"))
+    (work / "math.at").write_text(passing)
+    run(atc, "--test", "math.at")
+    assert run(work / "math-test").stdout == "ok adds two numbers\n"
     example(snippet(manual, "callWith := <F>"), 42)
     example(snippet(manual, "apply := <T, R>"), 42)
     example(snippet(manual, "sum := (values: I64[]@"), 42)
     example(snippet(manual, "double := (values: ~I64[]@"), 42)
+    variadic = snippet(manual, "sum := (values: I64...")
+    example(variadic, 42)
+    example(variadic.replace("\nsum(10", "\nfirst := sum(10") + snippet(manual, "total := (label: U8@") +
+            "\nfirst\n", 42)
+    example(snippet(manual, "alias Arg = U8@ | I64\n"), 42)
+    printed = snippet(manual, 'import * as stdio from "stdio"\n\npoints :=')
+    assert example(printed + "0\n", 0).stdout == "score: 1200, 99.5%\n"
     example(snippet(manual, "values := [10, 20, 12]\nrest:"), 42)
     example(snippet(manual, "struct Missing: id:"), 42)
     example(snippet(manual, "grade := (score"), 42)
