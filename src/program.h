@@ -159,6 +159,8 @@ typedef struct Member {
     ArrayDimension *dimensions;
     bool writable, compile_time, structure_parameter;
     bool variadic; /* Written 'T...': a slice of the remaining arguments. */
+    struct Statement *initial; /* Declared default of a structure field, evaluated as module data. */
+    struct Expr *fill; /* Value for an omitted field that is not all zero. */
     struct Member *next;
 } Member;
 
@@ -177,6 +179,7 @@ struct Structure {
     bool parameter_list; /* Positional fields that can be filled through fieldsof. */
     bool native; /* The C header supplies the layout and field names. */
     bool needs_initializer;
+    bool defaults_known, has_defaults; /* Here or in a field stored by value. */
     Structure *next;
 };
 

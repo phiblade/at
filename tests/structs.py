@@ -226,7 +226,6 @@ with TemporaryDirectory() as temp:
         ("struct A: x: I64; x: I64", "duplicate field name"),
         ("struct Size: a: I64", "structure name already in use"),
         ("struct A: x: Missing", "unknown type"),
-        ("struct A: x: I64 = 42", "declared field defaults"),
         ("s := {}", "initializer needs a structure type"),
         ("s := Size{1}", "too few structure initializers"),
         ("s := Size{1, 2, 3}", "too many structure initializers"),

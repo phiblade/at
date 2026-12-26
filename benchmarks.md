@@ -371,3 +371,14 @@ Same machine, workloads and method as [Slices](#slices), compared with the compi
 | Variadic | Point Demo | 2,461 | 10.90 | 52.93 | 77.32 |
 | `d19f862` | Warlock | 46,610 | 76.93 | 466.73 | 1735.97 |
 | Variadic | Warlock | 46,622 | 78.63 | 462.85 | 1731.95 |
+
+## Member defaults
+
+Same machine and method as [Slices](#slices). Neither workload declares a default, and the generated Warlock C is identical apart from the library paths in `#line`.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `077f7fe` | Point Demo | 2,461 | 9.77 | 49.80 | 72.51 |
+| Member defaults | Point Demo | 2,461 | 9.89 | 51.18 | 73.41 |
+| `077f7fe` | Warlock | 46,622 | 72.47 | 446.67 | 1661.42 |
+| Member defaults | Warlock | 46,622 | 71.04 | 442.23 | 1659.20 |

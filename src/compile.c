@@ -1672,8 +1672,14 @@ static Structure *structure_definition(Parser *p, ptrdiff_t top_indent, bool nat
         m->type = parse_storage_type(p, &m->writable);
         m->dimensions = parse_dimensions(p, 0, true);
         if (native && m->dimensions) fail(p, field, "native array fields cannot be bound by value");
-        if (p->token.kind == '=')
-            fail(p, p->token, "declared field defaults are not supported yet");
+        if (p->token.kind == '=') {
+            if (native) fail(p, p->token, "a native record cannot declare field defaults");
+            take(p);
+            m->initial = &allocate(p)->statement;
+            m->initial->name = field;
+            m->initial->module_storage = true;
+            m->initial->expr = parse_context_expression(p, 1, false);
+        }
         *tail = m;
         tail = &m->next;
         if (!end_statement(p))
@@ -3330,7 +3336,7 @@ static Type **resolve_layout(Parser *p, Type *type, Token where, Type **tail)
             p->file = s->file;
             Type *member_type = field_type(p, s, m);
             tail = resolve_layout(p, member_type, m->type.name, tail);
-            if (needs_initializer(member_type))
+            if (!m->initial && needs_initializer(member_type))
                 s->needs_initializer = true;
         }
     } else {
@@ -4407,7 +4413,7 @@ static void check_omitted_fields(Parser *p, const Expr *expr)
     Expr *first = expr->construct.items;
     if (!expr->type->record->needs_initializer || (first && !first->label.text)) return;
     for (Member *m = expr->type->record->fields; m; m = m->next) {
-        if (!needs_initializer(m->type.resolved)) continue;
+        if (m->initial || !needs_initializer(m->type.resolved)) continue;
         Expr *item = first;
         while (item && !same_name(m->name, item->label))
             item = item->next_argument;
@@ -7336,6 +7342,86 @@ static Expr *static_convert(Parser *p, Expr *value, Type *to)
 static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth);
 static Expr *static_binding(Parser *p, Statement *s, unsigned depth);
 
+static bool has_defaults(const Type *type)
+{
+    while (type->element) type = type->element;
+    Structure *s = type->record;
+    if (!s) return false;
+    if (!s->defaults_known) {
+        s->defaults_known = true;
+        for (const Member *m = s->fields; m && !s->has_defaults; m = m->next)
+            s->has_defaults = m->initial || has_defaults(m->type.resolved);
+    }
+    return s->has_defaults;
+}
+
+/* The value of '{}' for this type, with every declared default filled in. */
+static Expr *static_default(Parser *p, Type *type, unsigned depth)
+{
+    Expr *value = static_zero(p, type);
+    if (!has_defaults(type)) return value;
+    if (type->element) {
+        Expr *item = static_default(p, type->element, depth);
+        Expr **tail = &value->array.items;
+        for (int64_t i = 0; i < type->length; ++i) {
+            static_child(p, value, item);
+            *tail = static_copy(p, item);
+            tail = &(*tail)->next_argument;
+        }
+        return value;
+    }
+    Expr **tail = &value->construct.items;
+    for (Member *m = type->record->fields; m; m = m->next) {
+        if (!m->initial && !has_defaults(m->type.resolved)) continue;
+        Expr *item = m->initial ? static_binding(p, m->initial, depth) : static_default(p, m->type.resolved, depth);
+        static_child(p, value, item);
+        *tail = static_copy(p, item);
+        (*tail)->label = m->name;
+        tail = &(*tail)->next_argument;
+    }
+    return value;
+}
+
+/* A scalar default is repeated at each use. A larger one gets private storage
+   to copy from, so that its size does not multiply. */
+static Expr *member_fill(Parser *p, Member *m, unsigned depth)
+{
+    if (m->fill) return m->fill;
+    Expr *value = m->initial ? static_binding(p, m->initial, depth) : static_default(p, m->type.resolved, depth);
+    if (value->kind == CONSTRUCT || value->kind == ARRAY_LITERAL || value->kind == STATIC_VARIANT ||
+        value->kind == TABLE_REF || (value->kind == TEXT_LITERAL && value->type->element)) {
+        Statement *storage = append_statement(p, &p->unit->program.static_backings);
+        storage->name = (Token){.kind = TOK_NAME, .text = "default", .length = 7};
+        storage->local_id = ++p->next_local_id;
+        storage->static_value = storage->expr = value;
+        storage->module_storage = true;
+        Expr *ref = &allocate(p)->expr;
+        *ref = (Expr){.kind = NAME_REF, .token = m->name, .type = value->type, .type_known = true, .binding = storage};
+        value = ref;
+    }
+    return m->fill = value;
+}
+
+/* Supply the omitted fields that are not zero. */
+static void fill_defaults(Parser *p, Expr *value, unsigned depth)
+{
+    Structure *s = value->type->record;
+    Expr *first = value->construct.items;
+    if (!s || !has_defaults(value->type) || (first && !first->label.text)) return;
+    Expr **tail = &value->construct.items;
+    while (*tail) tail = &(*tail)->next_argument;
+    for (Member *m = s->fields; m; m = m->next) {
+        if (!m->initial && !has_defaults(m->type.resolved)) continue;
+        const Expr *item = value->construct.items;
+        while (item && !same_name(item->label, m->name)) item = item->next_argument;
+        if (item) continue;
+        Expr *copy = *tail = static_copy(p, member_fill(p, m, depth));
+        copy->label = m->name;
+        copy->file = value->file;
+        tail = &copy->next_argument;
+    }
+}
+
 static Expr *static_as(Parser *, Expr *, Type *, StaticFrame *, unsigned);
 
 static bool static_truth(Parser *p, Expr *value);
@@ -7545,6 +7631,10 @@ static Expr *static_expr(Parser *p, Expr *e, StaticFrame *frame, unsigned depth)
         }
         return v;
     case ARRAY_LITERAL: case CONSTRUCT: {
+        if (e->kind == CONSTRUCT) {
+            fill_defaults(p, e, depth);
+            v->construct.items = e->construct.items;
+        }
         Expr **tail = e->kind == CONSTRUCT ? &v->construct.items : &v->array.items;
         Expr *items = *tail;
         *tail = NULL;
@@ -8259,6 +8349,15 @@ static bool check_files(Parser *p) {
         p->file = file;
         resolve_body(p, &file->bindings, (Scope){0}, NULL, false);
     }
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (Structure *s = file->structures; s; s = s->next)
+            for (Member *m = s->fields; m; m = m->next) {
+                if (!m->initial) continue;
+                p->file = file;
+                m->initial->type = m->type;
+                m->initial->type.resolved = field_type(p, s, m);
+                resolve_body(p, &(Body){.first = m->initial, .last = m->initial}, (Scope){0}, NULL, false);
+            }
     p->init = false;
     Type **tail = &program->layouts;
     for (SourceFile *file = program->files; file; file = file->next)
@@ -8526,6 +8625,23 @@ static bool check_files(Parser *p) {
             static_binding(p, s, 0);
         }
     }
+    for (SourceFile *file = program->files; file; file = file->next) {
+        p->file = file;
+        for (Structure *s = file->structures; s; s = s->next)
+            for (Member *m = s->fields; m; m = m->next)
+                if (m->initial) {
+                    check_pointer_escape(p, m->initial->expr, MODULE_STORE, 0);
+                    static_binding(p, m->initial, 0);
+                }
+    }
+    for (SourceFile *file = program->files; file; file = file->next)
+        for (Expr *e = file->checks; e; e = e->next_check)
+            if (e->kind == CONSTRUCT) {
+                p->file = file;
+                p->static_site = e->token;
+                p->static_steps = 0;
+                fill_defaults(p, e, 0);
+            }
     for (SourceFile *file = program->files; file; file = file->next)
         for (Function *f = file->functions; f; f = f->next)
             if (f->closure_type)
