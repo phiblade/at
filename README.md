@@ -4,7 +4,7 @@
 
 At is a small general-purpose programming language with manual memory management for people who like the readability of Python and want to write native programs. You keep data in structures and write ordinary functions to work on it. At checks the types at compile time and translates your code directly to C11. You can open the generated C, call a C library, and let your C compiler optimize the result.
 
-`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `slices` `lambdas` `closures` `generics` `deferred inputs` `enum tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `path imports` `separate compilation` `C interop` `C11 output`
+`static typing` `type inference` `explicit mutability` `typed pointers` `manual memory management` `structures` `fixed arrays` `slices` `variadic functions` `lambdas` `closures` `generics` `deferred inputs` `enum tables` `tagged variants` `exhaustive match` `checked exceptions` `panics` `compile-time reflection` `built-in tests` `path imports` `separate compilation` `C interop` `C11 output`
 
 **Compiler development build ([main](https://github.com/phiblade/at/commits/main/))** · [Build your first program](#installing-at) · [Try a movement rule for a tile game](#python-like-expressions-native-arithmetic)
 
@@ -38,7 +38,7 @@ atc
 ./main
 ```
 
-For a project with dependencies, [`ap init hello`](https://github.com/phiblade/ap) scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main`. [Package workflow](manual.md#build-a-local-package)
+For a project with dependencies or tests, [`ap init hello`](https://github.com/phiblade/ap) scaffolds an `ap.yml` and `src/main.at`. Inside the project, `ap build` writes `bin/main` and `ap test` runs your [tests](#tests-beside-the-code). [Package workflow](manual.md#build-a-local-package)
 
 <a name="comparisons"></a>
 
@@ -50,10 +50,13 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 | Run a program | A Python interpreter loads the code. Type annotations support optional static checking. | The compiler checks types, emits C11, and invokes the system C compiler to build a native executable. |
 | Model game state | Classes, dataclasses, lists, tuples, dictionaries, and sets are available out of the box. | Structures hold fields inline. Free functions operate on them. Fixed arrays store repeated values contiguously. Growing a buffer is explicit. |
 | Work with numbers and text | Integers grow as needed. Strings contain Unicode code points, and `bytes` stores binary data. | Choose an integer width or a native type. String literals supply NUL-terminated UTF-8 bytes. A `Rune` holds one Unicode scalar. |
-| Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. One implementation handles the calls. | Calls are positional. Each function name has one signature. Pass a structure when you want field names at the call site. |
+| Call a function in several ways | Keyword and default arguments cover many call shapes. `typing.overload` describes signatures for type checkers. `*args` collects any number of values. One implementation handles the calls. | Calls are positional. Each function name has one signature. A last parameter such as `values: I64...` collects any number of typed arguments. Pass a structure when you want field names at the call site. |
 | Choose among cases | A `match` statement can unpack sequences, mappings, and class instances. A subject may match no case. | A `match` expression produces a value. Its arms must cover the subject, so adding an enum member can reveal a missing case at compile time. |
 | Handle failure and cleanup | `try`, `except`, `finally`, and `with` can cover a block of operations. Python manages object lifetimes. | Mark a fallible call where it happens. Recover or propagate there, and use `*:` for cleanup. The caller can see where a buffer or file gets released. |
 | Index an array | A list accepts negative indices and raises `IndexError` outside its bounds. | Fixed arrays start at zero. The compiler rejects known invalid indices. Runtime indexing is unchecked. |
+| Take part of a sequence | `values[2:5]` copies a list. A step and negative positions are allowed. | `values[2 to 5]` is a slice, an address and a count that refer to the original items. The compiler rejects bounds it knows are wrong. |
+| Leave a loop early | `break` and `continue`, with an optional `else` on the loop. | `break` and `continue` work in `for`, `while` and `do` loops. Use `return` to leave nested loops. |
+| Test the code | `unittest` ships with Python. Many projects use pytest. An `assert` runs unless you pass `-O`. | `test` and `assert` are part of the language, and `ap test` runs them. Ordinary builds leave every `assert` out. |
 | Pass or suspend work | Closures can capture locals. Generators and coroutines can suspend and resume. | Closures capture locals by value and can be returned or passed to At functions. Named functions and noncapturing lambdas also fit C callback pointers. |
 
 </details>
@@ -64,12 +67,14 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 | When you want to… | C11 | At |
 | --- | --- | --- |
 | Share or modify storage | Pointers, arrays, and `malloc`/`realloc`/`free` give direct control. `const` marks read-only access. | Arrays store elements inline, and pointers can refer directly to them. Bindings start read-only. Each `~` grants a write to a particular value or pointer level. Use `stdlib.alloc<T>(count)` for elements, `stdlib.malloc` for bytes and `realloc(p, count)` to resize by element count. |
+| Pass an array | An array argument becomes a pointer, so its length travels separately. | A slice such as `I64[]@` carries the address and the count. The compiler fills in the count when you pass an array. |
+| Accept any number of arguments | `...` drops the types and the count. The function has to learn both another way, such as from a format string. | `values: I64...` collects type-checked arguments into a slice. An alias such as `U8@ \| I64` accepts several types. |
 | Represent alternatives | An `enum` gives names to integers. A tagged union pairs a `union` with a separately maintained discriminator. | An enum pairs named ordinals with optional values. A variant carries its active type, which `is` and exhaustive `match` can inspect. |
 | Share a function name | Functions have distinct names. A macro can use `_Generic` to dispatch by type. | Use distinct names for distinct operations. A `Structure` parameter can accept multiple concrete structure types. |
 | Report a failure | APIs choose a convention, such as a null pointer, a status code, or a sentinel plus `errno`. | C bindings preserve those conventions. An At wrapper can translate one into a typed exception and let the compiler check its callers. |
 | Reuse code at compile time | Headers, macros, conditional compilation, and `_Generic` can share declarations, select builds, or generate expressions. | Generic functions specialize on type arguments. `Type` and `Structure` support compile-time inspection, and `fieldsof` expands a loop for each field. At source has no preprocessor. |
 | Organize a build | Source files compile separately. Headers supply shared declarations, and the linker combines the objects. | `main.at` is the entry point. By default the compiler emits one C11 translation unit. Use `atc -c` to compile individual files and link the resulting objects with At or C code. |
-| Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, variadic functions, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
+| Use a native library or hardware interface | Include its headers directly. C also provides raw unions, bit-fields, `volatile`, and atomic operations. | Import an At binding. It can expose C functions, including variadic ones such as `printf`, along with values, opaque handles, and selected record fields. A C shim can own interfaces that need those lower-level C features. |
 
 </details>
 
@@ -103,6 +108,56 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 > cursor: ~I64~@ := samples
 > cursor += 1      # Move to the second sample.
 > cursor@ = 53     # Update that sample. first still points to 25.
+> ```
+
+### Slices know their length
+
+> **Pass an array without counting it.** `I64[]@` is a slice, the address of the first item and a count. The compiler supplies the count when you pass an array. `to` selects part of one without copying it, and the end is exclusive.
+>
+> ```julia
+> sum := (values: I64[]@): I64 =>
+>     total: ~I64 := 0
+>     for value in values: total += value
+>     return total
+>
+> miles := [3, 9, 12, 21]
+> sum(miles)           # 45
+> sum(miles[1 to 3])   # 21
+> sum(miles[2 to])     # 33
+> ```
+>
+> A slice only borrows its items, so the array has to outlive it. Write `~I64[]@` to let the function change them. [More about slices](manual.md#pass-an-array-with-its-count)
+
+> **Or pass the items directly.** `I64...` on the last parameter collects any number of arguments into a slice. At checks each one against the declared type. `..` passes a slice you already have.
+>
+> ```julia
+> longest := (values: I64...): I64 =>
+>     best: ~I64 := 0
+>     for value in values:
+>         if value > best: best = value
+>     return best
+>
+> longest(9, 42, 21)       # 42
+> longest(..miles)         # 21
+> ```
+>
+> You can call C’s variadic functions too, as in `stdio.printf("%d tiles\n", CInt(3))`. [Variadic parameters](manual.md#accept-any-number-of-arguments)
+
+### Loops and branches you can leave early
+
+> **Find the first tile you can afford.** `elif` continues a chain of conditions. `continue` moves on to the next item and `break` ends the loop.
+>
+> ```julia
+> firstStop := (costs: I64[]@, budget: I64): I64 =>
+>     stop: ~I64 := -1
+>     for i from 0 to costs.count:
+>         if costs[i] < 0: continue       # A wall.
+>         elif costs[i] <= budget:
+>             stop = i
+>             break
+>     return stop
+>
+> firstStop([-1, 9, 4, 2], 5)  # 2
 > ```
 
 ### Structures and free functions
@@ -218,6 +273,27 @@ For a project with dependencies, [`ap init hello`](https://github.com/phiblade/a
 > ```
 
 > **One fallback or one cleanup.** `configuredPort(0) !_: 8080` recovers from every checked exception and panic at that call. `run() !*: close()` runs cleanup on either outcome and lets failures propagate. [All four shorthands](manual.md#single-arm-shorthands)
+
+### Tests beside the code
+
+> **Write the check where you write the function.** A `test` block can go in any file. `ap test` finds them all and runs each one in its own process.
+>
+> ```julia
+> add := (a: I64, b: I64) => a + b
+>
+> test "adds two numbers":
+>     assert add(2, 3) == 6
+> ```
+>
+> A failed `assert` shows the condition and both values.
+>
+> ```text
+> math.at:4: assertion failed: add(2, 3) == 6
+>   left: 5
+>   right: 6
+> ```
+>
+> Debug and release builds leave out the tests and every `assert`, so neither costs anything in the program you ship. [Testing guide](manual.md#write-tests)
 
 ### A small compiler and a short build
 
@@ -669,7 +745,7 @@ An ordinary At build also catches these mistakes. C compilers can warn about the
 | `samples[last]` for a three-element array with `last := 1 + 2` | `array index out of bounds (index 3, length 3)` |
 | `&reading` as a function’s result when `reading` is a local | `cannot return the address of a local` |
 
-The array check applies when the compiler can work out the index. Runtime indices still use C’s unchecked indexing rules.
+The array check applies when the compiler can work out the index. It covers slices and the initial values of module storage too. Runtime indices still use C’s unchecked indexing rules.
 
 ### Make a C failure visible to every caller
 
@@ -729,6 +805,17 @@ atc geometry.o main.o -o draw
 ```
 
 The first command writes `geometry.o` and a generated interface, `geometry.ati`. If you change a function body and the interface stays the same, rebuild just `geometry.o` and relink. The [manual](manual.md#compile-and-link-separately) covers interface lookup and when to rebuild callers.
+
+### Test one file
+
+`atc --test` builds the tests in one file into a program of their own. `ap test` does this for a whole package.
+
+```sh
+atc --test math.at
+./math-test --list   # Print the test names.
+./math-test 1        # Run the first test.
+./math-test          # Run them all, stopping at the first failure.
+```
 
 ## Explore At
 

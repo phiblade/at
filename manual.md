@@ -4,9 +4,9 @@ At is a statically typed language with explicit memory management. Its compiler 
 
 [VS Code and Visual Studio setup](editors/vscode/README.md) · [GitHub highlighting](https://github.com/phiblade/at-chrome)
 
-**Getting started** · [Build the compiler](#build-the-compiler) · [Compile a program](#compile-a-program) · [Compile and link separately](#compile-and-link-separately) · [Build a package](#build-a-local-package) · [Format source](#format-at-source-with-pat)
+**Getting started** · [Build the compiler](#build-the-compiler) · [Compile a program](#compile-a-program) · [Compile and link separately](#compile-and-link-separately) · [Write tests](#write-tests) · [Build a package](#build-a-local-package) · [Format source](#format-at-source-with-pat)
 
-**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Idiomatic At](#idiomatic-at) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Arrays](#index-and-iterate-over-a-local-array) · [Slices](#pass-an-array-with-its-count) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at)
+**Language guide** · [Functions and bindings](#function-and-expression-basics) · [Idiomatic At](#idiomatic-at) · [Allocation](#allocate-resize-and-release-storage) · [Generics](#generic-functions) · [Closures](#pass-a-function) · [Exceptions](#propagate-or-handle-exceptions-and-panics) · [Conditions](#choose-a-value-with-if-or-unless) · [Loops](#repeat-with-while-and-do) · [Break and continue](#leave-a-loop-or-skip-an-iteration) · [Arrays](#index-and-iterate-over-a-local-array) · [Slices](#pass-an-array-with-its-count) · [Variadic functions](#accept-any-number-of-arguments) · [Imports](#import-a-file-or-directory-module) · [C bindings](#call-c-from-at) · [`printf`](#call-a-variadic-c-function)
 
 ## Build the compiler
 
@@ -237,7 +237,7 @@ import * as stdio from "stdio"
 log := (message: CChar@): Void => stdio.puts(message)
 ```
 
-Bind a lambda with `name := (parameters) => body`. File-scope functions have unique names and positional parameters. Calls can appear before function declarations. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to a native function that expects an ordinary C callback must handle its failures before returning.
+Bind a lambda with `name := (parameters) => body`. File-scope functions have unique names and positional parameters. A last parameter written `values: I64...` [collects any number of arguments](#accept-any-number-of-arguments). Calls can appear before function declarations. A fallible `Void` function uses the same exception contracts and call suffixes as a value-returning function. A callback passed to a native function that expects an ordinary C callback must handle its failures before returning.
 
 Function bodies and the entry file execute statements in source order. `name := expr` and `name: I64 := expr` create a read-only local after evaluating the initializer. `name: ~I64 := expr` creates writable storage. Parameters can also be writable. A local becomes visible to later statements in the same body. Use newlines or separate statements on one line with `;`. An inline function body extends to the end of its logical line.
 
@@ -900,7 +900,7 @@ total
 
 This program exits with `42`. The loop visits elements in index order. Each iteration binds `value` to a read-only copy of the current element. A write to an upcoming element of `values` is visible when the loop reaches it. A computed array such as `[first(), second()]` is evaluated once before the loop starts.
 
-Array indices start at zero. The compiler rejects `values[3]` here. Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
+Array indices start at zero. The compiler rejects `values[3]` here, and any other index or slice bound it can work out, including one computed in a [module initializer](#shared-storage-and-initialization). Runtime indices have C-style unchecked access. An indexed update such as `values[nextIndex()] += 2` evaluates the index once.
 
 Fixed-size arrays store their elements inline, including numbers, structures, pointers, and other arrays. An explicit length must be a positive compile-time integer and match the initializer. Write `values: I64[] := [1, 2]` to infer the length, or `values := [1, 2]` to infer both length and element type. An unannotated literal requires elements of the same type. A local copy owns its elements.
 
@@ -954,6 +954,8 @@ ok := text.compare(label, "Port") == 0
 This prints `Port 8080`. Pointer `==` compares addresses. `text.compare(a, b)` compares unsigned bytes through the first NUL and returns a negative, zero, or positive integer. An embedded `\0` ends the text seen by the library. The array still contains any bytes that follow it.
 
 `text.write(s)` writes plain text to stdout. `text.print(format, args, count)` accepts `%s` for text, `%d` for an `I64`, and `%%` for one percent sign. Each argument has type `text.Arg` (`U8@ | I64`). Supply the number of available arguments, or pass `0, 0` for an empty list. Both output functions return a `Bool`. A format, argument, or output error returns `false` and may leave a prefix on stdout.
+
+For other formats, such as floating-point or padded numbers, call [`stdio.printf`](#call-a-variadic-c-function). It takes its arguments directly and needs each one to have the C type its format names.
 
 ## Pass an array through a read-only pointer
 
@@ -1304,7 +1306,7 @@ Use `import * as stdio from "stdio"` to load the bundled declarations for `<stdi
 
 | Import | C11 facilities available in At |
 | --- | --- |
-| `stdio` | Streams, binary and line I/O, buffering, seeking, renaming and removing files |
+| `stdio` | Formatted output and input with the `printf` and `scanf` families, streams, binary and line I/O, buffering, seeking, renaming and removing files |
 | `stdlib` | Integer absolute value, string-to-number conversion, sorting, random numbers, `system`, exit status constants |
 | `string` | NUL-terminated string lengths, comparisons and copies, counted byte operations including `memmove` |
 | `ctype` | All C11 byte classification and case conversion functions. Pass an unsigned byte or `stdio.EOF`. |
