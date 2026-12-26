@@ -75,6 +75,114 @@ def expressions(at, root, rng):
     build_and_run(at, root)
 
 
+def block(rng, depth, loop):
+    """Return a random statement list as parallel At and Python source lines."""
+    at, py = [], []
+    for _ in range(rng.randint(1, 4)):
+        kinds = ["mark", "discard", "guard", "set"]
+        if depth:
+            kinds += ["if", "if", "for", "while", "do", "match", "match"]
+        if loop:
+            kinds += ["jump", "jump"]
+        kind = rng.choice([*kinds, "return"] if depth < 3 else kinds)
+        call = f"mark(t, {rng.randrange(9)})"
+        value = rng.choice(("v", "t[0]", call))
+        test = f"{value} % {rng.randint(2, 5)} {rng.choice(('==', '!=', '<', '>', '<=', '>='))} {rng.randrange(4)}"
+        if rng.randrange(3) == 0:
+            test = f"({test} {rng.choice(('and', 'or'))} {call} % 2 == {rng.randrange(2)})"
+        if rng.randrange(4) == 0:
+            test = f"not {test}"
+        if kind == "mark":
+            at.append(call)
+            py.append(call)
+        elif kind == "discard":
+            line = f"{test} {rng.choice(('and', 'or'))} {call} > 3"
+            at.append(line)
+            py.append(line)
+        elif kind == "guard":
+            word = rng.choice(("if", "unless"))
+            at.append(f"{call} {word} {test}")
+            py.append(f"if {'not ' if word == 'unless' else ''}({test}): {call}")
+        elif kind == "set":
+            line = f"v = (v * 7 + {value}) % 1009"
+            at.append(line)
+            py.append(line)
+        elif kind == "return":
+            line = f"return v + {rng.randrange(9)}"
+            at.append(f"if {test}: {line}")
+            py.append(f"if {test}: {line}")
+        elif kind == "jump":
+            line = f"if {test}: {rng.choice(('break', 'continue'))}"
+            at.append(line)
+            py.append(line)
+        elif kind == "if":
+            word = rng.choice(("if", "unless"))
+            a, b = block(rng, depth - 1, loop)
+            at.extend([f"{word} {test}:", *a])
+            py.extend([f"if {'not ' if word == 'unless' else ''}({test}):", *b])
+            for _ in range(rng.randrange(3)):
+                other = f"{call} % 3 == {rng.randrange(3)}"
+                a, b = block(rng, depth - 1, loop)
+                at.extend([f"elif {other}:", *a])
+                py.extend([f"elif {other}:", *b])
+            if rng.randrange(2):
+                a, b = block(rng, depth - 1, loop)
+                at.extend(["else:", *a])
+                py.extend(["else:", *b])
+        elif kind == "for":
+            a, b = block(rng, depth - 1, True)
+            start, stop, step = rng.randrange(4), rng.randrange(6), rng.choice((1, 2, -1))
+            at.extend([f"for i{depth} from {start} to {stop} by {step}:", f"    mark(t, i{depth})", *a])
+            py.extend([f"for i{depth} in range({start}, {stop}, {step}):", f"    mark(t, i{depth})", *b])
+        elif kind in ("while", "do"):
+            # A counter that advances first keeps 'continue' from looping forever.
+            name = f"n{depth}"
+            a, b = block(rng, depth - 1, True)
+            limit = rng.randrange(5)
+            step = f"    {name} += 1"
+            if kind == "while":
+                at.extend(["if true:", f"    {name}: ~I64 := 0", f"    while {name} < {limit}:", f"    {step}",
+                           *("    " + line for line in a)])
+                py.extend([f"{name} = 0", f"while {name} < {limit}:", step, *b])
+            else:
+                at.extend(["if true:", f"    {name}: ~I64 := 0", "    do:", f"    {step}",
+                           *("    " + line for line in a), f"    while {name} < {limit} and {call} != 9"])
+                py.extend([f"{name} = 0", f"while {name} == 0 or ({name} < {limit} and {call} != 9):", step, *b])
+        elif kind == "match":
+            a, b = block(rng, depth - 1, loop)
+            c, d = block(rng, depth - 1, loop)
+            at.extend([f"match {value} % 3:", f"    {rng.randrange(3)}:", *("    " + line for line in a), "    _:",
+                       *("    " + line for line in c), f"    *: mark(t, {depth})"])
+            label = at[-len(a) - len(c) - 3].strip(" :")
+            py.extend(["try:", f"    if {value} % 3 == {label}:", *("    " + line for line in b), "    else:",
+                       *("    " + line for line in d), "finally:", f"    mark(t, {depth})"])
+    return ["    " + line for line in at], ["    " + line for line in py]
+
+
+def statements(at, root, rng):
+    """Compare control flow, jumps, cleanup and discarded conditions with Python."""
+    source = ["import * as stdio from \"stdio\"", "mark := (t: ~I64@, v: I64): I64 =>",
+              "    t[0] = (t[0] * 19 + 1 + v) % 65521", "    return (v * 5 + t[0]) % 10"]
+    checks = ["verify := (): I64 =>", "    t: ~I64[1] := [0]"]
+
+    def mark(t, v):
+        t[0] = (t[0] * 19 + 1 + v) % 65521
+        return (v * 5 + t[0]) % 10
+
+    for i in range(24):
+        body, model = block(rng, 3, False)
+        source.extend([f"run{i} := (v: ~I64, t: ~I64@): I64 =>", *body, "    return v"])
+        scope = {"mark": mark}
+        exec("\n".join([f"def run(v, t):", *model, "    return v"]), scope)
+        for v in rng.sample(range(100), 3):
+            t = [v % 7]
+            expected = scope["run"](v, t)
+            checks.extend([f"    t[0] = {v % 7}", f"    if run{i}({v}, t) != {expected} or t[0] != {t[0]}:",
+                           f'        stdio.puts("run{i}({v})")', "        return 1"])
+    (root / "main.at").write_text("\n".join([*source, *checks, "    return 0", "verify()", ""]))
+    build_and_run(at, root)
+
+
 def diagnostics(at, root, rng):
     """Reject known syntax, name and type errors before invoking the C compiler."""
     for i in range(64):
@@ -202,6 +310,7 @@ def main():
             root = Path(temp)
             rng = random.Random(seed)
             expressions(at, root, rng)
+            statements(at, root, rng)
             cleanups(at, root, rng)
             diagnostics(at, root, rng)
     for size in args.modules:
@@ -210,7 +319,7 @@ def main():
             modules(at, Path(temp), random.Random(args.seed), size)
             print(f"{size} modules, two import orders and two profiles: {time.monotonic()-start:.2f}s",
                   flush=True)
-    print(f"Passed per profile: {args.seeds * 256} expression/trace checks, "
+    print(f"Passed per profile: {args.seeds * 256} expression/trace checks, {args.seeds * 72} control-flow checks, "
           f"{args.seeds * 64} recovery/cleanup checks and 66 compile-time/runtime U64 masks. "
           f"Rejected {args.seeds * 64} invalid programs.")
 
