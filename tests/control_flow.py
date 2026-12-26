@@ -18,6 +18,25 @@ RAISES = """
             return n"""
 
 valid = {
+    "conditions used as statements": """
+        add := (p: ~I64@, n: I64): Bool =>
+            @p += n
+            return true
+        log: ~I64 := 0
+        n := 3
+        value: I64 | U8@ := "text" if n == 3 else 1
+        n == 5 or add(&log, 1)
+        n == 3 or add(&log, 100)
+        n > 2 or add(&log, 100)
+        n == 3 and add(&log, 1)
+        n < 3 and add(&log, 100)
+        not (n == 3) or add(&log, 10)
+        value is I64 or add(&log, 10)
+        value is U8@ and add(&log, 10)
+        value is U8@ or add(&log, 100)
+        if value is U8@: add(&log, 10)
+        log
+        """,
     "elif value": """
         kind := (n: I64): I64 =>
             if n < 0: return 1
@@ -344,6 +363,7 @@ with TemporaryDirectory() as temp:
         number, (name, source) = item
         root, result = compile_source(f"valid{number}", source)
         if result.returncode: return f"{name}: {result.stderr}"
+        if "[-W" in result.stderr: return f"{name}: {result.stderr}"
         code = subprocess.run([root / "main"], timeout=10).returncode
         return None if code == 42 else f"{name}: exit {code}"
 

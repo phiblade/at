@@ -74,7 +74,7 @@ static bool run_cc(const char *source, const char *output, NativeInputs native, 
     BuildProfile profile = options.profile;
     const char *cc = getenv("CC");
     if (!cc || !*cc) cc = "cc";
-    char *base[] = {(char *)cc, "-std=c11"};
+    char *base[] = {(char *)cc, "-std=c11", "-Wformat"};
     char *profile_flags[] = {profile == PROFILE_RELEASE ? "-O2" : "-O0",
                              profile == PROFILE_RELEASE ? "-g0" : "-g"};
     size_t n = sizeof base / sizeof base[0];

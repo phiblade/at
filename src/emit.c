@@ -152,6 +152,8 @@ static bool array_decays(const Expr *expr)
 static void emit_expr(FILE *out, const Expr *expr);
 static void emit_value(FILE *out, const Expr *expr);
 static void emit_type_pattern(FILE *out, const Expr *subject, const Type *pattern);
+/* The same test without its own parentheses, for use as a whole condition. */
+static void emit_type_test(FILE *out, const Expr *subject, const Type *pattern);
 
 static void payload_name(FILE *out, const Type *type)
 {
@@ -275,6 +277,10 @@ static void emit_condition(FILE *out, const Expr *value)
     if (value->kind == COMPARE && !value->operands.left->type->closure &&
         !value->operands.right->type->closure) {
         emit_comparison(out, value, false);
+        return;
+    }
+    if (value->kind == TYPE_TEST) {
+        emit_type_test(out, value->operands.left, value->operands.right->type);
         return;
     }
     if (value->type->closure) fputs("((void)(", out);
@@ -705,8 +711,14 @@ static void emit_arm(Writer *w, const Body *arm, const Expr *choice)
 
 static void emit_type_pattern(FILE *out, const Expr *subject, const Type *pattern)
 {
-    bool tagged = subject->type->alternatives != NULL;
     fputc('(', out);
+    emit_type_test(out, subject, pattern);
+    fputc(')', out);
+}
+
+static void emit_type_test(FILE *out, const Expr *subject, const Type *pattern)
+{
+    bool tagged = subject->type->alternatives != NULL;
     if (pattern->alternatives) {
         bool first = true;
         for (Alternative *a = pattern->alternatives; a; a = a->next) {
@@ -732,7 +744,6 @@ static void emit_type_pattern(FILE *out, const Expr *subject, const Type *patter
             fputs("), 1", out);
         }
     }
-    fputc(')', out);
 }
 
 static void emit_pattern(FILE *out, const Expr *subject, const Expr *label)
@@ -843,17 +854,16 @@ static void emit_conditional(Writer *w, Expr *expr)
         }
         fputs(";\n", out);
     }
+    bool negated = expr->token.kind == TOK_OR;
     statement_line(w, expr->token);
-    fputs("if (", out);
-    if (expr->token.kind == TOK_OR)
-        fputc('!', out);
+    fputs(negated ? "if (!(" : "if (", out);
     if (keep_left && !tagged_left && expr->type->closure)
         fputc('1', out);
     else if (keep_left && !tagged_left)
         fprintf(out, "at_tmp_%zu", expr->temporary);
     else
         emit_condition(out, branch->condition);
-    fputs(") {\n", out);
+    fputs(negated ? ")) {\n" : ") {\n", out);
     emit_arm(w, &branch->yes, expr);
     if (branch->no.first) {
         fputs(" else {\n", out);

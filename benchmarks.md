@@ -382,3 +382,14 @@ Same machine and method as [Slices](#slices). Neither workload declares a defaul
 | Member defaults | Point Demo | 2,461 | 9.89 | 51.18 | 73.41 |
 | `077f7fe` | Warlock | 46,622 | 72.47 | 446.67 | 1661.42 |
 | Member defaults | Warlock | 46,622 | 71.04 | 442.23 | 1659.20 |
+
+## Compiler hardening
+
+Same machine and method as [Slices](#slices). The Warlock C has the same number of lines. It differs in 156 of them, where `!` now applies to a parenthesized condition.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `077f7fe` | Point Demo | 2,461 | 10.08 | 51.53 | 74.70 |
+| Hardened | Point Demo | 2,461 | 9.62 | 48.91 | 71.06 |
+| `077f7fe` | Warlock | 46,622 | 71.02 | 447.63 | 1622.07 |
+| Hardened | Warlock | 46,622 | 68.78 | 431.55 | 1607.21 |
