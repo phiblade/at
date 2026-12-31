@@ -33,7 +33,7 @@ bool run_tool(char *const args[], FILE *output)
             if (error) posix_spawn_file_actions_destroy(&actions);
         }
         if (error) {
-            fprintf(stderr, "at: redirecting %s output: %s\n", args[0], strerror(error));
+            fprintf(stderr, ATC "redirecting %s output: %s\n", args[0], strerror(error));
             return false;
         }
     }
@@ -41,19 +41,19 @@ bool run_tool(char *const args[], FILE *output)
     int error = posix_spawnp(&pid, args[0], output ? &actions : NULL, NULL, args, environ);
     if (output) posix_spawn_file_actions_destroy(&actions);
     if (error) {
-        fprintf(stderr, "at: cannot start %s: %s\n", args[0], strerror(error));
+        fprintf(stderr, ATC "cannot start %s: %s\n", args[0], strerror(error));
         return false;
     }
     int status;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno == EINTR)
             continue;
-        fprintf(stderr, "at: waiting for %s: %s\n", args[0], strerror(errno));
+        fprintf(stderr, ATC "waiting for %s: %s\n", args[0], strerror(errno));
         return false;
     }
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0)
         return true;
-    fprintf(stderr, "at: %s failed\n", args[0]);
+    fprintf(stderr, ATC "%s failed\n", args[0]);
     return false;
 }
 
@@ -61,7 +61,7 @@ static char *with_suffix(const char *path, const char *suffix)
 {
     char *result = malloc(strlen(path) + strlen(suffix) + 1);
     if (!result) {
-        perror("at: allocating path");
+        perror(ATC "allocating path");
         exit(EXIT_FAILURE);
     }
     strcpy(result, path);
@@ -82,7 +82,7 @@ static bool run_cc(const char *source, const char *output, NativeInputs native, 
     char **args = calloc(n + flag_count + native.cflags.count + 4 + native.objects.count + native.libs.count + libm + 1,
                          sizeof *args);
     if (!args) {
-        perror("at: allocating C compiler arguments");
+        perror(ATC "allocating C compiler arguments");
         return false;
     }
     memcpy(args, base, sizeof base);
@@ -123,18 +123,18 @@ static bool output_allowed(const char *path, const Compilation *unit, Arguments 
         return false;
     }
     if (unit && at_is_input(unit, &target)) {
-        fprintf(stderr, "at: output would overwrite input: %s\n", path);
+        fprintf(stderr, ATC "output would overwrite input: %s\n", path);
         return false;
     }
     for (size_t i = 0; i < objects.count; ++i) {
         struct stat obj;
         if (stat(objects.items[i], &obj) == 0 && obj.st_ino == target.st_ino && obj.st_dev == target.st_dev) {
-            fprintf(stderr, "at: output would overwrite link input: %s\n", path);
+            fprintf(stderr, ATC "output would overwrite link input: %s\n", path);
             return false;
         }
     }
     if (!S_ISREG(target.st_mode)) {
-        fprintf(stderr, "at: expected a regular output file: %s\n", path);
+        fprintf(stderr, ATC "expected a regular output file: %s\n", path);
         return false;
     }
     return true;
@@ -166,7 +166,7 @@ static bool symbols_allowed(const char *path)
         return false;
     }
     if (S_ISDIR(target.st_mode)) return true;
-    fprintf(stderr, "at: expected a debug symbol directory: %s\n", path);
+    fprintf(stderr, ATC "expected a debug symbol directory: %s\n", path);
     return false;
 }
 
@@ -293,7 +293,7 @@ bool build_program(const char *input, const char *output, BuildOptions options, 
         FILE *out = fopen(staged, "w");
         if (!out) { perror(staged); goto done; }
         bool ok = at_write_interface(unit, out);
-        if (fclose(out) != 0 || !ok) { fprintf(stderr, "at: could not write %s\n", interface); goto done; }
+        if (fclose(out) != 0 || !ok) { fprintf(stderr, ATC "could not write %s\n", interface); goto done; }
     }
     FILE *generated = fopen(c_file, "w");
     if (!generated) {

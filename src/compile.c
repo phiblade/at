@@ -236,7 +236,7 @@ static Node *allocate(Parser *p)
     if (!b || b->used == sizeof b->nodes / sizeof b->nodes[0]) {
         b = calloc(1, sizeof *b);
         if (!b) {
-            perror("at: allocating syntax tree");
+            perror(ATC "allocating syntax tree");
             longjmp(p->failed, 1);
         }
         b->next = p->unit->blocks;
@@ -1256,7 +1256,10 @@ static void resolve_import(Parser *p, Import *root)
                 !find_structure(i->file, name) && !find_global(i->file, name) &&
                 !(i->path_import && (file_table(p, i->file, name) || file_entry(p, i->file, name, NULL)))) {
                 source_error(i->owner->path, name, "unknown name in import");
-                fprintf(stderr, "at: selected module is %s\n", i->file->path);
+                fprintf(stderr, ATC "selected module is %s\n", i->file->path);
+                if (i->sole_path.text)
+                    fprintf(stderr, ATC "to import the whole module, use 'import * as %.*s from %.*s'\n",
+                            (int)name.length, name.text, (int)i->sole_path.length, i->sole_path.text);
                 longjmp(p->failed, 1);
             }
             i->member = name;
@@ -2367,7 +2370,7 @@ static char *import_path(Parser *p, const char *root, size_t dir, Token first, T
     size_t span = (size_t)(end - first.text);
     char *path = malloc(dir + span + strlen(suffix) + 2);
     if (!path) {
-        perror("at: allocating import path");
+        perror(ATC "allocating import path");
         longjmp(p->failed, 1);
     }
     memcpy(path, root, dir);
@@ -2905,6 +2908,8 @@ static void path_import(Parser *p, ptrdiff_t indent)
     file->path_imports = true;
     for (Import *edge = first; edge; edge = edge->next)
         edge->file = edge->source = file;
+    /* JavaScript spells a whole-module import this way, so the error suggests ours. */
+    if (!first->next && first->selection.text == first->name.text) first->sole_path = literal;
 }
 
 /* Expand only declarations owned by the target, after parsing the graph.
@@ -8293,7 +8298,7 @@ static bool check_files(Parser *p) {
     }
     AT_PHASE(timer, "parse and load imports");
     if (program->testing && !program->files->tests) {
-        fprintf(stderr, "at: no tests in %s\n", program->files->path);
+        fprintf(stderr, ATC "no tests in %s\n", program->files->path);
         return false;
     }
     for (SourceFile *file = program->files; file; file = file->next) {
@@ -8662,7 +8667,7 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
                         size_t exception_slots, bool exclude_c_runtime, bool separate, bool testing) {
     Compilation *unit = calloc(1, sizeof *unit);
     if (!unit) {
-        perror("at: allocating compilation");
+        perror(ATC "allocating compilation");
         return NULL;
     }
     AT_TIMER(timer);
@@ -8678,7 +8683,7 @@ Compilation *at_compile(const char *entry_path, const char *const *import_dirs, 
     unit->entry_dir = dir ? strndup(entry_path, dir) : strdup(".");
     if (!path || !unit->entry_dir) {
         free(path);
-        perror("at: allocating entry path");
+        perror(ATC "allocating entry path");
     } else if (load_source(&unit->program, path, NULL, package, package ? package->source_dir : unit->entry_dir)) {
         AT_PHASE(timer, "read entry source");
         Parser p = {.unit = unit, .import_dirs = import_dirs, .exclude_c_runtime = exclude_c_runtime, .max_type_depth = text_type.depth};
@@ -8705,7 +8710,7 @@ bool at_write_interface(Compilation *unit, FILE *output)
 bool at_write_c(Compilation *unit, FILE *output) {
     emit_program(output, &unit->program);
     if (ferror(output)) {
-        perror("at: writing generated C");
+        perror(ATC "writing generated C");
         return false;
     }
     return true;

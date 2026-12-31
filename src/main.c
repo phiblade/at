@@ -44,7 +44,7 @@ int main(int argc, char **argv)
     size_t dir_count = 0;
     const char **import_dirs = calloc((size_t)argc + 1, sizeof *import_dirs);
     if (!import_dirs) {
-        perror("at: allocating import path");
+        perror(ATC "allocating import path");
         return EXIT_FAILURE;
     }
     int status = EXIT_FAILURE;
@@ -113,18 +113,18 @@ int main(int argc, char **argv)
     }
     if (link_only) {
         if (input || options.compile_only || options.emit_c || graph.count || graph.edge_count || dir_count) {
-            fputs("at: linking objects requires no source or compile-only options\n", stderr);
+            fputs(ATC "linking objects requires no source or compile-only options\n", stderr);
             goto done;
         }
         if (link_objects(output ? output : "main", options, native)) status = EXIT_SUCCESS;
         goto done;
     }
     if (options.compile_only && (!input || native.objects.count || native.libs.count)) {
-        fputs("at: -c needs one At source and no link inputs\n", stderr);
+        fputs(ATC "-c needs one At source and no link inputs\n", stderr);
         goto done;
     }
     if (options.test && (options.compile_only || !input)) {
-        fputs("at: --test needs one At source and cannot be combined with -c\n", stderr);
+        fputs(ATC "--test needs one At source and cannot be combined with -c\n", stderr);
         goto done;
     }
     if (!input) input = "main.at";
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
     if (options.compile_only || options.test) {
         size_t n = strlen(input);
         if (n <= 3 || strcmp(input + n - 3, ".at")) {
-            fprintf(stderr, "at: %s expects an .at file\n", options.test ? "--test" : "-c");
+            fprintf(stderr, ATC "%s expects an .at file\n", options.test ? "--test" : "-c");
             goto done;
         }
         if (!output) {
@@ -143,7 +143,7 @@ int main(int argc, char **argv)
             output = derived;
         }
     } else if (strcmp(slash ? slash + 1 : input, "main.at") != 0) {
-        fprintf(stderr, "at: expected an entry file named main.at: %s\n", input);
+        fprintf(stderr, ATC "expected an entry file named main.at: %s\n", input);
         goto done;
     }
     if (!resolve_packages(&graph, options.exclude_c_runtime)) goto done;
