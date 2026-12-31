@@ -36,7 +36,7 @@ bool set_unit_identity(SourceFile *file)
                 if (*end == '\n' || *end == '\r') return true;
             }
         }
-        fprintf(stderr, "at: invalid or incompatible interface: %s\n", file->path);
+        fprintf(stderr, ATC "invalid or incompatible interface: %s\n", file->path);
         return false;
     }
     char *canonical = realpath(file->path, NULL);

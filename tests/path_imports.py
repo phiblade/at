@@ -43,7 +43,7 @@ with TemporaryDirectory() as tmp:
     check('import * as s, abs from "stdlib"\nabs(-42)')
     check('import * from "./a"\nanswer()')
     check('import count from "./a"\ncount', "unknown name in import")
-    check('import a from "./a"\na.answer()', "use 'import * as a from \"./a\"'")
+    check('import a from "./a"\na.answer()', "atc: to import the whole module, use 'import * as a from \"./a\"'")
     check('import * as a from "./a"\na.answer()')
     for selection in ("answer, a", "a as b"):
         stderr = check(f'import {selection} from "./a"\n0', "unknown name in import")

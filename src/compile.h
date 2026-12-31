@@ -1,6 +1,9 @@
 #ifndef AT_COMPILE_H
 #define AT_COMPILE_H
 
+/* Starts every compiler message that has no source location. */
+#define ATC "atc: "
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <sys/stat.h>

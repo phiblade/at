@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "compile.h"
 #include "program.h"
 
 #include <errno.h>
@@ -98,7 +99,7 @@ SourceFile *load_source(Program *program, char *path, bool *missing, const struc
         text[0] = '\0';
     file = calloc(1, sizeof *file);
     if (!file) {
-        perror("at: allocating source file");
+        perror(ATC "allocating source file");
         goto done;
     }
     file->package = package;
