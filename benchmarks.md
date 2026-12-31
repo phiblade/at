@@ -393,3 +393,14 @@ Same machine and method as [Slices](#slices). The Warlock C has the same number 
 | Hardened | Point Demo | 2,461 | 9.62 | 48.91 | 71.06 |
 | `077f7fe` | Warlock | 46,622 | 71.02 | 447.63 | 1622.07 |
 | Hardened | Warlock | 46,622 | 68.78 | 431.55 | 1607.21 |
+
+## Import suggestion
+
+Same machine and method as [Slices](#slices). The machine was busy with other work (load average about 7), so the runs are noisier than usual. Three alternating Point Demo pairs gave At-to-C medians of 10.13, 11.34 and 13.49 ms before and 11.71, 10.74 and 10.42 ms after. The middle pair is shown. The Warlock C is identical apart from `#line` directives.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `2d9f46d` | Point Demo | 2,461 | 11.34 | 54.69 | 79.49 |
+| Import suggestion | Point Demo | 2,461 | 10.74 | 52.55 | 76.84 |
+| `2d9f46d` | Warlock | 46,622 | 78.93 | 473.88 | 1780.86 |
+| Import suggestion | Warlock | 46,622 | 77.04 | 445.27 | 1674.44 |

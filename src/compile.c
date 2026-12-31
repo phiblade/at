@@ -1257,6 +1257,9 @@ static void resolve_import(Parser *p, Import *root)
                 !(i->path_import && (file_table(p, i->file, name) || file_entry(p, i->file, name, NULL)))) {
                 source_error(i->owner->path, name, "unknown name in import");
                 fprintf(stderr, "at: selected module is %s\n", i->file->path);
+                if (i->sole_path.text)
+                    fprintf(stderr, "at: to import the whole module, use 'import * as %.*s from %.*s'\n",
+                            (int)name.length, name.text, (int)i->sole_path.length, i->sole_path.text);
                 longjmp(p->failed, 1);
             }
             i->member = name;
@@ -2905,6 +2908,8 @@ static void path_import(Parser *p, ptrdiff_t indent)
     file->path_imports = true;
     for (Import *edge = first; edge; edge = edge->next)
         edge->file = edge->source = file;
+    /* JavaScript spells a whole-module import this way, so the error suggests ours. */
+    if (!first->next && first->selection.text == first->name.text) first->sole_path = literal;
 }
 
 /* Expand only declarations owned by the target, after parsing the graph.

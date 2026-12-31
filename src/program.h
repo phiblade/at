@@ -527,6 +527,7 @@ typedef struct Import {
     NamePart *pending; /* Module path through public namespace aliases. */
     Token selection; /* Optional public name after the colon. */
     struct Import *parent; /* While resolving a chain of re-exports. */
+    Token sole_path; /* Quoted path when this is its only name, without 'as'. */
     bool path_import;
     bool used;
     struct Import *next;

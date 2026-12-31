@@ -31,6 +31,7 @@ with TemporaryDirectory() as tmp:
         else:
             assert result.returncode == 0, result.stderr
             assert subprocess.run([root / "main"]).returncode == 42
+        return result.stderr
 
     check('import * from "../geometry"\ndouble(Point{21}.x)', options=[])
     check('import * as geo, Point, double as twice, Blue as sky, Colour from "../geometry.at"\n'
@@ -42,6 +43,11 @@ with TemporaryDirectory() as tmp:
     check('import * as s, abs from "stdlib"\nabs(-42)')
     check('import * from "./a"\nanswer()')
     check('import count from "./a"\ncount', "unknown name in import")
+    check('import a from "./a"\na.answer()', "use 'import * as a from \"./a\"'")
+    check('import * as a from "./a"\na.answer()')
+    for selection in ("answer, a", "a as b"):
+        stderr = check(f'import {selection} from "./a"\n0', "unknown name in import")
+        assert "whole module" not in stderr, stderr
     check('import * as geo from "../geometry"\nBlue', "unknown name")
     check('import *, double from "../geometry"\n0', "must stand alone")
     check('import double, * as geo from "../geometry"\n0', "must come first")
