@@ -972,7 +972,7 @@ sum(numbers, 3)
 
 This returns `42`. Passing a named array to a `T@` parameter passes the address of its first element. Both writable and read-only arrays work. The pointer carries only the address, so the caller supplies the count. Use a [slice](#pass-an-array-with-its-count) to pass both together. Pointer indexing is unchecked.
 
-`@values` reads the first element. The function can forward the pointer to another `I64@` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
+Read `I64@` aloud as “I64 address” and `@values` as “at values”. So `@values` is the integer at that address, the first element. The function can forward the pointer to another `I64@` parameter. A write such as `values[0] = 99` is a compile error. A computed array argument such as `sum([10, 32], 2)` supplies temporary storage for the call.
 
 ## Pass an array with its count
 
