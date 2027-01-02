@@ -818,8 +818,6 @@ with TemporaryDirectory() as temp:
         (defs + "alias Reader = (): I64 throws Bad, Bad", "duplicate exception type"),
         (defs + "alias Reader = (): I64 throws I64", "structure type"),
         (defs + "alias Reader = (): I64 throws Bad\nf: Reader := bad\nf()", "requires '?'"),
-        (defs + "alias Reader = (): I64 throws Bad\nfine := () => 42\nf: Reader := fine",
-         "incompatible function signature"),
         (defs + "42 ?:", "unexpected text"),
         (defs + "bad() ?:\n  I64: 0", "structure type"),
         (defs + "bad() ?:\n  Bad: 0\n  Bad: 1", "duplicate exception handler"),

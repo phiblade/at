@@ -415,3 +415,14 @@ Same machine and method as [Slices](#slices). The machine was under load (load a
 | Brace message | Point Demo | 2,461 | 11.88 | 56.07 | 80.53 |
 | `7192750` | Warlock | 46,622 | 79.23 | 484.50 | 1810.94 |
 | Brace message | Warlock | 46,622 | 78.34 | 481.02 | 1762.89 |
+
+## Callbacks with fewer failures
+
+Same machine and method as [Slices](#slices), with a load average of about 3. Two alternating Point Demo pairs are noise apart; the second is shown. The single Warlock pair showed a slower front end, so 60 more alternating At-to-C runs of each compiler followed: medians of 73.00 ms before and 70.95 ms after. The Warlock C is identical apart from `#line` directives.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `0e924c8` | Point Demo | 2,461 | 10.62 | 50.11 | 73.65 |
+| Fewer failures | Point Demo | 2,461 | 10.70 | 50.08 | 73.22 |
+| `0e924c8` | Warlock | 46,622 | 71.04 | 445.24 | 1671.55 |
+| Fewer failures | Warlock | 46,622 | 74.79 | 440.15 | 1678.22 |

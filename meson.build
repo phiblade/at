@@ -53,6 +53,7 @@ test('variadic arguments', python, args: [files('tests/variadic.py'), atc])
 test('member defaults', python, args: [files('tests/defaults.py'), atc])
 test('heap allocation and sizeof', python, args: [files('tests/memory.py'), atc])
 test('checked exceptions', python, args: [files('tests/exceptions.py'), atc])
+test('callbacks with fewer failures', python, args: [files('tests/callback_failures.py'), atc])
 test('text and buffers', python, args: [files('tests/text.py'), atc])
 
 test('documentation examples', python, args: [files('tests/documentation.py'), atc])
