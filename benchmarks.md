@@ -404,3 +404,14 @@ Same machine and method as [Slices](#slices). The machine was busy with other wo
 | Import suggestion | Point Demo | 2,461 | 10.74 | 52.55 | 76.84 |
 | `2d9f46d` | Warlock | 46,622 | 78.93 | 473.88 | 1780.86 |
 | Import suggestion | Warlock | 46,622 | 77.04 | 445.27 | 1674.44 |
+
+## Import brace message
+
+Same machine and method as [Slices](#slices). The machine was under load (load average about 5), so small differences are noise. The Warlock C is identical apart from `#line` directives.
+
+| Compiler | Workload | Generated C lines | At to C (ms) | C to debug object (ms) | C to release object (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `7192750` | Point Demo | 2,461 | 11.33 | 53.66 | 79.94 |
+| Brace message | Point Demo | 2,461 | 11.88 | 56.07 | 80.53 |
+| `7192750` | Warlock | 46,622 | 79.23 | 484.50 | 1810.94 |
+| Brace message | Warlock | 46,622 | 78.34 | 481.02 | 1762.89 |

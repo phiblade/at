@@ -2873,6 +2873,13 @@ static SourceFile *load_path_import(Parser *p, Token literal)
     fail(p, literal, "could not load imported file or directory module");
 }
 
+/* JavaScript puts selected names in braces. */
+static void reject_import_braces(Parser *p)
+{
+    if (p->token.kind == '{')
+        fail(p, p->token, "list imported names without braces, as in 'import a, b from \"./module\"'");
+}
+
 static void path_import(Parser *p, ptrdiff_t indent)
 {
     SourceFile *owner = p->file;
@@ -2880,6 +2887,7 @@ static void path_import(Parser *p, ptrdiff_t indent)
     newlines(p);
     Import *first = NULL;
     for (;;) {
+        reject_import_braces(p);
         Token item = p->token;
         if (item.kind == '*') {
             if (first) fail(p, item, "a wildcard must come first");
@@ -2951,6 +2959,7 @@ static void import_files(Parser *p, ptrdiff_t top_indent)
     bool modern = starts_path_import(p->lexer);
     take(p);
     if (modern) { path_import(p, top_indent); return; }
+    reject_import_braces(p);
     if (p->file->separate)
         fail(p, p->token, "use an explicit import from a quoted path with -c");
     bool from_alias = accept(p, '@');
