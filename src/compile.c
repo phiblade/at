@@ -169,6 +169,7 @@ typedef union {
     Initialization initialization;
     InitState init_state;
     Test test;
+    char text[24]; /* Name of a generated parameter. */
 } Node;
 typedef struct Block {
     struct Block *next;
@@ -3475,6 +3476,8 @@ static void bind_storage(Expr *expr, Statement *s)
 }
 
 static void finish_inputs(Parser *p, PendingInput *stop);
+static void fit_callable(Parser *p, const Scope *scope, Expr *expr, Type *wanted);
+static TypeAlias *specialized_callback(Parser *p, TypeAlias *signature, Member *types);
 static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected);
 static Type *reflection_type(Parser *p, Expr *expr);
 
@@ -3830,6 +3833,14 @@ static bool same_failures(FailureSpec *a, FailureSpec *b)
         other = other->next;
     }
     return !a && !other;
+}
+
+/* A caller that handles every failure in wanted also handles those in found. */
+static bool failures_fit(FailureSpec *found, FailureSpec *wanted)
+{
+    for (; found; found = found->next)
+        if (!has_failure(wanted, found->type.resolved, found->panic)) return false;
+    return true;
 }
 
 static bool same_parameters(Member *a, Member *b)
@@ -4524,8 +4535,10 @@ static void resolve_arguments(Parser *p, const Scope *scope, Expr *call, Member 
             if (!arg->file) resolve(p, scope, arg, param->type.resolved);
             /* Inference already resolved this argument. Check the entire
                specialized signature, including permissions and throws. */
-            else if (!arg->expected && arg->type != param->type.resolved)
+            else if (!arg->expected && arg->type != param->type.resolved) {
                 arg->expected = param->type.resolved;
+                fit_callable(p, scope, arg, arg->expected);
+            }
         }
         param = param->next;
     }
@@ -4566,7 +4579,7 @@ static void record_failure(Parser *p, FailureScope *scope, Type *type, bool pani
             }
         } else {
             Function *f = scope->function;
-            if (has_failure(f->errors, type, panic)) return;
+            if (has_failure(body_failures(f), type, panic)) return;
             char message[192];
             snprintf(message, sizeof message, "%s '%.*s' must be handled or declared in throws%s",
                      panic ? "panic" : "checked exception",
@@ -4848,12 +4861,6 @@ static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Exp
         Type *actual = reflection_type(p, arg);
         if (m->callback) {
             infer_callback(p, slots, m->callback, actual, arg->token);
-            if (actual->closure) {
-                Member *capture = *capture_tail = &allocate(p)->member;
-                capture->name = m->name;
-                capture->type = (TypeRef){.name = actual->name, .resolved = actual};
-                capture_tail = &capture->next;
-            }
         } else {
             if (formal->pointers && actual->element) {
                 const PointerLayer *outer = formal->pointers;
@@ -4872,6 +4879,29 @@ static Member *collect_generic_type_arguments(Parser *p, const Scope *scope, Exp
                      (int)(slot->name.length < 100 ? slot->name.length : 100), slot->name.text);
             fail(p, call->token, message);
         }
+    }
+    arg = call->call.arguments;
+    for (Member *m = definition->parameters; m; m = m->next, arg = arg->next_argument) {
+        if (!m->callback || is_zero_literal(arg)) continue;
+        if (m->callback->errors) {
+            /* The type arguments are known now, so a fallible signature can be completed. */
+            SourceFile *caller = p->file;
+            const Scope *caller_types = p->type_scope;
+            Member *parsing_types = p->parsing_types;
+            p->file = definition->file;
+            p->type_scope = NULL;
+            p->parsing_types = NULL;
+            Type *wanted = resolve_callback(p, definition, specialized_callback(p, m->callback, types));
+            p->file = caller;
+            p->type_scope = caller_types;
+            p->parsing_types = parsing_types;
+            fit_callable(p, scope, arg, wanted);
+        }
+        if (!arg->type->closure) continue;
+        Member *capture = *capture_tail = &allocate(p)->member;
+        capture->name = m->name;
+        capture->type = (TypeRef){.name = arg->type->name, .resolved = arg->type};
+        capture_tail = &capture->next;
     }
     /* Capture layouts participate in the instance key, never the list of
        explicit type arguments. Distinct literals can share a signature. */
@@ -5061,6 +5091,112 @@ static Function *known_receiver(Expr *expr)
     return expr->kind == FUNCTION_REF ? expr->function : NULL;
 }
 
+/* Resolve a function value's body where it appears, so it can capture enclosing names. */
+static void resolve_lambda(Parser *p, const Scope *scope, Expr *expr)
+{
+    Function *f = expr->function;
+    Scope lambda = {.function = f, .parent = scope};
+    PendingInput *outer_inputs = p->pending_inputs;
+    bool outer = p->init;
+    p->init = false;
+    FailureScope *outer_failures = p->failures;
+    p->failures = failure_scope(p, f, NULL);
+    resolve_body(p, &f->body, lambda, f->result.resolved, f->result.resolved != &void_type);
+    if (p->pending_inputs != outer_inputs) finish_inputs(p, outer_inputs);
+    concrete_storage(p, &f->result, body_result(&f->body));
+    p->init = outer;
+    p->failures = outer_failures;
+    function_reference(p, expr, f);
+}
+
+/* Replace f with (a, b): R throws wanted => f(a, b). A known function is
+   called directly. Any other callable is captured by name. */
+static void adapt_callable(Parser *p, const Scope *scope, Expr *expr, Function *known, FailureSpec *errors, Type *wanted)
+{
+    expr->kind = FUNCTION_REF;
+    expr->type_source = expr->second_type_source = NULL;
+    expr->type_known = true;
+    /* Share one adapter for each contract, so equal functions stay equal. */
+    for (Function *f = known ? known->adapters : NULL; f; f = f->next_instance) {
+        if (p->unevaluated || !same_failures(f->errors, wanted->errors)) continue;
+        function_reference(p, expr, f);
+        return;
+    }
+    Function *f = &allocate(p)->function;
+    if (known && !p->unevaluated) {
+        f->next_instance = known->adapters;
+        known->adapters = f;
+    }
+    f->name = expr->token;
+    f->name.kind = '(';
+    f->file = p->file;
+    f->errors = wanted->errors;
+    f->adapts = known;
+    f->result = (TypeRef){.name = wanted->call_result->name, .resolved = wanted->call_result};
+    f->unevaluated_lambda = p->unevaluated;
+    f->instance_id = ++p->next_instance_id;
+
+    Expr *call = node(p, CALL, expr->token);
+    call->call.callee = node(p, NAME_REF, expr->token);
+    call->call.target = known;
+    if (errors) call->call.failure_suffix = '?';
+    for (; errors; errors = errors->next)
+        if (errors->panic) call->call.failure_suffix = '!';
+    Member **parameter = &f->parameters;
+    Expr **argument = &call->call.arguments;
+    size_t index = 0;
+    for (Member *m = wanted->parameters; m; m = m->next) {
+        /* A number cannot clash with a name from the source. */
+        char *text = allocate(p)->text;
+        Token name = expr->token;
+        name.kind = TOK_NAME;
+        name.length = (size_t)snprintf(text, sizeof ((Node *)0)->text, "%zu", ++index);
+        name.text = text;
+        *parameter = &allocate(p)->member;
+        (*parameter)->name = name;
+        (*parameter)->type = (TypeRef){.name = m->type.resolved->name, .resolved = m->type.resolved};
+        parameter = &(*parameter)->next;
+        *argument = node(p, NAME_REF, name);
+        argument = &(*argument)->next_argument;
+    }
+    append_statement(p, &f->body)->expr = call;
+    append_instance(p->file, f);
+
+    expr->function = f;
+    resolve_lambda(p, scope, expr);
+}
+
+/* Let a function that can fail in fewer ways stand in for wanted. C already
+   agrees when both can fail. Otherwise the function needs wanted's contract. */
+static void fit_callable(Parser *p, const Scope *scope, Expr *expr, Type *wanted)
+{
+    if (!wanted || !wanted->call_result || wanted->closure || !wanted->errors) return;
+    if (expr->kind != FUNCTION_REF && expr->kind != NAME_REF) return;
+    Function *f = expr->kind == FUNCTION_REF ? expr->function : NULL;
+    if (!f && !expr->type_known) return;
+    if (!f && !expr->type->call_result) return;
+    if (!f) f = known_receiver(expr);
+    FailureSpec *errors = f ? f->errors : expr->type->errors;
+    Type *result = expr->type_known ? expr->type->call_result : f->result.resolved;
+    if (same_failures(errors, wanted->errors) || !failures_fit(errors, wanted->errors) ||
+        !same_parameters(f ? f->parameters : expr->type->parameters, wanted->parameters) ||
+        (result && result != wanted->call_result)) return;
+    if (expr->kind == FUNCTION_REF && f->name.kind == '(') {
+        /* This use owns the literal, so it can take on the wider contract. */
+        f->written_errors = errors;
+        f->widened = true;
+        f->errors = wanted->errors;
+        if (f->closure_type) f->closure_type->errors = f->errors;
+        else if (result) expr->type = function_type(p, f, result);
+        return;
+    }
+    bool captures = f && f->captures;
+    if (errors && !captures) return;
+    /* A lambda would read shared storage when called, after it may have changed. */
+    if (!f && expr->binding && expr->binding->module_storage && expr->binding->writable) return;
+    adapt_callable(p, scope, expr, captures ? NULL : f, errors, wanted);
+}
+
 static Function *specialize_callbacks(Parser *p, Function *f, Expr *call)
 {
     if (!f->callable_body) return f;
@@ -5135,7 +5271,7 @@ static Function *prepare_wrapper(Parser *p, const Scope *scope, MatchArm *arm)
     if (!type || !type->record) return NULL;
     FailureScope *owner = p->failures;
     while (owner && !owner->function) owner = owner->outer;
-    FailureSpec *errors = owner ? owner->function->errors : NULL;
+    FailureSpec *errors = owner ? body_failures(owner->function) : NULL;
     bool panic = has_failure(errors, type, true);
     if (!panic && !has_failure(errors, type, false))
         fail(p, target->token, "declare the wrapper in the enclosing callable's throws clause");
@@ -5420,23 +5556,12 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         Function *f = expr->function;
         resolve_signature(p, f);
         f->unevaluated_lambda = p->unevaluated;
-        Scope lambda = {.function = f, .parent = scope};
-        PendingInput *outer_inputs = p->pending_inputs;
         for (Member *m = f->parameters; m; m = m->next)
             if (m->type.resolved && m->type.resolved->call_result) {
                 f->callable_body->parent = save_scope(p, scope);
                 break;
             }
-        bool outer = p->init;
-        p->init = false;
-        FailureScope *outer_failures = p->failures;
-        p->failures = failure_scope(p, f, NULL);
-        resolve_body(p, &f->body, lambda, f->result.resolved, f->result.resolved != &void_type);
-        if (p->pending_inputs != outer_inputs) finish_inputs(p, outer_inputs);
-        concrete_storage(p, &f->result, body_result(&f->body));
-        p->init = outer;
-        p->failures = outer_failures;
-        function_reference(p, expr, f);
+        resolve_lambda(p, scope, expr);
         break;
     }
     case ALIGN_OF: case SIZE_OF: case REALLOCATE: {
@@ -5783,8 +5908,9 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         break;
     case CALL: {
         Expr *callee = expr->call.callee;
-        Type *cast_type = pointer_cast_target(p, scope, callee);
-        Function *f = cast_type ? NULL : named_function(p, scope, callee, &cast_type, NULL);
+        Type *cast_type = expr->call.target ? NULL : pointer_cast_target(p, scope, callee);
+        Function *adapted = expr->call.target; /* Already chosen by adapt_callable. */
+        Function *f = cast_type || adapted ? adapted : named_function(p, scope, callee, &cast_type, NULL);
         if (cast_type) {
             if (expr->call.failure_suffix) fail(p, expr->token, "exception suffix requires a fallible function");
             Expr *arg = expr->call.arguments;
@@ -5814,7 +5940,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
             expr->contains_call = arg->contains_call;
             break;
         }
-        if (f) pack_arguments(p, expr, f);
+        if (f && !adapted) pack_arguments(p, expr, f);
         if (expr->call.spread.kind && expr->call.arguments->next_argument)
             fail(p, expr->call.spread, "a structure spread must supply the entire argument list");
         expr->call.owner = execution_owner(scope);
@@ -5885,6 +6011,7 @@ static bool resolve(Parser *p, const Scope *scope, Expr *expr, Type *expected)
         expr->type = ready ? evaluate_type(p, expr) : NULL;
     }
     expr->type_known = ready;
+    fit_callable(p, scope, expr, expected);
     if (constant && expr->token.kind == TOK_SHL && !unsigned_integer(expr->type)) {
         /* A dynamic power of two uses the signed shift helper in generated C. */
         int64_t count;
@@ -6703,8 +6830,11 @@ static void check_type(Parser *p, Token where, Type *wanted, Type *found)
         if (a || b) fail(p, where, "incompatible function signature (parameter counts differ)");
         if (found->call_result != wanted->call_result)
             fail(p, where, "incompatible function signature (result types differ)");
+        if (!found->closure && found->errors && failures_fit(found->errors, wanted->errors)) return;
         if (!same_failures(found->errors, wanted->errors))
-            fail(p, where, "incompatible function signature (throws contracts differ)");
+            fail(p, where, failures_fit(found->errors, wanted->errors) ?
+                 "this callable cannot fail but its destination can; call it from a lambda, or bind it to a local and pass that" :
+                 "incompatible function signature (throws contracts differ)");
         fail(p, where, "incompatible function signature (capture layouts differ)");
     }
     Token actual = found->name;
@@ -8560,6 +8690,13 @@ static bool check_files(Parser *p) {
         }
         for (Function *f = file->functions; f; f = f->next) {
             if (is_external(f) || f->generic) continue;
+            if (f->adapts) {
+                /* An inferred result may not have been known at the conversion. */
+                Type *actual = f->adapts->result.resolved;
+                if (!actual) actual = body_result(&f->adapts->body)->type;
+                if (actual != f->result.resolved)
+                    fail(p, f->name, "incompatible function signature (result types differ)");
+            }
             Expr *result = body_result(&f->body);
             if (!f->result.resolved)
                 f->result.resolved = result->type;

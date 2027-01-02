@@ -599,13 +599,24 @@ chosen := readPort(70000) ?: InvalidPort: (err: InvalidPort) =>
 
 `readPort` declares `InvalidPort` and infers `I64` from the call to `port`. Include failures that can escape from arguments, unmatched handler cases, and cleanup. A failure recovered inside the body needs no entry. A wrapper outcome exposes the wrapper in the caller’s contract and preserves the original as its cause.
 
-A callable type lists its failures explicitly. A function or lambda assigned to it must have the same checked exceptions and panics, in any order. For example, `readPort` above fits `Reader` through its declared contract.
+A callable type lists its failures explicitly. A function or lambda fits when the type lists every failure it declares, with the same kind. For example, `readPort` above fits `Reader` through its declared contract.
 
 ```text
 alias Reader = (I64): I64 throws InvalidPort
 readWith := (read: Reader, n: I64) throws InvalidPort => read(n)?
 portNumber := readWith(readPort, 70000) ?: InvalidPort: 8080
 ```
+
+A function that fails in fewer ways fits too. This one never fails.
+
+```text
+fixedPort := (n: I64): I64 => 8080
+portNumber := readWith(fixedPort, 70000) ?: InvalidPort: 80  # 8080
+```
+
+`readWith` still has to handle or propagate everything `Reader` lists. A function that can fail in a way `Reader` omits is an error.
+
+A callable stored in a field needs a local first: `f := config.read`, then `readWith(f, 70000)`. The compiler says so when it applies.
 
 The same structure can describe a broken invariant. Raise it with `panic` and list it with a trailing `!` in an explicit clause. Every call to a function whose contract permits a panic uses `!` to propagate or `!:` to handle failures of either kind.
 

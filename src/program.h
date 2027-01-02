@@ -494,6 +494,10 @@ struct Function {
     size_t instance_id;
     TypeRef result;
     FailureSpec *errors;
+    FailureSpec *written_errors; /* What the body may raise, when errors was widened. */
+    Function *adapters; /* Versions with a wider contract, linked by next_instance. */
+    Function *adapts; /* The function an adapter calls. */
+    bool widened; /* errors came from a callable type that allows more failures. */
     Body body;
     struct Function *next;
     struct Capture *captures;
@@ -512,6 +516,10 @@ struct Function {
     bool interface_decl, used_in_initializer;
     const char *result_site, *arrow, *body_end; /* Preserve source signatures in .ati files. */
 };
+
+static inline FailureSpec *body_failures(const Function *f) {
+    return f->widened ? f->written_errors : f->errors;
+}
 
 static inline bool is_external(const Function *f) { return !f->body.first; }
 

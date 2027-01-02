@@ -457,7 +457,7 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 ### Callbacks with fewer failures
 
-**Proposed, not implemented.** A function should fit a callable type that allows more failures than the function declares. Today the two lists must match exactly.
+A function fits a callable type that allows more failures than the function declares.
 
 ```text
 alias Reader = (I64): I64 throws InvalidPort
@@ -468,21 +468,21 @@ fixedPort := (n: I64): I64 => 8080
 readWith(fixedPort, 1) ?: InvalidPort: 80
 ```
 
-The caller's duties do not change. `read(n)` needs `?` because `Reader` can fail, whichever function arrives. The reverse stays an error: a function that can throw `InvalidPort` never fits a type that omits it.
+The caller's duties do not change. `read(n)` needs `?` because `Reader` can fail, whichever function arrives. A function that can throw `InvalidPort` never fits a type that omits it. A lambda still declares every failure its own body can raise.
 
 | Question | Rule |
 | --- | --- |
 | Which functions fit | Same parameter and result types. Every failure of the function appears in the target type with the same kind, checked or panic. |
-| Where it applies | Initialization, assignment, arguments, fields and returns, when the target type is written out. |
-| Where it does not | Inferred types. A parameter of generic type `F` keeps the function's own contract. Types nested in another type must still match exactly, including pointers to callables and callback parameters of callbacks. |
+| Where it applies | Initialization, assignment, arguments, fields and returns, when the target type is written out |
+| Where it does not | Inferred types and nested types. A parameter of generic type `F` keeps the function's own contract. Pointers to callables and the callback parameters of a callable type must match exactly. |
 
 The generated C depends on the two lists. A fallible function returns an exception pointer, and a function with no failures returns its result directly.
 
 - **Both can fail.** The C signatures are the same, so the function pointer is used as is.
-- **Only the target can fail.** At emits a small static adapter that calls the function, stores the result and returns `NULL`. This needs a function known at compile time: a named function, a lambda or a concrete closure.
-- **The source is a callable value that cannot fail**, such as a field read at run time. There is nowhere to keep the original pointer, so this is an error that suggests a lambda around the call.
-
-An adapter has its own address. Comparing a converted callback with the original function is false, and separately compiled files can each have their own adapter.
+- **A lambda literal** is compiled with the wider contract.
+- **A named function that cannot fail** gets a static C function that calls it and returns `NULL`. One compiled file shares it between uses, so two conversions of the same function compare equal there.
+- **A local or parameter that holds a closure or a callable that cannot fail** is captured by a lambda. The result needs storage for its capture, so it can be passed to an At function but cannot go in a field declared with a signature.
+- **Any other expression**, such as a field, an element or a writable module binding, is an error. Bind it to a local first.
 
 ### Callbacks that outlive their caller
 
@@ -544,7 +544,7 @@ Named functions and lambdas list each allowed failure after `throws`. For exampl
 
 Omitting `throws` promises that no checked exception or panic escapes. The compiler checks that promise on direct, indirect, and recursive calls, including argument evaluation and cleanup. Inline match arms contribute to the enclosing callable’s contract. At the executable entry point, an explicitly propagated failure reaches the default reporter. Unevaluated operands of `sizeof` contribute no failures. A function whose body only raises a failure needs an explicit result type because there is no successful result to infer.
 
-A callable type spells out its allowed failures alongside its parameter and result types. Assigning a named function or lambda requires the same set of payload types and failure kinds, in any order. A callable type with no `throws` clause admits only functions with an empty contract.
+A callable type spells out its allowed failures alongside its parameter and result types. A function assigned to it can declare the same failures in any order, or [fewer](#callbacks-with-fewer-failures). A callable type with no `throws` clause admits only functions with an empty contract.
 
 ```text
 alias Reader = (I64): I64 throws ReadError
