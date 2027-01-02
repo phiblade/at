@@ -455,6 +455,67 @@ Named functions and standalone lambdas currently require parameter types. Specia
 
 `paramsof(f)` projects a callable value or type into an anonymous positional structure type. Its identity depends on the ordered input types, including pointer access. The fields are assignable through mutable storage wherever the input type permits assignment. This distinguishes the type from the read-only fields of an inferred positional literal. A zero-parameter shape has no visible fields and uses one padding byte in C11. Spreading it supplies no arguments.
 
+### Callbacks with fewer failures
+
+**Proposed, not implemented.** A function should fit a callable type that allows more failures than the function declares. Today the two lists must match exactly.
+
+```text
+alias Reader = (I64): I64 throws InvalidPort
+
+readWith := (read: Reader, n: I64): I64 throws InvalidPort => read(n)?
+fixedPort := (n: I64): I64 => 8080
+
+readWith(fixedPort, 1) ?: InvalidPort: 80
+```
+
+The caller's duties do not change. `read(n)` needs `?` because `Reader` can fail, whichever function arrives. The reverse stays an error: a function that can throw `InvalidPort` never fits a type that omits it.
+
+| Question | Rule |
+| --- | --- |
+| Which functions fit | Same parameter and result types. Every failure of the function appears in the target type with the same kind, checked or panic. |
+| Where it applies | Initialization, assignment, arguments, fields and returns, when the target type is written out. |
+| Where it does not | Inferred types. A parameter of generic type `F` keeps the function's own contract. Types nested in another type must still match exactly, including pointers to callables and callback parameters of callbacks. |
+
+The generated C depends on the two lists. A fallible function returns an exception pointer, and a function with no failures returns its result directly.
+
+- **Both can fail.** The C signatures are the same, so the function pointer is used as is.
+- **Only the target can fail.** At emits a small static adapter that calls the function, stores the result and returns `NULL`. This needs a function known at compile time: a named function, a lambda or a concrete closure.
+- **The source is a callable value that cannot fail**, such as a field read at run time. There is nowhere to keep the original pointer, so this is an error that suggests a lambda around the call.
+
+An adapter has its own address. Comparing a converted callback with the original function is false, and separately compiled files can each have their own adapter.
+
+### Callbacks that outlive their caller
+
+A callback often has to stay alive after the function that created it returns, and the number of callbacks may only be known at run time. Two cases work today.
+
+| C API | Number of callbacks | Approach |
+| --- | --- | --- |
+| Takes a context pointer | Any | Copy the closure to the heap and pass it as the context |
+| Takes only a function pointer | Bounded at compile time | Pass the lambda. At reserves a static slot and a C wrapper for each registration. |
+| Takes only a function pointer | Known only at run time | Not supported |
+
+The first row needs no compiler change. A binding writes a generic function that C can call and lets the API's destroy callback free the copy. This is the core of a GLib timer binding:
+
+```text
+call := <F>(f: F@): Bool =>
+    run := @f
+    return run()
+
+invoke := <F>(data: ~Void@): CInt => 1 if call(F@(data)) else 0
+release := (data: ~Void@): Void => stdlib.free(data)
+
+every := <F>(ms: I64, f: F): Void =>
+    copy := stdlib.alloc<F>(1)
+    string.memcpy(copy, &f, CSize(sizeof(F)))
+    g.g_timeout_add_full(0, CUInt(ms), invoke<F>, copy, release)
+```
+
+`F` keeps the closure's concrete layout, so each kind of lambda gets its own `invoke` and every call reads its own captures. A complete binding also checks for a failed allocation.
+
+The binding owns the copy. It must free it once, after the API can no longer call it. Captures are plain values, so freeing the memory is the whole cleanup. A captured pointer still needs its target to outlive the callback. An At failure cannot pass through C, so a fallible closure needs a binding that stores the failure and raises it again after the C call returns, as the Flecs binding does.
+
+**Proposed decision: do not add libffi.** It would cover only the third row, at the cost of a dependency, executable memory and platform-specific code. In the Flecs, SDL3, Box2D and C library bindings, the callbacks without a context are comparison functions, for `qsort` and Flecs sorting, and Flecs component constructors and destructors. Programs normally register a fixed number of those. GLib passes user data to its signal and timer callbacks. Revisit this if a real API needs the third row.
+
 ## Generic functions
 
 A named At function introduces type parameters between `:=` and the value parameter list.
@@ -960,7 +1021,7 @@ Unused locals and imports produce warnings, not build failures by default. Ordin
 - `Type` and `Structure` parameters on named functions specialize direct calls. Dependent parameter and return annotations and explicit generic structures are deferred.
 - Explicit discard syntax (`_ := expression` is tentative).
 - Chained comparisons are optional and low priority.
-- **High priority for the At runtime** — support explicit allocation and release of a C-callable closure when the number of live callbacks is determined at runtime. The allocation owns the captured values and supplies a distinct native function pointer. The owner must unregister it and let any in-flight invocation finish before release. Evaluate libffi closures and platform support when implementing the runtime.
+- Callbacks created at run time for a C API that has no context pointer. See [callbacks that outlive their caller](#callbacks-that-outlive-their-caller) for the cases that already work.
 - Consider how a field declared with just a callable signature can own different capture layouts, and how a binding can retain an At closure through a native callback and context pointer.
 - Consider coroutines for game logic that suspends and resumes across ticks. Compare the archer’s aim delay with the explicit phase and timer stored in its ECS component.
 - Consider guaranteeing bounded stack use for tail recursion and for tail calls between functions. Define which calls qualify when a `*:` cleanup still has to run.
