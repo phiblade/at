@@ -48,6 +48,9 @@ with TemporaryDirectory() as tmp:
     for selection in ("answer, a", "a as b"):
         stderr = check(f'import {selection} from "./a"\n0', "unknown name in import")
         assert "whole module" not in stderr, stderr
+    for selection in ("{answer}", "{\n    answer,\n}", "{answer as a}", "* as a, {answer}"):
+        check(f'import {selection} from "./a"\n0', "main.at:1:%d: error: list imported names without braces"
+              % (16 if selection[0] == "*" else 8))
     check('import * as geo from "../geometry"\nBlue', "unknown name")
     check('import *, double from "../geometry"\n0', "must stand alone")
     check('import double, * as geo from "../geometry"\n0', "must come first")
